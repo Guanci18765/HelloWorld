@@ -550,12 +550,17 @@ class MockClaude:
     def __init__(self):
         outer = self
         self.requests, self.mode, self.analysis, self.import_cv = [], "ok", ANALYSIS, IMPORT_CV
+        self.busy_left = 0                                      # so viele Anfragen mit 503 beantworten (Überlastung)
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a): pass
             def do_POST(self):
                 n = int(self.headers.get("Content-Length") or 0); body = json.loads(self.rfile.read(n))
                 outer.requests.append({"path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body})
+                if outer.busy_left > 0 or outer.mode == "busy":
+                    outer.busy_left = max(0, outer.busy_left - 1)
+                    return self._r(503, {"error": {"code": 503, "status": "UNAVAILABLE",
+                                                   "message": "This model is currently experiencing high demand. Please try again later."}})
                 if outer.mode in ("e500", "e401", "e401key"):
                     code = 500 if outer.mode == "e500" else 401
                     msg = "invalid x-api-key " + self.headers.get("x-api-key", "") + self.headers.get("authorization", "") + self.headers.get("x-goog-api-key", "") if outer.mode == "e401key" else "boom"
@@ -598,6 +603,7 @@ class MockClaude:
 
 KEY = "test-key-123"
 def ai_env(mock, **extra):
+    extra.setdefault("AI_RETRY_DELAYS", "0.05,0.05")
     return dict(ANTHROPIC_API_KEY=KEY, ANTHROPIC_BASE_URL=mock.url, ALLOW_PRIVATE_FETCH="1", **extra)
 def job_post(base, **body):
     st, h, raw = http("POST", base + "/api/job", json.dumps(body).encode(), {"Content-Type": "application/json"})
@@ -831,6 +837,7 @@ def b64(path):
     import base64
     return "data:application/pdf;base64," + base64.b64encode(Path(path).read_bytes()).decode()
 def mock_env(mock, **extra):
+    extra.setdefault("AI_RETRY_DELAYS", "0.05,0.05")
     return dict(ANTHROPIC_BASE_URL=mock.url, OPENAI_BASE_URL=mock.url + "/v1", GEMINI_BASE_URL=mock.url, ALLOW_PRIVATE_FETCH="1", **extra)
 
 
@@ -1078,6 +1085,7 @@ def open_web(b, pages, mock=None, w=1440, h=900, mobile=False, init_script=None)
                         device_scale_factor=2 if mobile else 1)
     if mock:
         bridge_ai(ctx, mock)
+    ctx.add_init_script("window.__AI_RETRY = [50, 50];")              # Wiederholungen im Test ohne lange Wartezeit
     if init_script:
         ctx.add_init_script(init_script)
     pg = ctx.new_page(); errs = []
@@ -1460,6 +1468,44 @@ def t47(b):
         with Server_pdf() as pdf:
             pg.set_input_files("#file-input", str(pdf)); pg.wait_for_selector("#imp-preview", timeout=60000)
         assert mock.last["body"]["contents"][0]["parts"][0]["inline_data"]["mime_type"] == "application/pdf"
+        assert no_hscroll(pg) and not errs, errs; ctx.close()
+
+
+@story("US-48", "KI überlastet (HTTP 503): automatisch erneut versuchen, verständliche Meldung, Button „Erneut versuchen“")
+def t48(b):
+    GKEY = "AQ.Ab8testKey_1234567890"
+    with MockClaude() as mock, server(env=mock_env(mock, JOB_RATE_LIMIT="100")) as (base, _):
+        mock.busy_left = 2                                          # 2× überlastet, 3. Versuch klappt → Nutzer merkt nichts
+        st, d = api(base, "/api/ai/test", {}, user_hdrs("gemini", key=GKEY))
+        assert st == 200 and len(mock.requests) == 3, (st, d, len(mock.requests))
+        mock.mode = "busy"; n = len(mock.requests)
+        st, d = api(base, "/api/ai/test", {}, user_hdrs("gemini", key=GKEY))
+        assert st == 502 and d["retry"] is True and d["code"] == "ai_busy" and len(mock.requests) - n == 3, d
+        assert "überlastet" in d["error"] and "API-Key ist in Ordnung" in d["error"] and "high demand" not in d["error"] and "flash-lite" in d["error"], d
+        st, d = api(base, "/api/job", {"text": JOB_PLAIN}, user_hdrs("gemini", key=GKEY))
+        assert st == 200 and d["ai"] is False and d["aiRetry"] is True and d["job"]["requirements"], "Fallback: einfache Analyse + Retry-Hinweis"
+        mock.mode = "e401"; st, d = api(base, "/api/ai/test", {}, user_hdrs("gemini", key=GKEY))
+        assert st == 502 and d["retry"] is False and "abgelehnt" in d["error"], "Falscher Key: kein Retry-Button"
+        mock.mode = "ok"
+        ctx, pg, errs = open_app(b, base, init_script=ai_settings_script(provider="gemini", key=GKEY))
+        mock.mode = "busy"; pg.click("#nb-ai"); pg.click("#ai-test"); pg.wait_for_selector("#ai-retry")
+        assert "überlastet" in pg.inner_text("#ai-msg")
+        mock.mode = "ok"; pg.click("#ai-retry"); pg.wait_for_selector("#ai-msg.ok")
+        assert pg.locator("#ai-retry").count() == 0; ctx.close()
+    with Pages() as pages, MockClaude() as mock:                     # Browser-Modus (Link / Datei)
+        ctx, pg, errs = open_web(b, pages, mock, 390, 844, mobile=True, init_script=ai_settings_script(provider="gemini", key=GKEY))
+        mock.busy_left = 1; pg.tap('.mobile-bar [data-v="nav"]'); pg.tap("#nb-ai"); pg.tap("#ai-test"); pg.wait_for_selector("#ai-msg.ok")
+        assert len(mock.requests) == 2, "Ein 503 wird automatisch wiederholt"
+        mock.mode = "busy"; pg.tap("#ai-test"); pg.wait_for_selector("#ai-retry")
+        t = pg.inner_text("#ai-msg"); assert "überlastet" in t and "HTTP 503" in t and "high demand" not in t, t
+        pg.tap('.mobile-bar [data-v="nav"]'); pg.tap("#nb-job"); pg.fill("#jb-text", JOB_PLAIN); pg.tap("#jb-analyze-text"); pg.wait_for_selector("#jb-retry")
+        assert "Einfache Analyse" in pg.inner_text("#jb-simple")
+        mock.mode = "ok"; pg.tap("#jb-retry"); pg.wait_for_function("CV.job && CV.job.ai === true")
+        assert pg.locator("#jb-retry").count() == 0 and pg.locator(".chip").count() == 6
+        mock.mode = "busy"
+        with Server_pdf() as pdf:
+            pg.set_input_files("#file-input", str(pdf)); pg.wait_for_selector("#imp-retry", timeout=60000)
+            mock.mode = "ok"; pg.tap("#imp-retry"); pg.wait_for_selector("#imp-preview", timeout=60000)
         assert no_hscroll(pg) and not errs, errs; ctx.close()
 
 

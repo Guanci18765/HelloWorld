@@ -497,7 +497,7 @@ def analyze(url=None, text=None, cfg=None):
     import ai
     body, meta = get_job_text(url, text)
     result = {"ok": True, "source": "text" if meta["via"] == "text" else "url", "via": meta["via"],
-              "url": str(url or "")[:500], "textLength": len(body), "ai": False, "aiError": ""}
+              "url": str(url or "")[:500], "textLength": len(body), "ai": False, "aiError": "", "aiRetry": False}
     job = None
     if cfg:
         try:
@@ -508,6 +508,7 @@ def analyze(url=None, text=None, cfg=None):
             result["aiInfo"] = ai.describe(cfg)
         except ai.AiError as e:
             result["aiError"] = str(e)
+            result["aiRetry"] = e.retry
             job = None
     if job is None:
         job = clean_analysis(analyze_simple(body, meta))

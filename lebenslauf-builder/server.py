@@ -179,7 +179,7 @@ class Handler(BaseHTTPRequestHandler):
         except ai.ConfigError as e:
             self._json(400, {"error": str(e), "code": "ai_config"})
         except ai.AiError as e:
-            self._json(502, {"error": str(e), "code": "ai_error"})
+            self._json(502, {"error": str(e), "code": "ai_busy" if e.retry else "ai_error", "retry": e.retry})
         except Exception as e:  # noqa: BLE001
             self._json(500, {"error": f"Fehler: {type(e).__name__}", "code": "server_error"})
 
@@ -204,7 +204,7 @@ class Handler(BaseHTTPRequestHandler):
         except jobs.JobError as e:
             self._json(e.status, {"error": e.message, "code": e.code, "hint": e.hint})
         except ai.AiError as e:
-            self._json(502, {"error": str(e), "code": "ai_error"})
+            self._json(502, {"error": str(e), "code": "ai_busy" if e.retry else "ai_error", "retry": e.retry})
         except (ValueError, json.JSONDecodeError):
             self._json(400, {"error": "Ungültige Anfrage.", "code": "bad_request"})
         except Exception as e:  # noqa: BLE001

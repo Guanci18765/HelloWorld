@@ -72,6 +72,7 @@ Unter **KI & Import** den Key eintragen und „Speichern & testen“ klicken.
 
 - Der Key bleibt in deinem Browser und wird nie gespeichert, exportiert oder synchronisiert. Jedes Gerät braucht ihn einmal.
 - Im Heimnetz den Key nur im eigenen WLAN nutzen, nicht in fremden Netzen.
+- **„KI-Anbieter überlastet“ (HTTP 503):** Das liegt am Anbieter, nicht an deinem Key. Die App versucht es automatisch erneut. Klappt es nicht, „Erneut versuchen“ tippen oder später nochmal. Bei Gemini hilft oft ein kleineres Modell (z. B. eine „flash-lite“-Variante).
 
 ## Stellenanzeige analysieren
 Unter **Stellenanzeige** den Link oder Text einfügen. Die KI liest die Anforderungen heraus, die App gleicht sie mit deinem Lebenslauf ab: grün = vorhanden, rot = fehlt.
