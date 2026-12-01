@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import time
 from urllib.parse import quote, urlsplit
 
 import jobs
@@ -22,10 +23,22 @@ MODEL_RE = re.compile(r"^[\w.:/@+-]{1,100}$")
 GEMINI_MODEL_RE = re.compile(r"^[\w.-]{1,80}$")                  # landet im URL-Pfad: kein / oder :
 KEY_RE = re.compile(r"^[\x21-\x7e]{8,300}$")          # druckbare ASCII-Zeichen, keine Leer-/Steuerzeichen
 TIMEOUT = 90
+RETRY_STATUS = {429, 500, 502, 503, 504, 529}
+
+
+def _retry_delays():
+    try:
+        return [max(0.0, min(30.0, float(x))) for x in (_env("AI_RETRY_DELAYS") or "2,5").split(",") if x.strip()][:4]
+    except ValueError:
+        return [2.0, 5.0]
 
 
 class AiError(Exception):
-    pass
+    """retry=True: vorübergehender Fehler beim Anbieter (Überlastung/Limit), erneuter Versuch sinnvoll."""
+
+    def __init__(self, msg, retry=False):
+        super().__init__(msg)
+        self.retry = retry
 
 
 class ConfigError(Exception):
@@ -109,7 +122,7 @@ def _scrub(text, key):
     return re.sub(r"(sk|key)[-_][A-Za-z0-9_-]{8,}", "•••", text)
 
 
-def _post(cfg, url, headers, body):
+def _post_once(cfg, url, headers, body):
     u = urlsplit(url)
     port = u.port or (443 if u.scheme == "https" else 80)
     try:
@@ -125,6 +138,7 @@ def _post(cfg, url, headers, body):
         resp = conn.getresponse()
         raw = resp.read(8_000_000)
         status = resp.status
+        retry_after = resp.getheader("retry-after") or ""
         conn.close()
     except jobs.JobError:
         raise AiError("Diese API-Adresse ist nicht erlaubt.")
@@ -134,20 +148,46 @@ def _post(cfg, url, headers, body):
         data = json.loads(raw or b"{}")
     except ValueError:
         data = {}
+    return status, data, retry_after
+
+
+def _post(cfg, url, headers, body):
+    """POST mit automatischer Wiederholung bei Überlastung (503/529/…) und Limit (429)."""
+    delays = _retry_delays()
+    for attempt in range(len(delays) + 1):
+        status, data, retry_after = _post_once(cfg, url, headers, body)
+        if status not in RETRY_STATUS or attempt == len(delays):
+            break
+        wait = delays[attempt]
+        if retry_after.strip().isdigit() and int(retry_after) <= 15:
+            wait = max(wait, float(retry_after))
+        time.sleep(wait)
     if status != 200:
         detail = ""
         if isinstance(data, dict):
             e = data.get("error")
             detail = (e.get("message") if isinstance(e, dict) else e) or data.get("message") or ""
-        msg = {401: "Der API-Key wurde abgelehnt", 403: "Der API-Key wurde abgelehnt", 404: "Modell oder Adresse nicht gefunden",
-               429: "Das KI-Limit oder Guthaben ist erreicht"}.get(status, "Die KI-Anfrage ist fehlgeschlagen")
-        if status >= 500 and status != 529:
-            msg = "Der KI-Dienst ist gerade nicht verfügbar"
-        if status == 529:
-            msg = "Der KI-Dienst ist überlastet"
-        detail = _scrub(detail, cfg["key"])[:160]
-        raise AiError(f"{msg} (HTTP {status})" + (f": {detail}" if detail else "") + ".")
+        raise AiError(error_text(status, _scrub(detail, cfg["key"]), cfg.get("provider")), retry=status in RETRY_STATUS)
     return data
+
+
+def error_text(status, detail="", provider=""):
+    """Verständliche Fehlermeldung (identisch im Browser: aiErrorText)."""
+    if status in (401, 403):
+        msg = "Der API-Key wurde abgelehnt. Prüfe, ob er vollständig ist und zum gewählten Anbieter passt"
+    elif status == 404:
+        msg = "Modell oder Adresse nicht gefunden. Prüfe den Modellnamen"
+    elif status == 429:
+        msg = "Zu viele Anfragen oder Kontingent aufgebraucht. Warte kurz und versuche es erneut"
+    elif status >= 500:
+        msg = "Der KI-Anbieter ist gerade überlastet. Dein API-Key ist in Ordnung, versuche es gleich erneut"
+        detail = ""  # Rohmeldungen des Anbieters (Englisch) helfen hier nicht weiter
+    else:
+        msg = "Die KI-Anfrage ist fehlgeschlagen"
+    text = f"{msg} (HTTP {status})" + (f": {str(detail)[:160]}" if detail else "") + "."
+    if provider == "gemini" and (status == 429 or status >= 500):
+        text += " Tipp: Ein kleineres Modell (z. B. eine „flash-lite“-Variante) ist seltener ausgelastet."
+    return text
 
 
 def _json_from_text(text):

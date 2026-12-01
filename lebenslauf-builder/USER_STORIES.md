@@ -255,5 +255,12 @@ Als Freund:in ohne Budget möchte ich die KI kostenlos mit Google Gemini nutzen.
 - Wer `aistudio.google.com` als eigene URL einträgt, bekommt einen klaren Hinweis statt „nicht erreichbar“.
 - Hinweis zum Datenschutz im kostenlosen Tarif.
 
+**US-48 KI überlastet: erneut versuchen**
+Als Nutzer:in möchte ich bei einer Überlastung des KI-Anbieters (z. B. Gemini „high demand“, HTTP 503) nicht ratlos vor einer englischen Fehlermeldung stehen.
+- Bei 429, 500, 502, 503, 504 und 529 wiederholt die App die Anfrage automatisch zweimal (nach 2 und 5 Sekunden, `Retry-After` wird beachtet). Browser und Server verhalten sich gleich.
+- Scheitert es trotzdem, erklärt die Meldung auf Deutsch, dass der Anbieter überlastet und der API-Key in Ordnung ist. Bei Gemini kommt der Tipp, ein kleineres Modell zu nutzen.
+- Ein Button „Erneut versuchen“ erscheint beim Key-Test, bei der Stellenanalyse und beim PDF-Import. Die Eingabe (Anzeigentext, PDF) bleibt erhalten.
+- Bei echten Key-Fehlern (401/403) gibt es keinen Retry-Button, sondern den Hinweis, den Key zu prüfen.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.
