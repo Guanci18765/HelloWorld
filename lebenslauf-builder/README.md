@@ -76,6 +76,7 @@ Unter **KI & Import** den Key eintragen und „Speichern & testen“ klicken.
 
 ## Stellenanzeige analysieren
 Unter **Stellenanzeige** den Link oder Text einfügen. Die KI liest die Anforderungen heraus, die App gleicht sie mit deinem Lebenslauf ab: grün = vorhanden, rot = fehlt.
+- Stabiler Score: Die KI schlägt Begriffe nur vor. Gezählt wird nur, was wirklich in der Anzeige steht, und ob etwas Pflicht oder „nice to have“ ist, entscheiden feste Regeln. Dieselbe Anzeige ergibt so denselben Score.
 - Nochmal analysieren lohnt sich: Weicht das Ergebnis stark vom vorherigen ab, prüft die KI nur die abweichenden Punkte gezielt am Anzeigentext nach und korrigiert sie.
 - Gesendet wird nur der Anzeigentext, nie dein Lebenslauf.
 - Seiten mit Login (z. B. LinkedIn, Indeed, Xing): Text kopieren und unter „Anzeigentext einfügen“ einfügen.
