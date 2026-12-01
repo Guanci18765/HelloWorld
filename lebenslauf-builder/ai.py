@@ -210,7 +210,7 @@ def call_tool(cfg, system, text, tool, max_tokens=3000, pdf_bytes=None):
             content.append({"type": "document", "source": {"type": "base64", "media_type": "application/pdf",
                                                            "data": base64.b64encode(pdf_bytes).decode("ascii")}})
         content.append({"type": "text", "text": text})
-        body = {"model": cfg["model"], "max_tokens": max_tokens, "system": system, "tools": [tool],
+        body = {"model": cfg["model"], "max_tokens": max_tokens, "temperature": 0, "system": system, "tools": [tool],
                 "tool_choice": {"type": "tool", "name": tool["name"]}, "messages": [{"role": "user", "content": content}]}
         data = _post(cfg, cfg["base"] + "/v1/messages", {"x-api-key": cfg["key"], "anthropic-version": "2023-06-01"}, body)
         blocks = data.get("content") if isinstance(data, dict) else None
@@ -233,7 +233,7 @@ def call_tool(cfg, system, text, tool, max_tokens=3000, pdf_bytes=None):
                 "tools": [{"functionDeclarations": [{"name": tool["name"], "description": tool["description"],
                                                      "parameters": gemini_schema(tool["input_schema"])}]}],
                 "toolConfig": {"functionCallingConfig": {"mode": "ANY", "allowedFunctionNames": [tool["name"]]}},
-                "generationConfig": {"maxOutputTokens": max_tokens}}
+                "generationConfig": {"maxOutputTokens": max_tokens, "temperature": 0}}
         url = f'{cfg["base"]}/v1beta/models/{quote(cfg["model"], safe="")}:generateContent'
         data = _post(cfg, url, {"x-goog-api-key": cfg["key"]}, body)
         return gemini_result(data, tool["name"])
