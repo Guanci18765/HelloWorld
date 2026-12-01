@@ -282,5 +282,16 @@ Als Bewerber:in möchte ich, dass „Deutsch C1“ nicht mal gefunden und mal ni
 - Das geforderte Niveau liest die App aus dem Anzeigentext (C1, „fließend“, „verhandlungssicher“, „Grundkenntnisse“ …) und zeigt es am Chip („Deutsch · C1“).
 - Abgleich mit dem Niveau im Lebenslauf: Muttersprache > C2 > C1 > … > A1. Liegt das eigene Niveau darunter, ist der Punkt rot mit Hinweis. Ist kein Niveau angegeben, wird nicht abgewertet.
 
+**US-52 Doppelte Schlüsselwörter und Wiedererkennung per Link**
+- „Python“, „Python-Kenntnisse“, „Python 3“ oder „Kenntnisse in Docker“ und „Docker“ werden zu einem Begriff zusammengefasst. Die anderen Schreibweisen bleiben als Varianten für den Abgleich erhalten.
+- Dieselbe Anzeige wird am gleichen Text oder am gleichen Link erkannt, auch wenn sich die Seite leicht geändert hat. Dann werden Abweichungen zur letzten Analyse gezielt nachgeprüft (US-49).
+
+**US-53 KI-Kontextabgleich mit dem Lebenslauf**
+Als Bewerber:in möchte ich, dass auch sinngemäße Treffer zählen, etwa „1&2 Level Support“ für „IT-Support“.
+- Basis bleibt der wörtliche Abgleich per Regeln. Danach prüft die KI ergänzend: Was fehlt wörtlich, ist aber im Kontext belegt? Welcher Treffer meint eventuell etwas anderes?
+- Der Lebenslauf geht dafür ohne Name, E-Mail, Telefon, Adresse, Links, Foto und Referenzen an den KI-Anbieter.
+- Ein Kontext-Treffer zählt nur mit wörtlichem Zitat, das die App im Lebenslauf wiederfindet. Verschwindet die Stelle aus dem Lebenslauf, zählt der Treffer nicht mehr. Zweifel ändern den Score nicht, erscheinen aber als Hinweis (⚠).
+- Startet automatisch nach jeder KI-Analyse, per Button „Lebenslauf mit KI abgleichen“ jederzeit erneut. Kontext-Treffer haben einen gestrichelten Rahmen.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.

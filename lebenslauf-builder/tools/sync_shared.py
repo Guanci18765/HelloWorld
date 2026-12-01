@@ -27,6 +27,8 @@ def shared():
         "otherH": jobs._OTHER_H.pattern, "mustW": jobs._MUST_W.pattern,
         "nicePost": jobs._NICE_POST.pattern, "nicePre": jobs._NICE_PRE.pattern,
         "levelWords": [list(x) for x in jobs.LEVEL_WORDS],
+        "stem": jobs.STEM, "matchSystem": jobs.MATCH_SYSTEM, "matchTool": jobs.MATCH_TOOL,
+        "contactPats": [jobs._EMAIL, jobs._URL, jobs._PHONE],
         "jobSystem": jobs.SYSTEM, "jobTool": jobs.TOOL,
         "verifySystem": jobs.VERIFY_SYSTEM, "verifyTool": jobs.VERIFY_TOOL, "reconcileMin": jobs.RECONCILE_MIN,
         "importSystem": ai.IMPORT_SYSTEM, "importTool": ai.IMPORT_TOOL, "pingTool": ai.PING_TOOL,

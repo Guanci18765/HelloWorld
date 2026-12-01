@@ -157,6 +157,30 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             self._json(500, {"error": f"Fehler bei der Analyse: {type(e).__name__}", "code": "server_error"})
 
+    def _match(self):
+        try:
+            data = self._read_json(100_000)
+            if not isinstance(data.get("cv"), str) or not isinstance(data.get("requirements"), list):
+                return self._json(400, {"error": "Ungültige Anfrage.", "code": "bad_request"})
+            cfg = ai.resolve(self.headers)
+            if not cfg:
+                return self._json(400, {"error": "Kein API-Key hinterlegt.", "code": "no_ai"})
+            if not jobs.rate_ok():
+                return self._json(429, {"error": "Zu viele Anfragen. Bitte kurz warten.", "code": "rate_limit"})
+            self._json(200, jobs.match_cv(cfg, data["cv"], data["requirements"]))
+        except ai.ConfigError as e:
+            self._json(400, {"error": str(e), "code": "ai_config"})
+        except ai.AiError as e:
+            self._json(502, {"error": str(e), "code": "ai_busy" if e.retry else "ai_error", "retry": e.retry})
+        except jobs.JobError as e:
+            self._json(e.status, {"error": e.message, "code": e.code})
+        except OverflowError:
+            self._json(413, {"error": "Zu groß.", "code": "too_large"})
+        except (ValueError, AttributeError):
+            self._json(400, {"error": "Ungültige Anfrage.", "code": "bad_request"})
+        except Exception as e:  # noqa: BLE001
+            self._json(500, {"error": f"Fehler beim Abgleich: {type(e).__name__}", "code": "server_error"})
+
     def _read_json(self, limit):
         n = int(self.headers.get("Content-Length") or 0)
         if n <= 0:
@@ -217,6 +241,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._ai_test()
         if route == "/api/import":
             return self._import()
+        if route == "/api/match":
+            return self._match()
         if self.path.split("?", 1)[0] == "/api/job":
             return self._job()
         if self.path.split("?", 1)[0] != "/api/pdf":
