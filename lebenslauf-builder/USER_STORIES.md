@@ -262,5 +262,12 @@ Als Nutzer:in möchte ich bei einer Überlastung des KI-Anbieters (z. B. Gemini 
 - Ein Button „Erneut versuchen“ erscheint beim Key-Test, bei der Stellenanalyse und beim PDF-Import. Die Eingabe (Anzeigentext, PDF) bleibt erhalten.
 - Bei echten Key-Fehlern (401/403) gibt es keinen Retry-Button, sondern den Hinweis, den Key zu prüfen.
 
+**US-49 Stabile Stellenanalyse**
+Als Bewerber:in möchte ich bei mehrmaliger Analyse derselben Anzeige verlässliche Ergebnisse statt starker Schwankungen.
+- Die KI arbeitet mit Temperatur 0 (Claude, Gemini) und klaren Regeln: „must“ nur bei ausdrücklich verlangten Punkten, „is a plus“ und Ähnliches immer „nice“, keine erfundenen Begriffe.
+- Wird dieselbe Anzeige erneut analysiert (gleicher Fingerabdruck des Texts) und weichen mindestens 20 % der Punkte ab, prüft die KI in einem zweiten Aufruf nur diese strittigen Punkte direkt am Anzeigentext nach.
+- Bestätigte Punkte bleiben, erfundene fallen weg, die Gewichtung wird korrigiert. Eine Fehlanalyse lässt sich so durch erneutes Analysieren ausbessern.
+- Die Meldung nennt, wie viele Punkte nachgeprüft, bestätigt und entfernt wurden. Browser und Server arbeiten identisch.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.

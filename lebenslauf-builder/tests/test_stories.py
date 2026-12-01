@@ -550,7 +550,8 @@ class MockClaude:
     def __init__(self):
         outer = self
         self.requests, self.mode, self.analysis, self.import_cv = [], "ok", ANALYSIS, IMPORT_CV
-        self.busy_left = 0                                      # so viele Anfragen mit 503 beantworten (Überlastung)
+        self.busy_left = 0
+        self.verify = {"items": []}                             # Antwort auf die Nachprüfung (job_verify)                                      # so viele Anfragen mit 503 beantworten (Überlastung)
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a): pass
@@ -567,7 +568,7 @@ class MockClaude:
                     return self._r(code, {"type": "error", "error": {"type": "api_error", "message": msg}})
                 tools = body.get("tools") or [{}]
                 name = tools[0].get("name") or tools[0].get("function", {}).get("name") or (tools[0].get("functionDeclarations") or [{}])[0].get("name")
-                inp = {"cv_import": outer.import_cv, "connection_test": {"ok": True}}.get(name, outer.analysis)
+                inp = {"cv_import": outer.import_cv, "connection_test": {"ok": True}, "job_verify": outer.verify}.get(name, outer.analysis)
                 if outer.mode == "empty" and name == "job_analysis":
                     inp = {**outer.analysis, "requirements": []}
                 if ":generateContent" in self.path:
@@ -1507,6 +1508,60 @@ def t48(b):
             pg.set_input_files("#file-input", str(pdf)); pg.wait_for_selector("#imp-retry", timeout=60000)
             mock.mode = "ok"; pg.tap("#imp-retry"); pg.wait_for_selector("#imp-preview", timeout=60000)
         assert no_hscroll(pg) and not errs, errs; ctx.close()
+
+
+ANALYSIS_DRIFT = {**ANALYSIS, "requirements": [                      # zweite, stark abweichende Analyse derselben Anzeige
+    {"term": "Python", "variants": [], "category": "skill", "importance": "must"},
+    {"term": "Docker", "variants": [], "category": "tool", "importance": "must"},
+    {"term": "English", "variants": ["Englisch"], "category": "language", "importance": "must"},
+    {"term": "Teamfähigkeit", "variants": [], "category": "soft", "importance": "must"},
+    {"term": "Scrum", "variants": [], "category": "skill", "importance": "must"},          # war nice
+    {"term": "Skywise", "variants": [], "category": "tool", "importance": "must"}]}       # neu, steht nicht in der Anzeige
+VERIFY = {"items": [{"term": "Scrum", "keep": True, "importance": "nice", "evidence": "Scrum von Vorteil"},
+                    {"term": "Skywise", "keep": False, "importance": "must", "evidence": ""},
+                    {"term": "Kubernetes", "keep": True, "importance": "must", "evidence": "Kubernetes"}]}
+EXPECT = {"Python": "must", "Docker": "must", "English": "must", "Teamfähigkeit": "must", "Kubernetes": "must", "Scrum": "nice"}
+def _tool_name(req):
+    b = req["body"]
+    return (b.get("tools") or [{}])[0].get("name") or (b["tools"][0].get("functionDeclarations") or [{}])[0].get("name")
+
+
+@story("US-49", "Stabile Stellenanalyse: Temperatur 0, bei starker Abweichung werden nur die strittigen Punkte nachgeprüft")
+def t49(b):
+    sys.path.insert(0, str(ROOT)); import jobs
+    with MockClaude() as mock, server(env=mock_env(mock, JOB_RATE_LIMIT="100")) as (base, _):
+        st, d1 = api(base, "/api/job", {"text": JOB_PLAIN}, user_hdrs("gemini", key="AQ.Ab8testKey_1234567890"))
+        assert st == 200 and d1["textSig"] and d1["reconciled"] is None and mock.last["body"]["generationConfig"]["temperature"] == 0
+        api(base, "/api/job", {"text": JOB_PLAIN}, user_hdrs()); assert mock.last["body"]["temperature"] == 0, "Claude: Temperatur 0"
+        prev = {"sig": d1["textSig"], "requirements": d1["job"]["requirements"]}
+        mock.analysis = {**ANALYSIS, "requirements": [{**r, "importance": "must"} if r["term"] == "Scrum" else r for r in ANALYSIS["requirements"]]}
+        n = len(mock.requests); st, d = api(base, "/api/job", {"text": JOB_PLAIN, "prev": prev}, user_hdrs("gemini", key="AQ.Ab8testKey_1234567890"))
+        assert len(mock.requests) - n == 1 and d["reconciled"] is None, "Kleine Abweichung (1 von 6): keine Nachprüfung"
+        mock.analysis, mock.verify = ANALYSIS_DRIFT, VERIFY
+        n = len(mock.requests); st, d = api(base, "/api/job", {"text": JOB_PLAIN, "prev": prev}, user_hdrs("gemini", key="AQ.Ab8testKey_1234567890"))
+        assert st == 200 and len(mock.requests) - n == 2 and _tool_name(mock.last) == "job_verify", d
+        t = mock.last_text; pr = t[t.index("<pruefen>"):]
+        assert "- Scrum" in pr and "- Skywise" in pr and "- Kubernetes (auch: k8s)" in pr and "Python" not in pr and "<stellenanzeige>" in t
+        assert {r["term"]: r["importance"] for r in d["job"]["requirements"]} == EXPECT, d["job"]["requirements"]
+        assert d["reconciled"] == {"checked": 3, "kept": 2, "removed": 1}, d["reconciled"]
+        n = len(mock.requests); api(base, "/api/job", {"text": JOB_PLAIN + " Neu.", "prev": prev}, user_hdrs("gemini", key="AQ.Ab8testKey_1234567890"))
+        assert len(mock.requests) - n == 1, "Andere Anzeige: keine Nachprüfung"
+    with Pages() as pages, MockClaude() as mock:                     # Browser-Modus: gleiche Logik wie der Server
+        ctx, pg, errs = open_web(b, pages, mock, init_script=ai_settings_script(provider="gemini", key="AQ.Ab8testKey_1234567890"))
+        for txt in (JOB_PLAIN, "Ärger  mit\nC++ & C#"):
+            assert pg.evaluate("t => textSig(t)", txt) == jobs.text_sig(txt), "Fingerabdruck wie auf dem Server"
+        P, C = jobs.clean_analysis(ANALYSIS)["requirements"], jobs.clean_analysis(ANALYSIS_DRIFT)["requirements"]
+        st_, dis, share = jobs.diff_requirements(P, C); py = jobs.merge_verified(st_, dis, VERIFY)
+        js = pg.evaluate("([p, c, v]) => { const x = diffReqs(p, c); const m = mergeVerified(x.stable, x.disputed, v); return [x.share, m.requirements, m.info]; }", [P, C, VERIFY])
+        assert abs(js[0] - share) < 1e-9 and js[1] == py[0] and js[2] == py[1], (js, py)
+        pg.click("#nb-job"); pg.fill("#jb-text", JOB_PLAIN); pg.click("#jb-analyze-text"); pg.wait_for_function("CV.job && CV.job.ai === true")
+        assert mock.last["body"]["generationConfig"]["temperature"] == 0
+        mock.analysis, mock.verify = ANALYSIS_DRIFT, VERIFY
+        pg.click("#jb-analyze-text"); pg.wait_for_function("CV.job && CV.job.reconciled")
+        assert _tool_name(mock.last) == "job_verify" and "nachgeprüft" in pg.inner_text("#jb-msg")
+        got = pg.evaluate("Object.fromEntries(CV.job.requirements.map(r => [r.term, r.importance]))")
+        assert got == EXPECT and pg.locator(".chip").count() == 6, got
+        assert not errs, errs; ctx.close()
 
 
 # ───────── Runner ─────────

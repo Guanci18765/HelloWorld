@@ -26,6 +26,7 @@ def shared():
         "mustH": jobs._MUST_H.pattern, "niceH": jobs._NICE_H.pattern,
         "otherH": jobs._OTHER_H.pattern, "mustW": jobs._MUST_W.pattern,
         "jobSystem": jobs.SYSTEM, "jobTool": jobs.TOOL,
+        "verifySystem": jobs.VERIFY_SYSTEM, "verifyTool": jobs.VERIFY_TOOL, "reconcileMin": jobs.RECONCILE_MIN,
         "importSystem": ai.IMPORT_SYSTEM, "importTool": ai.IMPORT_TOOL, "pingTool": ai.PING_TOOL,
         "providers": {k: {"label": v["label"], "model": v["model"]} for k, v in ai.PROVIDERS.items()},
         "maxPdf": ai.MAX_PDF,

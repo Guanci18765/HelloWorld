@@ -146,7 +146,8 @@ class Handler(BaseHTTPRequestHandler):
             cfg = ai.resolve(self.headers)
             if not jobs.rate_ok():
                 return self._json(429, {"error": "Zu viele Analysen. Bitte kurz warten.", "code": "rate_limit"})
-            self._json(200, jobs.analyze(url=url, text=text, cfg=cfg))
+            prev = data.get("prev") if isinstance(data.get("prev"), dict) else None
+            self._json(200, jobs.analyze(url=url, text=text, cfg=cfg, prev=prev))
         except ai.ConfigError as e:
             self._json(400, {"error": str(e), "code": "ai_config"})
         except jobs.JobError as e:
