@@ -293,5 +293,12 @@ Als Bewerber:in möchte ich, dass auch sinngemäße Treffer zählen, etwa „1&2
 - Ein Kontext-Treffer zählt nur mit wörtlichem Zitat, das die App im Lebenslauf wiederfindet. Verschwindet die Stelle aus dem Lebenslauf, zählt der Treffer nicht mehr. Zweifel ändern den Score nicht, erscheinen aber als Hinweis (⚠).
 - Startet automatisch nach jeder KI-Analyse, per Button „Lebenslauf mit KI abgleichen“ jederzeit erneut. Kontext-Treffer haben einen gestrichelten Rahmen.
 
+**US-54 ATS-Quote wie echte ATS-Systeme**
+Als Bewerber:in möchte ich, dass die Quote für dieselbe Anzeige nicht davon abhängt, wie fein die KI die Anforderungen zerlegt.
+- Studienrichtungen, die in einer Zeile als Alternativen stehen („Informatik, Data Science, Wirtschaftsinformatik oder vergleichbar“), bilden eine Gruppe. Eine davon reicht. „Master Computer Science“ wird zu Stufe „Master“ und Fach „Computer Science“.
+- Feste Gewichte pro Bereich: Abschluss 20 %, Muss-Skills 45 %, Sprachen 15 %, Wünschenswert 20 %. Innerhalb eines Bereichs zählt der Anteil, leere Bereiche werden ausgelassen. Die Aufschlüsselung steht unter der Quote.
+- Abschlüsse werden im Bildungsweg gesucht (plus Titel und Profil). Was nur im Soft-Skill-Abschnitt der Anzeige steht, wird nicht bewertet. KI-Begriffe bekommen die Schreibweisen aus dem Katalog („Informatik“ ↔ „Computer Science“).
+- Testsammlung (`tests/fixtures/eval/eval.json`): 3 erfundene Lebensläufe × 3 Anzeigen × 3 abweichende KI-Antworten. Die Quote liegt im vorher festgelegten Bereich und schwankt höchstens um 6 Punkte.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.

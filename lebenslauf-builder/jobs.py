@@ -565,6 +565,8 @@ def clean_analysis(raw):
                 "importance": "must" if r.get("importance") == "must" else "nice"}
         if isinstance(r.get("level"), str) and re.fullmatch(r"[ABC][12]", r["level"]):
             item["level"] = r["level"]
+        if isinstance(r.get("group"), str) and re.fullmatch(r"study-\d{1,4}", r["group"]):
+            item["group"] = r["group"]
         reqs.append(item)
         if len(reqs) >= MAX_REQ:
             break
@@ -607,7 +609,10 @@ KNOWN = [
     _k("Softwareentwicklung", "domain", "Software Engineering", "Software Development"), _k("Datenbanken", "domain", "Datenbank", "Database"),
     _k("Automatisierung", "domain", "Automation"), _k("Scripting", "skill", "Skripting"), _k("Testing", "skill", "Tests", "Testautomatisierung"),
     _k("Bachelor", "degree", "B.Sc.", "Bachelorabschluss"), _k("Master", "degree", "M.Sc.", "Masterabschluss"),
-    _k("Informatik", "degree", "Computer Science", "Wirtschaftsinformatik"), _k("Ausbildung", "degree"),
+    _k("Informatik", "degree", "Computer Science"), _k("Ausbildung", "degree"),
+    _k("Wirtschaftsinformatik", "degree", "Business Informatics", "Information Systems"), _k("Mathematik", "degree", "Mathematics"),
+    _k("Physik", "degree", "Physics"), _k("Elektrotechnik", "degree", "Electrical Engineering"), _k("Maschinenbau", "degree", "Mechanical Engineering"),
+    _k("Data Science", "domain", "Data Scientist"),
     _k("Teamfähigkeit", "soft", "Teamplayer", "Teamwork", "team player"), _k("Kommunikationsstärke", "soft", "Kommunikationsfähigkeit", "communication skills"),
     _k("Eigeninitiative", "soft"), _k("Selbstständigkeit", "soft", "selbstständig", "eigenverantwortlich"),
     _k("Analytisches Denken", "soft", "analytisch", "analytical"), _k("Problemlösung", "soft", "problem solving"),
@@ -662,9 +667,12 @@ _NICE_POST = re.compile(r"(is a plus|are a plus|a plus\b|ein plus|von vorteil|w�
 _NICE_PRE = re.compile(r"(preferabl|ideally|idealerweise|optimalerweise|bevorzugt)", re.I)
 
 
+SOFT_H = re.compile(r"(soft skills|persönliche kompetenz|persönlichkeit|personal skills|your personality|deine persönlichkeit)", re.I)
+
+
 def _scan(text):
-    """Zeilen mit Abschnitts-Zustand wie in analyze_simple: [(Zeile, Zustand, Muss-Zeile)]."""
-    state, out = "other", []
+    """Zeilen mit Abschnitts-Zustand wie in analyze_simple: [(Zeile, Zustand, Muss-Zeile, Soft-Skill-Abschnitt)]."""
+    state, soft, out = "other", False, []
     for line in text.split("\n"):
         short = len(line) < 90 and not line.startswith("•")
         if short and _MUST_H.search(line):
@@ -673,7 +681,10 @@ def _scan(text):
             state = "nice"
         elif short and _OTHER_H.search(line):
             state = "other"
-        out.append((line, state, state == "must" or bool(_MUST_W.search(line))))
+        head = len(line.strip()) < 40 and not line.startswith("•") and (line.rstrip().endswith(":") or bool(_MUST_H.search(line) or _NICE_H.search(line) or _OTHER_H.search(line)))
+        if head or (short and SOFT_H.search(line)):
+            soft = bool(SOFT_H.search(line))
+        out.append((line, state, state == "must" or bool(_MUST_W.search(line)), soft))
     return out
 
 
@@ -712,6 +723,19 @@ def canon_language(r):
     return r
 
 
+# Studienrichtungen: Alternativen in einer Zeile („Informatik, Data Science oder vergleichbar“) → eine Gruppe, eins reicht
+STUDY_LINE = re.compile(r"(studium|studiengang|studies|studying|degree|abschluss|enrolled|immatrikul|eingeschrieben|course of study)", re.I)
+DEGREE_LEVEL = r"^(bachelor|master|diplom|phd|promotion|doktor|abitur|ausbildung|mba|b\.?\s?sc|m\.?\s?sc|b\.?\s?a|m\.?\s?a)\.?"
+
+
+def split_level(r):
+    """„Master Computer Science“ → „Computer Science“ (die Stufe „Master“ ist ein eigener Punkt)."""
+    m = re.match(DEGREE_LEVEL + r"\s+((of|in|im|der)\s+)?(\S.*)$", r["term"], re.I)
+    if m and r["category"] in ("degree", "domain"):
+        return {**r, "term": m.group(m.lastindex), "category": "degree"}
+    return r
+
+
 def _hit_must(line, state, h):
     """Muss an dieser Fundstelle? „preferably X“ wirkt ab dem Signalwort, „… is a plus“ nicht auf Satzteile mit Muss-Wort."""
     if state == "nice":
@@ -728,8 +752,16 @@ def anchor_requirements(reqs, text, meta):
     lines = _scan(text)
     title_l = (meta.get("title") or next((l for l in text.split("\n") if 5 < len(l) < 120), "")).lower()
     simple = analyze_simple(text, {"title": title_l})["requirements"]
+    catalog = [{"term": t, "variants": list(v)} for t, _, v in KNOWN]
     canon = []
-    for r in map(canon_language, reqs):            # Doppelte zusammenfassen, Schreibweisen als Varianten behalten
+    for r in map(lambda x: canon_language(split_level(x)), reqs):     # Doppelte zusammenfassen, Schreibweisen als Varianten behalten
+        r = {**r, "variants": list(r.get("variants") or [])}
+        for k in catalog:                          # Schreibweisen aus dem Katalog ergänzen („Informatik“ ↔ „Computer Science“)
+            if _keys(r) & _keys(k):
+                for f in [k["term"]] + k["variants"]:
+                    if f.lower() != r["term"].lower() and f.lower() not in (v.lower() for v in r["variants"]):
+                        r["variants"].append(f)
+        r["variants"] = r["variants"][:8]
         q = next((q for q in canon if _keys(r) & _keys(q)), None)
         if q is None:
             canon.append({**r, "variants": list(r.get("variants") or [])})
@@ -741,14 +773,18 @@ def anchor_requirements(reqs, text, meta):
     extra = [r for r in simple if not any(_keys(r) & _keys(q) for q in reqs)]
     out, dropped = [], 0
     for r in list(reqs) + extra:
-        lvl = ""
+        lvl, study, only_soft = "", None, True
+        field = r["category"] in ("degree", "domain") and not re.match(DEGREE_LEVEL + r"$", r["term"], re.I)
         pats = [_form_re(f, r["category"] in _RELAX) for f in [r["term"]] + list(r.get("variants") or []) if f.strip()]
         imp, first = None, None
-        for i, (line, state, must_line) in enumerate(lines):
+        for i, (line, state, must_line, soft) in enumerate(lines):
             hits = [m.start() for m in (p.search(line) for p in pats) if m]
             if not hits:
                 continue
             first = i if first is None else first
+            only_soft = only_soft and soft
+            if field and study is None and line.lower() != title_l and STUDY_LINE.search(line):
+                study = i
             if r["category"] == "language" and not lvl:
                 lvl = next((level_of(_clause(line, h)) for h in hits if level_of(_clause(line, h))), "")
             if must_line and any(_hit_must(line, state, h) for h in hits):
@@ -760,11 +796,25 @@ def anchor_requirements(reqs, text, meta):
             continue
         if title_l and any(p.search(title_l) for p in pats):
             imp = "must"
-        item = {k: v for k, v in r.items() if k != "level"}
+        item = {k: v for k, v in r.items() if k not in ("level", "group")}
         item["importance"] = imp
         if lvl:
             item["level"] = lvl
+        if only_soft and item["category"] not in ("language", "degree"):
+            item["category"] = "soft"             # steht nur im Soft-Skill-Abschnitt → Haltung, nicht abhakbar
+            field = False
+        if field:                                  # Fachrichtung nur in einer Studien-Zeile ist ein Abschluss, sonst ein Fachgebiet
+            item["category"] = "degree" if study is not None else "domain"
+            if study is not None:
+                item["group"] = f"study-{study}"
         out.append((first, item))
+    sizes = {}
+    for _, r in out:
+        if r.get("group"):
+            sizes[r["group"]] = sizes.get(r["group"], 0) + 1
+    for _, r in out:
+        if r.get("group") and sizes[r["group"]] < 2:
+            del r["group"]
     out.sort(key=lambda x: (x[1]["importance"] != "must", CATEGORIES_ORDER.get(x[1]["category"], 9), x[0], x[1]["term"].lower()))
     return [r for _, r in out][:MAX_REQ], {"dropped": dropped, "added": len(extra)}
 
