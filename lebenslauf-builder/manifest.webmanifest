@@ -1,0 +1,11 @@
+{
+  "name": "Lebenslauf Builder",
+  "short_name": "Lebenslauf",
+  "description": "ATS-optimierter Lebenslauf-Builder",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#f4f4f2",
+  "theme_color": "#12141A",
+  "lang": "de",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

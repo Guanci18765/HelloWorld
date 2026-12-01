@@ -1,0 +1,1479 @@
+#!/usr/bin/env python3
+"""Prüft alle User Stories aus USER_STORIES.md gegen server.py + index.html.
+Start:  python tests/test_stories.py        (benötigt: pip install playwright && playwright install chromium)"""
+import contextlib, copy, http.client as hc, json, os, re, shutil, socket, subprocess, sys, tempfile, time
+import urllib.error, urllib.request
+from datetime import date
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+SEED = ROOT / "tests" / "fixtures" / "beispiel-lebenslauf.json"   # erfundene Beispielperson
+SEED_CV = json.loads(SEED.read_text(encoding="utf-8"))
+STORIES = []
+
+
+def story(sid, title):
+    def deco(fn):
+        STORIES.append((sid, title, fn))
+        return fn
+    return deco
+
+
+# ───────── Hilfen ─────────
+def free_port():
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
+
+
+@contextlib.contextmanager
+def server(data_dir=None, env=None):
+    tmp = Path(data_dir) if data_dir else Path(tempfile.mkdtemp())
+    port = free_port()
+    full = {k: v for k, v in os.environ.items() if not k.startswith("ANTHROPIC_")}
+    full.update(PORT=str(port), DATA_DIR=str(tmp), **(env or {}))
+    proc = subprocess.Popen([sys.executable, str(ROOT / "server.py")], env=full,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = f"http://127.0.0.1:{port}"
+    for _ in range(60):
+        try:
+            urllib.request.urlopen(base + "/healthz", timeout=1); break
+        except Exception:
+            time.sleep(0.1)
+    else:
+        proc.kill(); raise RuntimeError("Server startet nicht")
+    try:
+        yield base, tmp
+    finally:
+        proc.terminate(); proc.wait(timeout=5)
+
+
+def http(method, url, body=None, headers=None):
+    req = urllib.request.Request(url, data=body, method=method, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status, dict(r.headers), r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, dict(e.headers), e.read()
+
+
+def put_cv(base, cv):
+    return http("PUT", base + "/api/cv", json.dumps(cv).encode(), {"Content-Type": "application/json"})
+
+
+def blank_cv():
+    c = copy.deepcopy(SEED_CV)
+    c["personal"] = {k: "" for k in c["personal"]}
+    for k in ("experience", "education", "skills", "languages", "projects", "certifications", "references"):
+        c[k] = []
+    return c
+
+
+ICON_STUB = '.ti{font-style:normal}.ti-user::before{content:"u"}'
+
+
+def open_app(b, base, w=1440, h=900, mobile=False, block_api=False, init_script=None, icons=False):
+    ctx = b.new_context(viewport={"width": w, "height": h}, accept_downloads=True,
+                        device_scale_factor=2 if mobile else 1, is_mobile=mobile, has_touch=mobile)
+    if block_api:
+        ctx.route("**/api/**", lambda r: r.abort())
+    if icons:   # simuliert geladene Icon-Schrift (sonst: offline → Text-Fallback)
+        ctx.route('**/tabler-icons.min.css', lambda r: r.fulfill(status=200, content_type='text/css', body=ICON_STUB))
+    if init_script:
+        ctx.add_init_script(init_script)
+    pg = ctx.new_page()
+    errs = []
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.goto(base, wait_until="domcontentloaded")
+    pg.wait_for_function("document.querySelector('#cv-page') && document.querySelector('#ed-body').children.length")
+    if not block_api:
+        pg.wait_for_function("document.getElementById('sync-state').textContent.includes('Sync')", timeout=8000)
+    return ctx, pg, errs
+
+
+def import_seed(pg):
+    pg.set_input_files("#file-input", str(SEED))
+    pg.wait_for_selector(".cvh-name")
+
+
+def txt(pg):
+    return pg.text_content("#cv-page")
+
+
+def poll(fn, timeout=8):
+    end = time.time() + timeout
+    while time.time() < end:
+        v = fn()
+        if v:
+            return v
+        time.sleep(0.15)
+    raise AssertionError("Bedingung nicht eingetreten")
+
+
+def add_entry(pg, nav_id, label, fields):
+    pg.click(nav_id); pg.click(f"text={label}")
+    for k, v in fields.items():
+        pg.fill(f"#ef-{k}", v)
+    pg.click(".inline-editor .add-btn")
+
+
+def section(pg, title):
+    return pg.evaluate("t => { const s=[...document.querySelectorAll('#cv-page .cvs')].find(x=>x.querySelector('.cvs-t').textContent===t);"
+                       " return s ? {size:s.style.fontSize, li:s.querySelectorAll('li').length, px:parseFloat(getComputedStyle(s).fontSize)} : null }", title)
+
+
+def scale_of(pg):
+    return pg.evaluate("() => new DOMMatrix(getComputedStyle(document.getElementById('cv-page')).transform).a")
+
+
+def no_hscroll(pg):
+    return pg.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1 && document.body.scrollWidth <= window.innerWidth + 1")
+
+
+# ───────── Stories ─────────
+@story("US-01", "Abschnitte auswählen und befüllen")
+def t01(b):
+    with server() as (base, _):
+        ctx, pg, errs = open_app(b, base)
+        names = pg.locator(".nav-btn .nlabel").all_inner_texts()
+        for need in ["Persönliche Daten", "Zusammenfassung", "Berufserfahrung", "Ausbildung", "Fähigkeiten", "Sprachen",
+                     "Projekte", "Zertifikate", "Referenzen", "Interessen", "Design & Layout", "Abschnitte verwalten"]:
+            assert need in names, f"Navigation ohne {need}"
+        add_entry(pg, "#nb-experience", "Stelle hinzufügen",
+                  {"jobtitle": "Werkstudent Test", "company": "Muster GmbH", "start": "01/2025", "end": "jetzt"})
+        assert "Werkstudent Test" in txt(pg) and "Muster GmbH" in txt(pg)
+        pg.click("#nb-sections"); pg.locator(".toggle-row", has_text="Berufserfahrung").locator(".tog").click()
+        assert "Werkstudent Test" not in txt(pg), "Abschnitt nicht ausgeblendet"
+        assert pg.evaluate("CV.experience.length") == 1, "Daten gingen beim Ausblenden verloren"
+        assert not errs, errs; ctx.close()
+
+
+@story("US-02", "Einträge bearbeiten und löschen (2 Klicks)")
+def t02(b):
+    with server() as (base, _):
+        ctx, pg, errs = open_app(b, base)
+        add_entry(pg, "#nb-experience", "Stelle hinzufügen", {"jobtitle": "Alt-Titel", "company": "X"})
+        pg.click('.entry-card .icon-btn[title="Bearbeiten"]'); pg.fill("#ef-jobtitle", "Neu-Titel")
+        pg.click(".inline-editor .add-btn")
+        assert "Neu-Titel" in txt(pg) and "Alt-Titel" not in txt(pg)
+        pg.click(".entry-card .icon-btn.danger")
+        assert pg.locator(".entry-card .icon-btn.danger").inner_text().strip() == "Sicher?"
+        assert "Neu-Titel" in txt(pg), "Erster Klick darf noch nicht löschen"
+        pg.click(".entry-card .icon-btn.danger")
+        assert "Neu-Titel" not in txt(pg), "Zweiter Klick löscht nicht"
+        assert not errs, errs; ctx.close()
+
+
+@story("US-03", "Bullet-Points in allen Abschnitten")
+def t03(b):
+    with server() as (base, _):
+        ctx, pg, errs = open_app(b, base)
+        cv = blank_cv(); cv["personal"]["name"] = "Test Person"
+        cv["experience"] = [dict(jobtitle="A", company="", location="", start="", end="", desc="Punkt 1\nPunkt 2"),
+                            dict(jobtitle="B", company="", location="", start="", end="", desc="Nur Text")]
+        cv["education"] = [dict(degree="E", school="", location="", start="", end="", grade="", desc="-X\n-Y\n-Z")]
+        cv["projects"] = [dict(name="P", tech="", url="", start="", end="", desc="- Eins")]
+        pg.evaluate("c => { CV = c; renderCV(); }", cv)
+        assert section(pg, "Berufserfahrung")["li"] == 2
+        assert section(pg, "Bildungsweg")["li"] == 3
+        assert section(pg, "Projekte")["li"] == 1
+        assert "Nur Text" in txt(pg)
+        assert not errs, errs; ctx.close()
+
+
+@story("US-04", "Größe pro Abschnitt einstellen")
+def t04(b):
+    with server() as (base, _):
+        ctx, pg, errs = open_app(b, base)
+        import_seed(pg)
+        base_px = section(pg, "Berufserfahrung")["px"]
+        pg.click("#nb-sections")
+        sl = pg.locator("input[oninput*=\"setSectionSize('experience'\"]")
+        sl.evaluate("e => { e.value = 130; e.dispatchEvent(new Event('input')); }")
+        s = section(pg, "Berufserfahrung")
+        assert s["size"] == "1.3em" and s["px"] > base_px * 1.25, s
+        sl.evaluate("e => { e.value = 70; e.dispatchEvent(new Event('input')); }")
+        assert section(pg, "Berufserfahrung")["size"] == "0.7em"
+        assert section(pg, "Bildungsweg")["size"] in ("", "1em"), "Andere Abschnitte dürfen sich nicht ändern"
+        assert not errs, errs; ctx.close()
+
+
+@story("US-05", "Design im Wozber-Stil, Farbe und Schrift")
+def t05(b):
+    with server() as (base, _):
+        ctx, pg, errs = open_app(b, base)
+        import_seed(pg)
+        assert pg.locator(".cvh-photo").count() == 1 and pg.locator(".cvh-c svg").count() >= 3
+        st = pg.evaluate("() => { const t=document.querySelector('.cvs-t'); const c=getComputedStyle(t); return [c.textTransform,c.borderBottomStyle]; }")
+        assert st == ["uppercase", "dotted"], st
+        page_box = pg.locator("#cv-page").bounding_box(); d = pg.locator(".cve-d").first.bounding_box()
+        assert d["x"] + d["width"] >= page_box["x"] + page_box["width"] * 0.85, "Datum nicht rechts"
+        pg.click("#nb-design"); pg.click('.color-dot[title="#2563eb"]')
+        assert pg.evaluate("getComputedStyle(document.querySelector('.cvs-t')).color") == "rgb(37, 99, 235)"
+        pg.select_option("#df-font", "Georgia")
+        assert "Georgia" in pg.evaluate("getComputedStyle(document.getElementById('cv-page')).fontFamily")
+        assert not errs, errs; ctx.close()
+
+
+@story("US-06", "Foto hochladen und entfernen")
+def t06(b):
+    from PIL import Image
+    img = Path(tempfile.mkdtemp()) / "foto.png"; Image.new("RGB", (400, 300), (200, 100, 50)).save(img)
+    with server() as (base, _):
+        ctx, pg, errs = open_app(b, base)
+        pg.fill("#pf-name", "Test Person"); pg.click(".save-btn")
+        pg.set_input_files("#photo-input", str(img)); pg.wait_for_selector(".cvh-photo")
+        assert pg.evaluate("() => { const i=document.querySelector('.cvh-photo'); return [i.src.slice(0,15), i.naturalWidth, i.naturalHeight]; }") == ["data:image/jpeg", 300, 300]
+        assert pg.input_value("#pf-name") == "Test Person", "Eingabe ging beim Upload verloren"
+        pg.click("text=Entfernen")
+        assert pg.locator(".cvh-photo").count() == 0
+        assert not errs, errs; ctx.close()
+
+
+@story("US-07", "ATS-Bewertung live und mit Tipps")
+def t07(b):
+    with server() as (base, _):
+        ctx, pg, errs = open_app(b, base)
+        assert pg.inner_text("#ats-badge") == "0%"
+        import_seed(pg)
+        s1 = int(pg.inner_text("#ats-badge").rstrip("%")); assert s1 > 0
+        pg.click("text=Vollständige Analyse"); pg.wait_for_selector("#ats-modal", state="visible")
+        assert pg.locator(".ats-check-item").count() == 12 and pg.locator(".atip").count() >= 1
+        pg.click(".modal-close")
+        pg.click("#nb-summary"); pg.fill("#sf-text", "Motivierter Informatikstudent mit Erfahrung in IT-Support, Systemadministration und Softwareentwicklung im Team.")
+        pg.click(".save-btn")
+        assert int(pg.inner_text("#ats-badge").rstrip("%")) > s1, "Score steigt nicht"
+        assert not errs, errs; ctx.close()
+
+
+@story("US-08", "Autosave im Browser (ohne Server)")
+def t08(b):
+    with server() as (base, _):
+        ctx, pg, errs = open_app(b, base, block_api=True)
+        import_seed(pg); pg.reload(wait_until="domcontentloaded")
+        pg.wait_for_selector(".cvh-name")
+        assert "Max Mustermann" in txt(pg)
+        assert not [e for e in errs], errs; ctx.close()
+
+
+@story("US-09", "Export und Import als JSON")
+def t09(b):
+    with server() as (base, _):
+        ctx, pg, errs = open_app(b, base)
+        import_seed(pg)
+        with pg.expect_download() as d:
+            pg.locator(".preview-bar .tb-btn", has_text="Speichern").click()
+        p = d.value.path(); data = json.loads(Path(p).read_text(encoding="utf-8"))
+        assert data["personal"]["name"] == "Max Mustermann"
+        pg.click("#reset-btn"); pg.click("#reset-btn"); assert "Fang an" in txt(pg)
+        pg.set_input_files("#file-input", str(p)); pg.wait_for_selector(".cvh-name")
+        assert "Max Mustermann" in txt(pg)
+        assert not errs, errs; ctx.close()
+
+
+@story("US-10", "Leerer Start und Zurücksetzen (2 Klicks)")
+def t10(b):
+    with server() as (base, _):
+        ctx, pg, errs = open_app(b, base)
+        assert "Fang an" in txt(pg)
+        assert pg.evaluate("DEFAULT_CV.experience.length === 0 && DEFAULT_CV.personal.name === ''")
+        import_seed(pg)
+        pg.click("#reset-btn"); assert pg.inner_text("#reset-btn").strip() == "Sicher?" and "Mustermann" in txt(pg)
+        pg.click("#reset-btn"); assert "Fang an" in txt(pg)
+        assert not errs, errs; ctx.close()
+
+
+@story("US-11", "PDF mit echtem Text (Server)")
+def t11(b):
+    with server() as (base, _):
+        ctx, pg, errs = open_app(b, base)
+        import_seed(pg)
+        with pg.expect_download(timeout=60000) as d:
+            pg.click("#pdf-btn")
+        assert d.value.suggested_filename == "Max_Mustermann_Lebenslauf.pdf", d.value.suggested_filename
+        f = Path(d.value.path()); assert f.read_bytes()[:4] == b"%PDF"
+        if shutil.which("pdfinfo"):
+            info = subprocess.run(["pdfinfo", str(f)], capture_output=True, text=True).stdout
+            w, h = map(float, re.search(r"Page size:\s+([\d.]+) x ([\d.]+)", info).groups())
+            assert abs(w - 595.3) < 2 and abs(h - 841.9) < 2, ("Kein A4", w, h)
+            text = subprocess.run(["pdftotext", str(f), "-"], capture_output=True, text=True).stdout
+            for need in ["Max Mustermann", "IT-Werkstudent", "Hackathon", "max.mustermann@example.com"]:
+                assert need in text, f"{need} nicht als Text im PDF"
+        st, h, body = http("POST", base + "/api/pdf", json.dumps(SEED_CV).encode(), {"Content-Type": "application/json"})
+        assert st == 200 and h["Content-Type"] == "application/pdf" and body[:4] == b"%PDF"
+        assert not errs, errs; ctx.close()
+
+
+@story("US-12", "PDF-Fallback ohne Server (Druckdialog)")
+def t12(b):
+    with server() as (base, _):
+        ctx, pg, errs = open_app(b, base, init_script="window.__p = 0; window.print = () => { window.__p++; };")
+        import_seed(pg)
+        ctx.route("**/api/pdf", lambda r: r.abort())
+        pg.click("#pdf-btn"); poll(lambda: pg.evaluate("window.__p") == 1)
+        assert pg.inner_text("#pdf-btn").strip() == "PDF" and pg.is_enabled("#pdf-btn")
+        assert not errs, errs; ctx.close()
+
+
+@story("US-13", "Handy: Tabs, Touch, kein Seitwärts-Scrollen")
+def t13(b):
+    with server() as (base, _):
+        assert put_cv(base, SEED_CV)[0] == 200
+        ctx, pg, errs = open_app(b, base, 390, 844, mobile=True)
+        pg.wait_for_selector(".cvh-name")
+        assert pg.locator(".mobile-bar").is_visible() and pg.locator(".preview-panel").is_visible()
+        assert not pg.locator(".sidebar").is_visible() and not pg.locator(".editor").is_visible()
+        assert no_hscroll(pg), "Seitwärts-Scrollen auf dem Handy"
+        box = pg.locator("#cv-page").bounding_box(); assert box["x"] >= 0 and box["x"] + box["width"] <= 391, box
+        pb = pg.locator('#pdf-btn').bounding_box(); assert 0 <= pb['x'] and pb['x'] + pb['width'] <= 391, 'PDF-Button am Handy nicht sichtbar'
+        assert pg.evaluate("matchMedia('(pointer: coarse)').matches")
+        for sel in (".mobile-bar button",):
+            assert min(x["height"] for x in [e.bounding_box() for e in pg.locator(sel).all()]) >= 44
+        pg.tap('.mobile-bar [data-v="nav"]'); assert pg.locator(".sidebar").is_visible() and not pg.locator(".preview-panel").is_visible()
+        assert pg.locator("#nb-experience").bounding_box()["height"] >= 44
+        pg.tap("#nb-experience")
+        assert pg.locator(".editor").is_visible() and pg.inner_text("#ed-title") == "Berufserfahrung"
+        assert pg.locator(".entry-card").count() == 2
+        sv = pg.locator(".save-btn").bounding_box(); assert sv["y"] + sv["height"] <= 844 - 56 + 2, "Speichern verdeckt"
+        pg.tap('.mobile-bar [data-v="nav"]'); pg.tap("#nb-personal")
+        assert pg.evaluate("getComputedStyle(document.getElementById('pf-name')).fontSize") == "16px"
+        pg.tap('.mobile-bar [data-v="nav"]'); pg.tap(".ats-btn"); pg.wait_for_selector("#ats-modal", state="visible")
+        mb = pg.locator(".modal-box").bounding_box(); assert mb["x"] >= 0 and mb["x"] + mb["width"] <= 391
+        assert no_hscroll(pg) and not errs, errs; ctx.close()
+        ctx, pg, errs = open_app(b, base, 820, 1180, mobile=True)   # Tablet hochkant = Tab-Layout
+        pg.wait_for_selector(".cvh-name")
+        assert pg.locator(".mobile-bar").is_visible() and no_hscroll(pg) and not errs; ctx.close()
+
+
+@story("US-14", "Tablet quer: Editor + Vorschau nebeneinander (Icon-Leiste bzw. Text-Fallback)")
+def t14(b):
+    with server() as (base, _):
+        put_cv(base, SEED_CV)
+        for icons in (True, False):
+            ctx, pg, errs = open_app(b, base, 1024, 768, mobile=True, icons=icons)
+            pg.wait_for_selector(".cvh-name"); pg.wait_for_timeout(300)
+            sb = pg.locator(".sidebar").bounding_box(); ed = pg.locator(".editor").bounding_box(); pv = pg.locator(".preview-panel").bounding_box()
+            if icons:
+                assert sb["width"] <= 80 and not pg.locator(".nav-btn .nlabel").first.is_visible(), "Icon-Leiste fehlt"
+            else:
+                assert pg.evaluate("document.documentElement.classList.contains('no-icons')")
+                assert pg.locator(".nav-btn .nlabel").first.is_visible() and sb["width"] <= 200, "Text-Fallback fehlt"
+            assert pg.locator(".editor").is_visible() and pg.locator(".preview-panel").is_visible() and ed["x"] + ed["width"] <= pv["x"] + 2
+            assert not pg.locator(".mobile-bar").is_visible() and no_hscroll(pg)
+            k = scale_of(pg); assert 0.5 <= k <= 1.4, k
+            assert not errs, errs; ctx.close()
+
+
+@story("US-15", "Desktop: 3 Spalten, große Vorschau")
+def t15(b):
+    with server() as (base, _):
+        put_cv(base, SEED_CV)
+        ctx, pg, errs = open_app(b, base, 1440, 900)
+        pg.wait_for_selector(".cvh-name")
+        assert pg.locator(".sidebar").bounding_box()["width"] >= 240 and pg.locator(".nav-btn .nlabel").first.is_visible()
+        assert pg.locator(".editor").is_visible() and pg.locator(".preview-panel").is_visible() and not pg.locator(".mobile-bar").is_visible()
+        k = scale_of(pg); assert 1.1 <= k <= 1.31, k
+        w = pg.locator("#cv-scale").bounding_box()["width"]; assert abs(w - 620 * k) < 2
+        assert no_hscroll(pg) and not errs, errs; ctx.close()
+
+
+@story("US-16", "Gerätübergreifender Stand (Sync)")
+def t16(b):
+    with server() as (base, _):
+        ca, pa, ea = open_app(b, base); import_seed(pa)
+        poll(lambda: b"Mustermann" in http("GET", base + "/api/cv")[2])
+        cb, pb, eb = open_app(b, base, 390, 844, mobile=True)          # zweites Gerät, leerer lokaler Speicher
+        pb.wait_for_selector(".cvh-name"); assert "Max Mustermann" in txt(pb)
+        pb.tap('.mobile-bar [data-v="nav"]'); pb.tap("#nb-personal"); pb.fill("#pf-title", "Neuer Titel"); pb.tap(".save-btn")
+        poll(lambda: b"Neuer Titel" in http("GET", base + "/api/cv")[2])
+        pa.reload(wait_until="domcontentloaded"); pa.wait_for_function("document.querySelector('.cvh-title') && document.querySelector('.cvh-title').textContent === 'Neuer Titel'")
+        assert not ea and not eb; ca.close(); cb.close()
+    with server() as (base, _):                                        # leerer Server darf lokal nichts überschreiben
+        put_cv(base, blank_cv())
+        init = "localStorage.setItem('cv-builder-v2', %s)" % json.dumps(json.dumps(SEED_CV))
+        ctx, pg, errs = open_app(b, base, init_script=init)
+        pg.wait_for_selector(".cvh-name"); assert "Max Mustermann" in txt(pg)
+        poll(lambda: b"Mustermann" in http("GET", base + "/api/cv")[2])
+        assert not errs; ctx.close()
+
+
+@story("US-17", "Docker-Betrieb: Healthcheck, Persistenz, Dateien")
+def t17(b):
+    tmp = Path(tempfile.mkdtemp())
+    with server(tmp) as (base, _):
+        st, _, body = http("GET", base + "/healthz"); assert st == 200 and body == b"ok"
+        assert put_cv(base, SEED_CV)[0] == 200
+    with server(tmp) as (base, _):                                     # Neustart, gleiches Volume
+        assert json.loads(http("GET", base + "/api/cv")[2])["personal"]["name"] == "Max Mustermann"
+    df = (ROOT / "Dockerfile").read_text(); dc = (ROOT / "docker-compose.yml").read_text()
+    for need in ("HEALTHCHECK", "EXPOSE 8080", "playwright install", "COPY server.py jobs.py ai.py index.html manifest.webmanifest icon.svg"):
+        assert need in df, f"Dockerfile ohne {need}"
+    for need in ("8080:8080", "./data:/data", "restart: unless-stopped", "shm_size"):
+        assert need in dc, f"compose ohne {need}"
+    for f in ("server.py", "jobs.py", "ai.py", "index.html", "manifest.webmanifest", "icon.svg"):
+        assert (ROOT / f).exists(), f
+
+
+@story("US-18", "Sicherheit: nur App-Dateien, saubere Fehler")
+def t18(b):
+    with server() as (base, _):
+        host, port = base.replace("http://", "").split(":")
+        for path in ("/server.py", "/../server.py", "/%2e%2e/server.py", "/data/cv.json", "/Dockerfile", "/jobs.py", "/ai.py", "/.env", "/tests/test_stories.py"):
+            c = hc.HTTPConnection(host, int(port)); c.request("GET", path); r = c.getresponse(); r.read()
+            assert r.status == 404, f"{path} → {r.status}"
+        assert http("POST", base + "/api/pdf", b"{kaputt", {"Content-Type": "application/json"})[0] == 400
+        assert put_cv(base, {"a": 1})[0] == 400
+        c = hc.HTTPConnection(host, int(port)); c.putrequest("PUT", "/api/cv"); c.putheader("Content-Length", str(6 * 1024 * 1024)); c.endheaders()
+        assert c.getresponse().status == 413
+        assert http("GET", base + "/")[1].get("X-Content-Type-Options") == "nosniff"
+
+
+@story("US-19", "Als App installierbar (PWA)")
+def t19(b):
+    with server() as (base, _):
+        st, h, body = http("GET", base + "/manifest.webmanifest")
+        m = json.loads(body); assert st == 200 and "manifest" in h["Content-Type"] and m["name"] and m["icons"] and m["display"] == "standalone"
+        st, h, _ = http("GET", base + "/icon.svg"); assert st == 200 and h["Content-Type"] == "image/svg+xml"
+        html = http("GET", base + "/")[2].decode()
+        for need in ('rel="manifest"', "viewport-fit=cover", 'name="theme-color"', "apple-mobile-web-app-capable"):
+            assert need in html, need
+
+
+@story("US-20", "Tägliche Backups (letzte 7)")
+def t20(b):
+    with server() as (base, tmp):
+        put_cv(base, SEED_CV)
+        changed = copy.deepcopy(SEED_CV); changed["personal"]["name"] = "Geändert Name"
+        put_cv(base, changed)
+        bak = tmp / f"cv-{date.today():%Y%m%d}.json.bak"
+        assert bak.exists() and json.loads(bak.read_text(encoding="utf-8"))["personal"]["name"] == "Max Mustermann"
+        changed["personal"]["name"] = "Nochmal"; put_cv(base, changed)
+        assert json.loads(bak.read_text(encoding="utf-8"))["personal"]["name"] == "Max Mustermann", "Backup wurde überschrieben"
+        assert json.loads(http("GET", base + "/api/cv")[2])["personal"]["name"] == "Nochmal"
+
+
+
+# ───────── Stellenanzeigen: Testumgebung (lokale Anzeigenseiten + Fake-Claude-API) ─────────
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import threading
+
+JOB_STATIC = """<html><head><title>Werkstudent IT-Support (m/w/d) – Muster AG</title></head><body><nav>Menü Karriere Kontakt</nav>
+<h1>Werkstudent IT-Support (m/w/d)</h1><p>Muster AG in Hamburg sucht Verstärkung für das IT-Team.</p>
+<h2>Deine Aufgaben</h2><ul><li>1st und 2nd Level Support für Windows und Linux</li><li>Automatisierung mit Python und PowerShell</li></ul>
+<h2>Dein Profil</h2><ul><li>Laufendes Studium der Informatik (Bachelor)</li><li>Erfahrung mit Docker und Kubernetes</li><li>Sehr gute Deutsch- und Englischkenntnisse</li><li>Teamfähigkeit und Eigeninitiative</li></ul>
+<h2>Wünschenswert</h2><ul><li>Kenntnisse in Scrum</li></ul>
+<h2>Wir bieten</h2><p>Flexible Arbeitszeiten, Homeoffice und ein junges Team in bester Lage. Bewirb dich jetzt mit deinem Lebenslauf.</p></body></html>"""
+JOB_PLAIN = """Werkstudent IT-Support (m/w/d)
+Muster AG in Hamburg sucht Verstärkung für das IT-Team.
+Deine Aufgaben
+• 1st und 2nd Level Support für Windows und Linux
+• Automatisierung mit Python und PowerShell
+Dein Profil
+• Laufendes Studium der Informatik (Bachelor)
+• Erfahrung mit Docker und Kubernetes
+• Sehr gute Deutsch- und Englischkenntnisse
+• Teamfähigkeit und Eigeninitiative
+Wünschenswert
+• Kenntnisse in Scrum
+Wir bieten
+Flexible Arbeitszeiten, Homeoffice und ein junges Team in bester Lage."""
+_LD = {"@context": "https://schema.org", "@type": "JobPosting", "title": "Backend Entwickler", "hiringOrganization": {"@type": "Organization", "name": "LD GmbH"},
+       "jobLocation": {"@type": "Place", "address": {"addressLocality": "Berlin"}},
+       "description": "<p>Wir suchen eine Backend-Entwicklerin oder einen Backend-Entwickler für unser Produktteam.</p><ul><li>Python und Django im Alltag</li><li>PostgreSQL und Docker</li></ul><p>Du arbeitest eng mit dem Frontend-Team zusammen, schreibst Tests und sorgst für sauberen, wartbaren Code. Erfahrung mit CI/CD ist ein Plus.</p>"}
+JOB_LD = "<html><head><title>Karriere</title><script type='application/ld+json'>" + json.dumps(_LD) + "</script></head><body>Lade …</body></html>"
+JOB_JS = ("<html><body><div id='app'>Lade …</div><script>setTimeout(()=>{document.getElementById('app').innerHTML="
+          "'<h1>Systemadministrator (m/w/d)</h1><p>Du betreust unsere Serverlandschaft mit Ansible und Terraform, pflegst Windows- und Linux-Server, "
+          "baust Monitoring auf und bist Ansprechpartner für das Team. Wir erwarten Erfahrung in der Systemadministration und Spaß an Automatisierung. "
+          "Zum Team gehören aktuell zwölf Kolleginnen und Kollegen an zwei Standorten.</p>'},150)</script></body></html>")
+
+
+class Site:
+    """Lokale Anzeigenseiten (nur mit ALLOW_PRIVATE_FETCH=1 abrufbar)."""
+    def __init__(self):
+        outer = self
+        self.hits = {}
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_GET(self):
+                outer.hits[self.path] = outer.hits.get(self.path, 0) + 1
+                pages = {"/job-static": JOB_STATIC, "/job-ld": JOB_LD, "/job-js": JOB_JS, "/empty": "<html><body>Hallo</body></html>", "/secret": "GEHEIM"}
+                if self.path == "/403":
+                    return self._r(403, "no")
+                if self.path == "/redir":
+                    self.send_response(302); self.send_header("Location", "/job-static"); self.end_headers(); return
+                if self.path == "/to-private":
+                    self.send_response(302); self.send_header("Location", f"http://127.0.0.1:{outer.port}/secret"); self.end_headers(); return
+                if self.path in pages:
+                    return self._r(200, pages[self.path])
+                self._r(404, "nf")
+            def _r(self, code, body):
+                b = body.encode(); self.send_response(code); self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.port = self.httpd.server_address[1]
+
+    def url(self, path): return f"http://127.0.0.1:{self.port}{path}"
+    def __enter__(self): threading.Thread(target=self.httpd.serve_forever, daemon=True).start(); return self
+    def __exit__(self, *a): self.httpd.shutdown(); self.httpd.server_close()
+
+
+ANALYSIS = {"title": "Werkstudent IT-Support (m/w/d)", "company": "Muster AG", "location": "Hamburg", "seniority": "Werkstudent",
+            "summary": "Unterstützung des IT-Teams im Support und bei der Automatisierung.",
+            "requirements": [
+                {"term": "Python", "variants": [], "category": "skill", "importance": "must"},
+                {"term": "Kubernetes", "variants": ["k8s"], "category": "tool", "importance": "must"},
+                {"term": "Docker", "variants": [], "category": "tool", "importance": "must"},
+                {"term": "Englisch", "variants": ["English"], "category": "language", "importance": "must"},
+                {"term": "Scrum", "variants": [], "category": "skill", "importance": "nice"},
+                {"term": "Teamfähigkeit", "variants": ["Teamplayer"], "category": "soft", "importance": "must"}],
+            "tips": ["Hebe deine Erfahrung im IT-Support hervor."]}
+
+
+IMPORT_CV = {
+    "personal": {"name": "Max Import", "title": "Werkstudent", "email": "max@example.com", "phone": "+49 40 123", "location": "Hamburg", "linkedin": "", "website": ""},
+    "summary": "Motivierter Student.",
+    "experience": [{"jobtitle": "IT-Support", "company": "Firma A", "location": "Hamburg", "start": "2024", "end": "Heute", "desc": "- Support\n- Doku"},
+                   {"jobtitle": "Kellner", "company": "Café B", "location": "", "start": "2021", "end": "2023", "desc": ""}],
+    "education": [{"degree": "B.Sc. Informatik", "school": "TU Hamburg", "location": "", "start": "2023", "end": "Heute", "grade": "", "desc": ""}],
+    "skills": [{"name": "Python", "level": 4}, {"name": "Docker", "level": 9}, {"name": "Kubernetes"}],
+    "languages": [{"name": "Deutsch", "level": "Muttersprache"}, {"name": "Englisch", "level": "C1"}],
+    "projects": [{"name": "Homelab", "tech": "Linux", "url": "", "start": "", "end": "", "desc": "- Server"}],
+    "certifications": [], "hobbies": "Fußball"}
+
+
+class MockClaude:
+    """Fake für Anthropic (/v1/messages) und OpenAI-kompatible APIs (/chat/completions). Antwortet je nach Werkzeug."""
+    def __init__(self):
+        outer = self
+        self.requests, self.mode, self.analysis, self.import_cv = [], "ok", ANALYSIS, IMPORT_CV
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0); body = json.loads(self.rfile.read(n))
+                outer.requests.append({"path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body})
+                if outer.mode in ("e500", "e401", "e401key"):
+                    code = 500 if outer.mode == "e500" else 401
+                    msg = "invalid x-api-key " + self.headers.get("x-api-key", "") + self.headers.get("authorization", "") + self.headers.get("x-goog-api-key", "") if outer.mode == "e401key" else "boom"
+                    return self._r(code, {"type": "error", "error": {"type": "api_error", "message": msg}})
+                tools = body.get("tools") or [{}]
+                name = tools[0].get("name") or tools[0].get("function", {}).get("name") or (tools[0].get("functionDeclarations") or [{}])[0].get("name")
+                inp = {"cv_import": outer.import_cv, "connection_test": {"ok": True}}.get(name, outer.analysis)
+                if outer.mode == "empty" and name == "job_analysis":
+                    inp = {**outer.analysis, "requirements": []}
+                if ":generateContent" in self.path:
+                    return self._r(200, {"candidates": [{"content": {"role": "model", "parts": [{"functionCall": {"name": name, "args": inp}}]}, "finishReason": "STOP"}]})
+                if self.path.endswith("/chat/completions"):
+                    return self._r(200, {"id": "chatcmpl-1", "object": "chat.completion", "model": body.get("model"),
+                                         "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {"role": "assistant", "content": None,
+                                                      "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": name, "arguments": json.dumps(inp)}}]}}]})
+                self._r(200, {"id": "msg_1", "type": "message", "role": "assistant", "model": body.get("model"), "stop_reason": "tool_use",
+                              "content": [{"type": "tool_use", "id": "toolu_1", "name": name, "input": inp}],
+                              "usage": {"input_tokens": 10, "output_tokens": 10}})
+            def _r(self, code, obj):
+                b = json.dumps(obj).encode(); self.send_response(code); self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+
+    @property
+    def last(self): return self.requests[-1]
+    @property
+    def last_text(self):
+        b = self.requests[-1]["body"]
+        if "contents" in b:                                     # Gemini-Format
+            return "\n".join(p.get("text", "") for p in b["contents"][0]["parts"] if "text" in p)
+        if "system" not in b:                                   # OpenAI-Format
+            return b["messages"][-1]["content"]
+        c = b["messages"][0]["content"]
+        return c if isinstance(c, str) else "\n".join(x.get("text", "") for x in c if x.get("type") == "text")
+    def __enter__(self): threading.Thread(target=self.httpd.serve_forever, daemon=True).start(); return self
+    def __exit__(self, *a): self.httpd.shutdown(); self.httpd.server_close()
+
+
+KEY = "test-key-123"
+def ai_env(mock, **extra):
+    return dict(ANTHROPIC_API_KEY=KEY, ANTHROPIC_BASE_URL=mock.url, ALLOW_PRIVATE_FETCH="1", **extra)
+def job_post(base, **body):
+    st, h, raw = http("POST", base + "/api/job", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    return st, json.loads(raw or b"{}")
+def to_int(x): return int(x + 0.5)
+
+
+@story("US-21", "Stellenanzeige per Link analysieren (KI)")
+def t21(b):
+    with Site() as site, MockClaude() as mock, server(env=ai_env(mock)) as (base, _):
+        ctx, pg, errs = open_app(b, base); import_seed(pg)
+        pg.wait_for_function("typeof JOB_STATUS !== 'undefined'")
+        pg.click("#nb-job")
+        assert "KI-Analyse aktiv" in pg.inner_text("#ed-body")
+        pg.click("#jb-analyze"); assert "Bitte einen Link" in pg.inner_text("#jb-msg")
+        pg.fill("#jb-url", site.url("/job-static")); pg.click("#jb-analyze")
+        pg.wait_for_selector(".jb-title")
+        assert pg.inner_text(".jb-title") == "Werkstudent IT-Support (m/w/d)"
+        assert pg.locator(".chip.ok").count() == 2 and pg.locator(".chip.miss").count() == 3 and pg.locator(".chip.muted").count() == 1
+        r = mock.requests[-1]; h = r["headers"]; body = r["body"]
+        assert r["path"] == "/v1/messages" and h["x-api-key"] == KEY and h["anthropic-version"] == "2023-06-01"
+        assert body["model"] == "claude-sonnet-5-5" and body["tool_choice"] == {"type": "tool", "name": "job_analysis"}
+        txt_sent = mock.last_text
+        assert txt_sent.startswith("<stellenanzeige>") and "Docker und Kubernetes" in txt_sent and "Menü Karriere" not in txt_sent
+        assert "Mustermann" not in json.dumps(body) and "example.com" not in json.dumps(body), "Lebenslaufdaten dürfen nicht an die KI gehen"
+        poll(lambda: b"Werkstudent IT-Support" in http("GET", base + "/api/cv")[2])
+        assert not errs, errs; ctx.close()
+        ctx, pg, errs = open_app(b, base, 390, 844, mobile=True)          # Handy (Stand kommt vom Server)
+        pg.wait_for_selector(".cvh-name")
+        pg.tap('.mobile-bar [data-v="nav"]'); pg.tap("#nb-job"); pg.wait_for_selector(".jb-title")
+        assert no_hscroll(pg) and not errs, errs; ctx.close()
+
+
+@story("US-22", "ATS-Passung zur Stelle: live, gewichtet, im Gesamtwert")
+def t22(b):
+    with Site() as site, MockClaude() as mock, server(env=ai_env(mock)) as (base, _):
+        ctx, pg, errs = open_app(b, base); import_seed(pg)
+        g = pg.evaluate("calcATS().score")
+        pg.click("#nb-job"); pg.fill("#jb-url", site.url("/job-static")); pg.click("#jb-analyze"); pg.wait_for_selector(".jb-title")
+        assert pg.inner_text(".jb-score b") == "46 %", pg.inner_text(".jb-score b")      # (3+3) / (3+3+3+3+1)
+        assert pg.inner_text("#ats-sub") == f"Allgemein {g} % · Stelle 46 %"
+        assert pg.inner_text("#ats-badge") == f"{to_int(g * 0.4 + 46 * 0.6)}%"
+        assert "Kubernetes" in pg.inner_text(".jb-tips") and "Hebe deine Erfahrung" in pg.inner_text(".jb-tips")
+        pg.click("#nb-skills"); pg.fill("#sk-name", "Kubernetes"); pg.click(".inline-editor .add-btn")
+        pg.click("#nb-job")
+        assert pg.inner_text(".jb-score b") == "69 %", "Live-Update nach neuer Fähigkeit"            # 9 / 13
+        assert pg.locator(".chip.ok").count() == 3
+        pg.click("text=Vollständige Analyse"); pg.wait_for_selector("#ats-modal", state="visible")
+        assert "Passung zur Stelle" in pg.inner_text("#ats-job") and pg.locator("#ats-job .chip").count() == 6
+        assert pg.locator(".ats-check-item").count() == 12
+        assert not errs, errs; ctx.close()
+
+
+@story("US-23", "Einfache Analyse ohne API-Key (Text einfügen)")
+def t23(b):
+    with server(env={}) as (base, _):
+        ctx, pg, errs = open_app(b, base); pg.wait_for_function("typeof JOB_STATUS !== 'undefined'")
+        pg.click("#nb-job"); assert "Einfache Analyse" in pg.inner_text("#ed-body")
+        pg.click("summary"); pg.fill("#jb-text", JOB_PLAIN); pg.click("#jb-analyze-text"); pg.wait_for_selector(".jb-title")
+        assert "Einfache Analyse (ohne KI)" in pg.inner_text(".jb-card")
+        chips = pg.locator(".chip").all_inner_texts()
+        for need in ("Python", "Docker", "Kubernetes", "Scrum", "Englisch", "Informatik"):
+            assert any(need in c for c in chips), f"{need} nicht erkannt: {chips}"
+        assert not errs, errs; ctx.close()
+        st, d = job_post(base, text=JOB_PLAIN)
+        assert st == 200 and d["ai"] is False and d["aiError"] == "" and d["via"] == "text"
+        req = {r["term"]: r for r in d["job"]["requirements"]}
+        assert req["Docker"]["importance"] == "must" and req["Kubernetes"]["importance"] == "must"
+        assert req["Scrum"]["importance"] == "nice" and req["Python"]["importance"] == "nice"     # Python steht unter „Aufgaben“
+        assert req["Englisch"]["category"] == "language" and req["Teamfähigkeit"]["category"] == "soft"
+
+
+@story("US-24", "Anzeigen abrufen: HTML, JSON-LD, JavaScript-Seiten, Weiterleitungen")
+def t24(b):
+    with Site() as site, MockClaude() as mock, server(env=ai_env(mock)) as (base, _):
+        st, d = job_post(base, url=site.url("/job-static")); assert st == 200 and d["via"] == "static" and d["ai"] is True
+        assert "Docker und Kubernetes" in mock.last_text
+        st, d = job_post(base, url=site.url("/redir")); assert st == 200 and d["via"] == "static" and "Docker und Kubernetes" in mock.last_text
+        st, d = job_post(base, url=site.url("/job-ld")); assert st == 200 and d["via"] == "static"
+        for need in ("Backend Entwickler", "LD GmbH", "Berlin", "Django", "PostgreSQL"):
+            assert need in mock.last_text, f"JSON-LD: {need} fehlt"
+        assert "<p>" not in mock.last_text
+        st, d = job_post(base, url=site.url("/job-js")); assert st == 200 and d["via"] == "browser", d
+        for need in ("Systemadministrator", "Ansible", "Terraform"):
+            assert need in mock.last_text, f"JS-Seite: {need} fehlt"
+
+
+@story("US-25", "Sicherheit: SSRF-Schutz, Sanitizing der KI-Antwort, XSS")
+def t25(b):
+    with server(env={"JOB_RATE_LIMIT": "100"}) as (base, _):          # echter Betrieb: private Ziele gesperrt
+        port = base.rsplit(":", 1)[1]
+        bad = [f"http://127.0.0.1:{port}/api/cv", "http://localhost/", "http://[::1]/", "http://169.254.169.254/latest/meta-data/",
+               "http://10.0.0.1/", "http://192.168.1.1/", "http://0.0.0.0/", "http://2130706433/", "http://127.1/", "file:///etc/passwd",
+               "ftp://example.com/x", "http://user:pw@example.com/", "http://example.com:22/", "javascript:alert(1)", "//example.com"]
+        for u in bad:
+            st, d = job_post(base, url=u)
+            assert st in (400, 422) and d.get("code") in ("blocked", "bad_url", "dns"), f"{u} → {st} {d}"
+            assert "personal" not in json.dumps(d) and "root:" not in json.dumps(d)
+    import importlib
+    sys.path.insert(0, str(ROOT)); jobs = importlib.import_module("jobs")
+    with Site() as site:                                               # Weiterleitung auf private Adresse wird erkannt
+        old, old_env = jobs.check_public, os.environ.get("ALLOW_PRIVATE_FETCH")
+        def fake(host, port):
+            if host == "public.test": return "127.0.0.1"
+            raise jobs.JobError("blocked", "gesperrt", 400)
+        jobs.check_public = fake; os.environ["ALLOW_PRIVATE_FETCH"] = "1"
+        try:
+            try:
+                jobs.fetch_html(f"http://public.test:{site.port}/to-private"); raise AssertionError("Weiterleitung nicht blockiert")
+            except jobs.JobError as e:
+                assert e.code == "blocked"
+            assert site.hits.get("/secret", 0) == 0, "Privates Ziel wurde abgerufen"
+        finally:
+            jobs.check_public = old
+            if old_env is None: os.environ.pop("ALLOW_PRIVATE_FETCH", None)
+            else: os.environ["ALLOW_PRIVATE_FETCH"] = old_env
+    evil = {"title": "<b>Hack</b><script>alert(1)</script>Titel", "company": "X" * 500, "summary": "<img src=x onerror=window.__pwn=1>Kurz",
+            "requirements": [{"term": '<img src=x onerror="window.__pwn=1">Python', "variants": ["<i>py</i>"], "category": "hacker", "importance": "weird"}] +
+                            [{"term": f"Begriff{i} " + "y" * 100, "category": "skill", "importance": "must"} for i in range(60)], "tips": ["<a href=javascript:1>klick</a>"]}
+    with Site() as site, MockClaude() as mock:
+        mock.analysis = evil
+        with server(env=ai_env(mock)) as (base, _):
+            st, d = job_post(base, url=site.url("/job-static")); j = d["job"]
+            assert st == 200 and len(j["requirements"]) == 40 and j["requirements"][0]["term"] == "Python"
+            assert j["requirements"][0]["category"] == "skill" and j["requirements"][0]["importance"] == "nice"
+            assert all(len(r["term"]) <= 60 for r in j["requirements"]) and len(j["company"]) <= 80
+            assert not re.search(r"[<>]", json.dumps(j, ensure_ascii=False)), "HTML-Reste in der Antwort"
+            ctx, pg, errs = open_app(b, base); pg.wait_for_function("typeof JOB_STATUS !== 'undefined'")
+            pg.click("#nb-job"); pg.fill("#jb-url", site.url("/job-static")); pg.click("#jb-analyze"); pg.wait_for_selector(".jb-title")
+            assert pg.evaluate("window.__pwn") is None and pg.locator('#ed-body img[src="x"]').count() == 0
+            pg.evaluate("() => { CV.job.url = 'javascript:alert(1)'; renderEditor(); }")      # präparierte Import-Datei
+            assert pg.locator('#ed-body a[href^="javascript"]').count() == 0 and pg.locator("#ed-body a").count() == 0
+            assert not errs, errs; ctx.close()
+
+
+@story("US-26", "Fehlerfälle: klare Meldungen, Fallback, Limits")
+def t26(b):
+    with Site() as site, MockClaude() as mock, server(env=ai_env(mock, JOB_RATE_LIMIT="40")) as (base, _):
+        st, d = job_post(base, url=site.url("/403")); assert st == 422 and d["code"] == "fetch_failed" and "Anzeigentext" in d["hint"] and "403" in d["error"]
+        st, d = job_post(base, url="http://127.0.0.1:9/x"); assert st == 422 and d["code"] == "fetch_failed"
+        st, d = job_post(base, url=site.url("/empty")); assert st == 422 and d["code"] == "too_little_text"
+        st, d = job_post(base, text="zu kurz"); assert st == 422 and d["code"] == "too_little_text"
+        st, d = job_post(base, text="x" * 30001); assert st == 413 and d["code"] == "too_large"
+        st, d = job_post(base); assert st == 400
+        assert http("POST", base + "/api/job", b"{kaputt", {"Content-Type": "application/json"})[0] == 400
+        assert http("POST", base + "/api/job", json.dumps({"url": 5}).encode(), {"Content-Type": "application/json"})[0] == 400
+        for mode, needle in (("e500", "500"), ("e401", "API-Key"), ("empty", "keine Anforderungen")):
+            mock.mode = mode
+            st, d = job_post(base, text=JOB_PLAIN)
+            assert st == 200 and d["ai"] is False and needle in d["aiError"] and len(d["job"]["requirements"]) >= 5, (mode, d)
+        mock.mode = "ok"
+        ctx, pg, errs = open_app(b, base); pg.wait_for_function("typeof JOB_STATUS !== 'undefined'")
+        pg.click("#nb-job"); pg.fill("#jb-url", site.url("/403")); pg.click("#jb-analyze")
+        pg.wait_for_selector("#jb-msg.err"); assert "HTTP 403" in pg.inner_text("#jb-msg") and "Anzeigentext einfügen" in pg.inner_text("#jb-msg")
+        assert pg.is_visible("#jb-text"), "Textfeld sollte nach Fehler offen sein"
+        mock.mode = "e500"; pg.fill("#jb-text", JOB_PLAIN); pg.click("#jb-analyze-text"); pg.wait_for_selector(".jb-title")
+        assert "Einfache Analyse (ohne KI)" in pg.inner_text(".jb-card") and "500" in pg.inner_text(".jb-card")
+        assert not errs, errs; ctx.close()
+    with MockClaude() as mock, server(env=ai_env(mock, JOB_RATE_LIMIT="3")) as (base, _):
+        codes = [job_post(base, text=JOB_PLAIN)[0] for _ in range(4)]
+        assert codes == [200, 200, 200, 429], codes
+    with server(env={}) as (base, _):                                   # Server ohne Anzeigen-API/offline: UI bleibt bedienbar
+        ctx, pg, errs = open_app(b, base, block_api=False)
+        ctx.route("**/api/job", lambda r: r.abort())
+        pg.click("#nb-job"); pg.fill("#jb-url", "https://example.com/job"); pg.click("#jb-analyze")
+        pg.wait_for_selector("#jb-msg.err"); assert "Server" in pg.inner_text("#jb-msg"); assert not errs; ctx.close()
+
+
+@story("US-27", "Analyse bleibt erhalten, synchronisiert und lässt sich entfernen")
+def t27(b):
+    with Site() as site, MockClaude() as mock, server(env=ai_env(mock)) as (base, _):
+        ca, pa, ea = open_app(b, base); import_seed(pa)
+        g = pa.evaluate("calcATS().score")
+        pa.click("#nb-job"); pa.fill("#jb-url", site.url("/job-static")); pa.click("#jb-analyze"); pa.wait_for_selector(".jb-title")
+        assert pa.evaluate("document.getElementById('ck-job').style.display") == "inline"
+        poll(lambda: b"Werkstudent IT-Support" in http("GET", base + "/api/cv")[2])
+        cb, pb, eb = open_app(b, base); pb.wait_for_selector(".cvh-name"); pb.click("#nb-job")           # zweites Gerät
+        pb.wait_for_selector(".jb-title"); assert pb.inner_text(".jb-score b") == "46 %"
+        pa.reload(wait_until="domcontentloaded"); pa.wait_for_selector(".cvh-name"); pa.click("#nb-job"); pa.wait_for_selector(".jb-title")
+        pa.click("#jb-remove"); assert pa.inner_text("#jb-remove") == "Sicher?" and pa.locator(".jb-title").count() == 1
+        pa.click("#jb-remove"); assert pa.locator(".jb-title").count() == 0
+        assert pa.inner_text("#ats-sub") == "" and pa.inner_text("#ats-badge") == f"{g}%" and pa.evaluate("document.getElementById('ck-job').style.display") == "none"
+        poll(lambda: json.loads(http("GET", base + "/api/cv")[2]).get("job") is None)
+        assert not ea and not eb; ca.close(); cb.close()
+
+
+@story("US-28", "API-Key bleibt geheim (nur auf dem Server)")
+def t28(b):
+    with Site() as site, MockClaude() as mock, server(env=ai_env(mock)) as (base, _):
+        mock.mode = "e401"
+        st, d = job_post(base, url=site.url("/job-static")); assert st == 200 and d["ai"] is False
+        put_cv(base, SEED_CV)
+        for path in ("/", "/api/status", "/api/cv", "/manifest.webmanifest", "/healthz"):
+            st, h, body = http("GET", base + path)
+            assert KEY.encode() not in body and KEY not in json.dumps(h), f"Key in {path}"
+        assert KEY not in json.dumps(d)
+        status = json.loads(http("GET", base + "/api/status")[2]); assert status["ai"] is True and status["model"] == "claude-sonnet-5-5" and status["byok"] is True
+        assert KEY not in json.dumps(status)
+        ctx, pg, errs = open_app(b, base); assert KEY not in pg.content() and KEY not in pg.evaluate("JSON.stringify(localStorage)"); ctx.close()
+    with server(env={}) as (base, _):
+        st = json.loads(http("GET", base + "/api/status")[2]); assert st["ai"] is False and st["model"] is None
+
+
+
+# ───────── BYOK + PDF-Import ─────────
+UKEY = "sk-user-abcdef123456"
+def api(base, path, body, hdrs=None):
+    st, h, raw = http("POST", base + path, json.dumps(body).encode(), {"Content-Type": "application/json", **(hdrs or {})})
+    try:
+        return st, json.loads(raw or b"{}")
+    except ValueError:
+        return st, {}
+def user_hdrs(provider="anthropic", key=UKEY, **extra):
+    h = {"X-AI-Key": key, "X-AI-Provider": provider}
+    h.update({"X-AI-" + k.replace("_", "-").title().replace("Url", "URL"): v for k, v in extra.items()})
+    return h
+def ai_settings_script(**v):
+    d = {"provider": "anthropic", "key": UKEY, "model": "", "baseUrl": ""}; d.update(v)
+    return "localStorage.setItem('cv-ai-settings', %s)" % json.dumps(json.dumps(d))
+_PDF_CACHE = {}
+def cv_pdf(base):
+    if "cv" not in _PDF_CACHE:
+        st, _, body = http("POST", base + "/api/pdf", json.dumps(SEED_CV).encode(), {"Content-Type": "application/json"})
+        assert st == 200 and body[:4] == b"%PDF"
+        f = Path(tempfile.mkdtemp()) / "alter_lebenslauf.pdf"; f.write_bytes(body); _PDF_CACHE["cv"] = f
+    return _PDF_CACHE["cv"]
+def scan_pdf():
+    from PIL import Image
+    f = Path(tempfile.mkdtemp()) / "scan.pdf"; Image.new("RGB", (600, 800), (255, 255, 255)).save(f); return f
+def b64(path):
+    import base64
+    return "data:application/pdf;base64," + base64.b64encode(Path(path).read_bytes()).decode()
+def mock_env(mock, **extra):
+    return dict(ANTHROPIC_BASE_URL=mock.url, OPENAI_BASE_URL=mock.url + "/v1", GEMINI_BASE_URL=mock.url, ALLOW_PRIVATE_FETCH="1", **extra)
+
+
+@story("US-29", "BYOK: eigenen API-Key speichern, testen, löschen (bleibt im Browser)")
+def t29(b):
+    with MockClaude() as mock, server(env=mock_env(mock)) as (base, _):
+        ctx, pg, errs = open_app(b, base); import_seed(pg)
+        pg.wait_for_function("typeof JOB_STATUS !== 'undefined'"); pg.click("#nb-ai")
+        assert "Noch kein API-Key" in pg.inner_text("#ai-state")
+        pg.click("#ai-test"); assert "Bitte einen API-Key" in pg.inner_text("#ai-msg")
+        pg.fill("#ai-key", UKEY); pg.click("#ai-test")
+        pg.wait_for_selector("#ai-msg.ok"); assert "Verbindung funktioniert" in pg.inner_text("#ai-msg") and "claude-sonnet-5-5" in pg.inner_text("#ai-msg")
+        r = mock.last; assert r["headers"]["x-api-key"] == UKEY and r["body"]["tool_choice"]["name"] == "connection_test"
+        st_txt = pg.inner_text("#ai-state"); assert "sk-use" in st_txt and UKEY not in st_txt, st_txt
+        assert pg.input_value("#ai-key") == "" and pg.get_attribute("#ai-key", "type") == "password"
+        assert pg.evaluate("document.getElementById('ck-ai').style.display") == "inline"
+        assert UKEY in pg.evaluate("localStorage.getItem('cv-ai-settings')")
+        assert UKEY not in pg.evaluate("localStorage.getItem('cv-builder-v2')"), "Key im Lebenslauf-Speicher"
+        poll(lambda: b"Mustermann" in http("GET", base + "/api/cv")[2]); assert UKEY.encode() not in http("GET", base + "/api/cv")[2]
+        with pg.expect_download() as d:
+            pg.locator(".preview-bar .tb-btn", has_text="Speichern").click()
+        assert UKEY not in Path(d.value.path()).read_text(encoding="utf-8"), "Key im Export"
+        pg.reload(wait_until="domcontentloaded"); pg.wait_for_selector(".cvh-name"); pg.click("#nb-ai")
+        assert "Dein Key ist aktiv" in pg.inner_text("#ai-state")
+        pg.uncheck("#ai-remember"); pg.click(".editor-footer .save-btn")                   # unterer Button speichert hier auch
+        assert pg.evaluate("localStorage.getItem('cv-ai-settings')") is None and UKEY in pg.evaluate("sessionStorage.getItem('cv-ai-settings')")
+        pg.click("#ai-del"); assert pg.inner_text("#ai-del") == "Sicher?"
+        pg.click("#ai-del"); assert "gelöscht" in pg.inner_text("#ai-msg")
+        assert pg.evaluate("localStorage.getItem('cv-ai-settings') === null && sessionStorage.getItem('cv-ai-settings') === null")
+        assert "Noch kein API-Key" in pg.inner_text("#ai-state")
+        assert not errs, errs; ctx.close()
+        ctx, pg, errs = open_app(b, base, 390, 844, mobile=True); pg.tap('.mobile-bar [data-v="nav"]'); pg.tap("#nb-ai")
+        pg.wait_for_selector("#ai-key"); assert no_hscroll(pg) and not errs, errs; ctx.close()
+
+
+@story("US-30", "BYOK: Anbieter Claude, OpenAI und eigene URL; eigener Key vor Server-Key")
+def t30(b):
+    SKEY = "sk-server-999888777"
+    with MockClaude() as mock, server(env=mock_env(mock, ANTHROPIC_API_KEY=SKEY, AI_ALLOW_LOCAL="1")) as (base, _):
+        st, d = api(base, "/api/job", {"text": JOB_PLAIN}); assert st == 200 and d["ai"] and mock.last["headers"]["x-api-key"] == SKEY
+        assert d["aiInfo"]["source"] == "server"
+        st, d = api(base, "/api/job", {"text": JOB_PLAIN}, user_hdrs()); assert st == 200 and mock.last["headers"]["x-api-key"] == UKEY and d["aiInfo"]["source"] == "user"
+        st, d = api(base, "/api/job", {"text": JOB_PLAIN}, user_hdrs("openai")); r = mock.last
+        assert st == 200 and d["ai"] and len(d["job"]["requirements"]) == 6 and d["aiInfo"]["provider"] == "openai", d
+        assert r["path"] == "/v1/chat/completions" and r["headers"]["authorization"] == "Bearer " + UKEY and "x-api-key" not in r["headers"]
+        assert r["body"]["model"] == "gpt-5.6" and r["body"]["tool_choice"] == {"type": "function", "function": {"name": "job_analysis"}}
+        assert r["body"]["messages"][0]["role"] == "system" and r["body"]["tools"][0]["type"] == "function"
+        st, d = api(base, "/api/job", {"text": JOB_PLAIN}, user_hdrs("custom", Model="meta/llama-4", Base_Url=mock.url + "/api/v1"))
+        assert st == 200 and d["ai"] and mock.last["path"] == "/api/v1/chat/completions" and mock.last["body"]["model"] == "meta/llama-4"
+        assert api(base, "/api/job", {"text": JOB_PLAIN}, user_hdrs("custom", Base_Url=mock.url + "/v1"))[1]["code"] == "ai_config"   # Modell fehlt
+        assert api(base, "/api/job", {"text": JOB_PLAIN}, user_hdrs("custom", Model="x"))[1]["code"] == "ai_config"                  # URL fehlt
+        ctx, pg, errs = open_app(b, base); pg.wait_for_function("typeof JOB_STATUS !== 'undefined'")
+        pg.click("#nb-ai"); assert "Server nutzt seinen hinterlegten Key" in pg.inner_text("#ai-state")
+        pg.select_option("#ai-provider", "openai"); assert pg.get_attribute("#ai-model", "placeholder") == "gpt-5.6"
+        pg.fill("#ai-key", UKEY); pg.click("#ai-test"); pg.wait_for_selector("#ai-msg.ok")
+        assert mock.last["path"] == "/v1/chat/completions" and "OpenAI · gpt-5.6" in pg.inner_text("#ai-msg")
+        pg.select_option("#ai-provider", "custom"); pg.click("#ai-test")
+        assert "API-URL" in pg.inner_text("#ai-msg")
+        pg.fill("#ai-base", mock.url + "/api/v1"); pg.fill("#ai-model", "meta/llama-4"); pg.click("#ai-test"); pg.wait_for_selector("#ai-msg.ok")
+        assert mock.last["path"] == "/api/v1/chat/completions" and mock.last["headers"]["authorization"] == "Bearer " + UKEY
+        assert not errs, errs; ctx.close()
+
+
+@story("US-31", "BYOK-Sicherheit: eigene URLs geprüft, Key nie in Antworten")
+def t31(b):
+    with MockClaude() as mock, server(env=dict(ANTHROPIC_BASE_URL=mock.url, JOB_RATE_LIMIT="100")) as (base, _):
+        n0 = len(mock.requests)
+        for url, code in ((f"{mock.url}/v1", 400), ("http://example.com/v1", 400), ("https://user:pw@example.com/v1", 400), ("ftp://example.com", 400),
+                          ("https://127.0.0.1/v1", 502), ("https://169.254.169.254/latest", 502), ("https://[::1]/v1", 502), ("https://localhost/v1", 502)):
+            st, d = api(base, "/api/ai/test", {}, user_hdrs("custom", Model="m", Base_Url=url))
+            assert st == code, (url, st, d)
+            assert UKEY not in json.dumps(d)
+        assert len(mock.requests) == n0, "Private Ziele wurden kontaktiert"
+        for h, why in ((user_hdrs("evil"), "Anbieter"), (user_hdrs(Model="a b"), "Modell"), (user_hdrs(key="kurz"), "Key"), (user_hdrs(Model="x" * 200), "Modell")):
+            st, d = api(base, "/api/ai/test", {}, h); assert st == 400 and d["code"] == "ai_config", (why, d)
+        mock.mode = "e401key"
+        st, d = api(base, "/api/ai/test", {}, user_hdrs()); assert st == 502 and "abgelehnt" in d["error"] and UKEY not in json.dumps(d), d
+        st, d = api(base, "/api/job", {"text": JOB_PLAIN}, user_hdrs()); assert st == 200 and not d["ai"] and UKEY not in json.dumps(d)
+        mock.mode = "ok"
+        st, d = api(base, "/api/ai/test", {}, {}); assert st == 400 and d["code"] == "no_ai"
+
+
+@story("US-32", "ATS-Prüfung nach Anzeige mit eigenem Key")
+def t32(b):
+    with Site() as site, MockClaude() as mock, server(env=mock_env(mock)) as (base, _):
+        ctx, pg, errs = open_app(b, base); import_seed(pg); pg.wait_for_function("typeof JOB_STATUS !== 'undefined'")
+        g = pg.evaluate("calcATS().score")
+        pg.click("#nb-job"); assert "Einfache Analyse ohne KI" in pg.inner_text("#jb-ai-state")
+        pg.click("#jb-ai-state a"); assert pg.inner_text("#ed-title") == "KI & Import"
+        pg.fill("#ai-key", UKEY); pg.click("#ai-save")
+        pg.click("#nb-job"); assert "dein Key · Anthropic Claude · claude-sonnet-5-5" in pg.inner_text("#jb-ai-state")
+        pg.fill("#jb-url", site.url("/job-static")); pg.click("#jb-analyze"); pg.wait_for_selector(".jb-title")
+        assert mock.last["headers"]["x-api-key"] == UKEY and "Docker und Kubernetes" in mock.last_text
+        assert pg.inner_text(".jb-score b") == "46 %" and pg.inner_text("#ats-badge") == f"{to_int(g * 0.4 + 46 * 0.6)}%"
+        assert "Einfache Analyse (ohne KI)" not in pg.inner_text(".jb-card")
+        assert not errs, errs; ctx.close()
+
+
+@story("US-33", "Alten Lebenslauf (PDF) per KI importieren: Vorschau, Übernehmen, Rückgängig")
+def t33(b):
+    with MockClaude() as mock, server(env=mock_env(mock)) as (base, _):
+        pdf = cv_pdf(base)
+        ctx, pg, errs = open_app(b, base, init_script=ai_settings_script()); import_seed(pg)
+        pg.click("#nb-design"); pg.click('.color-dot[title="#2563eb"]')
+        pg.set_input_files("#file-input", str(pdf))                       # „Laden“ akzeptiert auch PDF
+        pg.wait_for_selector("#imp-preview", timeout=60000)
+        assert pg.inner_text("#ed-title") == "KI & Import"
+        pg.wait_for_function("(() => { const r = document.getElementById('imp-preview').getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0; })()")
+        prev = pg.inner_text("#imp-preview")
+        assert "Max Import" in prev and "2 Stationen Berufserfahrung" in prev and "3 Fähigkeiten" in prev and "Seite" in prev, prev
+        assert "Max Mustermann" in txt(pg), "Vorschau darf noch nichts ersetzen"
+        r = mock.last["body"]; doc = r["messages"][0]["content"][0]
+        import base64 as _b
+        assert doc["type"] == "document" and doc["source"]["media_type"] == "application/pdf" and _b.b64decode(doc["source"]["data"])[:4] == b"%PDF"
+        assert r["tool_choice"] == {"type": "tool", "name": "cv_import"} and r["max_tokens"] == 8000 and mock.last["headers"]["x-api-key"] == UKEY
+        pg.click("#imp-apply"); assert pg.inner_text("#imp-apply") == "Sicher? Ersetzt Inhalt" and "Mustermann" in txt(pg)
+        pg.click("#imp-apply"); pg.wait_for_function("document.querySelector('.cvh-name').textContent === 'Max Import'")
+        assert pg.locator(".cvh-photo").count() == 1, "Foto muss erhalten bleiben"
+        assert pg.evaluate("getComputedStyle(document.querySelector('.cvs-t')).color") == "rgb(37, 99, 235)", "Design muss erhalten bleiben"
+        assert pg.evaluate("CV.skills.map(s => s.level).join(',')") == "4,5,3", "Level werden auf 1–5 begrenzt"
+        assert section(pg, "Berufserfahrung")["li"] == 2 and "Fußball" in txt(pg) and "Mustermann" not in txt(pg)
+        poll(lambda: b"Max Import" in http("GET", base + "/api/cv")[2])
+        pg.click("#imp-undo"); pg.wait_for_function("document.querySelector('.cvh-name').textContent === 'Max Mustermann'")
+        assert pg.locator("#imp-undo").count() == 0
+        pg.set_input_files("#pdf-input", str(pdf)); pg.wait_for_selector("#imp-preview", timeout=60000)
+        pg.click("#imp-discard"); assert pg.locator("#imp-preview").count() == 0 and "Max Mustermann" in txt(pg)
+        assert not errs, errs; ctx.close()
+        put_cv(base, blank_cv())                                                                            # Handy, leerer Lebenslauf: 1 Klick
+        ctx, pg, errs = open_app(b, base, 390, 844, mobile=True, init_script=ai_settings_script())
+        assert pg.evaluate("isBlankCV(CV)")
+        pg.set_input_files("#file-input", str(pdf)); pg.wait_for_selector("#imp-preview", timeout=60000)
+        assert pg.locator(".editor").is_visible() and no_hscroll(pg)
+        pg.tap("#imp-apply"); pg.tap('.mobile-bar [data-v="prev"]'); pg.wait_for_selector(".cvh-name")
+        assert pg.inner_text(".cvh-name") == "Max Import" and no_hscroll(pg) and not errs, errs; ctx.close()
+
+
+@story("US-34", "PDF-Import mit OpenAI-kompatiblen Modellen (Textauszug) und Scans")
+def t34(b):
+    with MockClaude() as mock, server(env=mock_env(mock, AI_ALLOW_LOCAL="1")) as (base, _):
+        pdf = cv_pdf(base)
+        st, d = api(base, "/api/import", {"data": b64(pdf)}, user_hdrs("openai")); r = mock.last
+        assert st == 200 and d["cv"]["personal"]["name"] == "Max Import" and d["pages"] >= 1 and d["ai"]["provider"] == "openai", d
+        assert r["path"] == "/v1/chat/completions" and r["body"]["tool_choice"]["function"]["name"] == "cv_import"
+        t = mock.last_text; assert t.startswith("<lebenslauf>") and "Max Mustermann" in t and "IT-Werkstudent" in t
+        st, d = api(base, "/api/import", {"data": b64(scan_pdf())}, user_hdrs("openai")); assert st == 422 and d["code"] == "no_text" and "Claude" in d["error"]
+        st, d = api(base, "/api/import", {"data": b64(scan_pdf())}, user_hdrs("anthropic"))
+        assert st == 200 and mock.last["body"]["messages"][0]["content"][0]["type"] == "document", "Scans gehen bei Claude als Dokument"
+        ctx, pg, errs = open_app(b, base, init_script=ai_settings_script(provider="custom", baseUrl=mock.url + "/x/v1", model="mistral-large"))
+        pg.set_input_files("#file-input", str(pdf)); pg.wait_for_selector("#imp-preview", timeout=60000)
+        assert mock.last["path"] == "/x/v1/chat/completions" and mock.last["body"]["model"] == "mistral-large"
+        pg.click("#imp-apply"); pg.wait_for_function("document.querySelector('.cvh-name') && document.querySelector('.cvh-name').textContent === 'Max Import'")
+        assert not errs, errs; ctx.close()
+
+
+@story("US-35", "Import: Fehlerfälle, Limits und gesäuberte KI-Ausgabe")
+def t35(b):
+    with MockClaude() as mock, server(env=mock_env(mock, JOB_RATE_LIMIT="100")) as (base, _):
+        pdf = cv_pdf(base)
+        st, d = api(base, "/api/import", {"data": b64(pdf)}); assert st == 400 and d["code"] == "no_ai" and "API-Key" in d["error"]
+        import base64 as _b
+        assert api(base, "/api/import", {"data": "data:application/pdf;base64," + _b.b64encode(b"hallo welt").decode()}, user_hdrs())[1]["code"] == "not_pdf"
+        assert api(base, "/api/import", {"data": "@@@kein base64@@@"}, user_hdrs())[0] == 400
+        assert api(base, "/api/import", {}, user_hdrs())[0] == 400
+        st, d = api(base, "/api/import", {"data": _b.b64encode(b"%PDF-1.4\n" + b"0" * (10 * 1024 * 1024 + 10)).decode()}, user_hdrs())
+        assert st == 413 and d["code"] == "too_large", (st, d)
+        host, port = base.replace("http://", "").split(":")
+        c = hc.HTTPConnection(host, int(port)); c.putrequest("POST", "/api/import"); c.putheader("Content-Length", str(16 * 1024 * 1024)); c.endheaders()
+        assert c.getresponse().status == 413
+        st, d = api(base, "/api/import", {"data": _b.b64encode(b"%PDF-1.4 kaputt").decode()}, user_hdrs("openai")); assert st == 422, (st, d)
+        mock.import_cv = {"personal": {}, "experience": [], "education": []}
+        st, d = api(base, "/api/import", {"data": b64(pdf)}, user_hdrs()); assert st == 502 and "keinen Lebenslauf" in d["error"]
+        mock.mode = "e500"; mock.import_cv = IMPORT_CV
+        st, d = api(base, "/api/import", {"data": b64(pdf)}, user_hdrs()); assert st == 502 and "HTTP 500" in d["error"]
+        mock.mode = "ok"
+        evil = {"personal": {"name": "<img src=x onerror=window.__pwn=1>Eve", "email": "x" * 500},
+                "summary": "<script>window.__pwn=1</script>Zeile 1\nZeile 2",
+                "experience": [{"jobtitle": f"<b>Job {i}</b>", "company": "C", "desc": "- <i>a</i>\n- b"} for i in range(80)],
+                "education": [{"degree": "D"}], "skills": [{"name": "<svg onload=window.__pwn=1></svg>", "level": 2}, {"name": "<b>Go</b>", "level": "viel"}],
+                "languages": "kein array", "hobbies": {"x": 1}}
+        mock.import_cv = evil
+        st, d = api(base, "/api/import", {"data": b64(pdf)}, user_hdrs()); c = d["cv"]
+        assert st == 200 and len(c["experience"]) == 30 and c["personal"]["name"] == "Eve" and len(c["personal"]["email"]) <= 120
+        assert c["summary"] == "Zeile 1\nZeile 2", c["summary"]
+        assert c["experience"][0]["desc"] == "- a\n- b" and c["languages"] == [] and c["hobbies"] == ""
+        assert c["skills"] == [{"name": "Go", "level": 3}], c["skills"]
+        assert not re.search(r"[<>]", json.dumps(c, ensure_ascii=False))
+        ctx, pg, errs = open_app(b, base, init_script=ai_settings_script())
+        pg.set_input_files("#file-input", str(pdf)); pg.wait_for_selector("#imp-preview", timeout=60000)
+        pg.click("#imp-apply"); pg.wait_for_selector(".cvh-name")
+        assert pg.evaluate("window.__pwn") is None and pg.locator("#cv-page img[src='x'], #cv-page svg[onload]").count() == 0
+        assert not errs, errs; ctx.close()
+        mock.import_cv = IMPORT_CV
+        ctx, pg, errs = open_app(b, base)                                                    # ohne Key: verständliche Meldung
+        pg.set_input_files("#file-input", str(pdf)); pg.wait_for_selector("#imp-msg.err", timeout=30000)
+        assert "API-Key" in pg.inner_text("#imp-msg") and pg.is_enabled("#imp-pick")
+        bad = Path(tempfile.mkdtemp()) / "kaputt.json"; bad.write_text('{"foo": 1}', encoding="utf-8")
+        pg.set_input_files("#file-input", str(bad)); pg.wait_for_timeout(300)
+        assert pg.evaluate("CV.personal && Array.isArray(CV.experience)"), "Ungültige JSON-Datei darf den Lebenslauf nicht zerstören"
+        assert not errs, errs; ctx.close()
+
+
+
+# ───────── Browser-Modus (GitHub Pages, ohne Server) ─────────
+from urllib.parse import urlsplit as _us
+WEB_FILES = {"/": "index.html", "/index.html": "index.html", "/manifest.webmanifest": "manifest.webmanifest", "/icon.svg": "icon.svg"}
+CORS = {"access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "POST, OPTIONS"}
+
+
+class Pages:
+    """Statischer Webserver wie GitHub Pages: nur die App-Dateien, alles andere 404."""
+    def __init__(self):
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_GET(self):
+                f = WEB_FILES.get(self.path.split("?")[0])
+                if not f:
+                    b = b"<h1>404</h1>"; self.send_response(404); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b); return
+                b = (ROOT / f).read_bytes(); self.send_response(200)
+                self.send_header("Content-Type", {"index.html": "text/html; charset=utf-8", "icon.svg": "image/svg+xml"}.get(f, "application/manifest+json"))
+                self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+            def do_POST(self):
+                self.send_response(405); self.send_header("Content-Length", "0"); self.end_headers()
+            do_PUT = do_POST
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}/"
+    def __enter__(self): threading.Thread(target=self.httpd.serve_forever, daemon=True).start(); return self
+    def __exit__(self, *a): self.httpd.shutdown(); self.httpd.server_close()
+
+
+def bridge_ai(ctx, mock, hosts=("api.anthropic.com", "api.openai.com", "llm.example.com", "generativelanguage.googleapis.com")):
+    """Leitet Browser-Aufrufe an die echten KI-Adressen auf den Mock um (inkl. CORS)."""
+    def h(route):
+        req = route.request
+        if req.method == "OPTIONS":
+            return route.fulfill(status=204, headers=CORS)
+        u = _us(req.url)
+        resp = route.fetch(url=mock.url + u.path)
+        route.fulfill(response=resp, headers={**resp.headers, **CORS})
+    for host in hosts:
+        ctx.route(f"https://{host}/**", h)
+
+
+def open_web(b, pages, mock=None, w=1440, h=900, mobile=False, init_script=None):
+    ctx = b.new_context(viewport={"width": w, "height": h}, accept_downloads=True, is_mobile=mobile, has_touch=mobile,
+                        device_scale_factor=2 if mobile else 1)
+    if mock:
+        bridge_ai(ctx, mock)
+    if init_script:
+        ctx.add_init_script(init_script)
+    pg = ctx.new_page(); errs = []
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.goto(pages.url, wait_until="domcontentloaded")
+    pg.wait_for_function("MODE === 'web'")
+    return ctx, pg, errs
+
+
+@story("US-36", "Browser-Modus ohne Server (GitHub Pages): erkennt Modus, speichert lokal, PDF per Druck")
+def t36(b):
+    with Pages() as pages:
+        ctx, pg, errs = open_web(b, pages, init_script="window.__p = 0; window.print = () => { window.__p++; };")
+        assert pg.inner_text("#sync-state") == "Lokal gespeichert"
+        reqs = []; pg.on("request", lambda r: reqs.append(r.url))
+        import_seed(pg); pg.wait_for_timeout(800)
+        assert not any("/api/cv" in u for u in reqs), "Im Browser-Modus darf nichts synchronisiert werden"
+        assert pg.inner_text("#sync-state") == "Lokal gespeichert"
+        pg.reload(wait_until="domcontentloaded"); pg.wait_for_selector(".cvh-name"); assert "Max Mustermann" in txt(pg)
+        pg.click("#pdf-btn"); poll(lambda: pg.evaluate("window.__p") == 1)
+        assert not any("/api/pdf" in u for u in reqs)
+        pg.click("#nb-job")
+        assert pg.is_visible("#jb-text") and pg.locator("#jb-analyze").count() == 0 and "Einfache Analyse ohne KI" in pg.inner_text("#jb-ai-state")
+        pg.click("#nb-ai"); assert "direkt an den Anbieter" in pg.inner_text("#ed-body") and "nur mit Claude" in pg.inner_text("#ed-body")
+        assert not errs, errs; ctx.close()
+        ctx = b.new_context(); pg = ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))   # Datei direkt angeklickt (file://)
+        pg.goto((ROOT / "index.html").as_uri()); pg.wait_for_function("MODE === 'web'")
+        pg.fill("#pf-name", "Lokal Test"); pg.click(".save-btn"); assert pg.inner_text(".cvh-name") == "Lokal Test"
+        assert not errs, errs; ctx.close()
+
+
+@story("US-37", "KI direkt aus dem Browser mit Claude: Test, Stellenanalyse, PDF-Import")
+def t37(b):
+    with Pages() as pages, MockClaude() as mock:
+        ctx, pg, errs = open_web(b, pages, mock); import_seed(pg)
+        g = pg.evaluate("calcATS().score")
+        pg.click("#nb-ai"); pg.fill("#ai-key", UKEY); pg.click("#ai-test"); pg.wait_for_selector("#ai-msg.ok")
+        r = mock.last; hd = r["headers"]
+        assert r["path"] == "/v1/messages" and hd["x-api-key"] == UKEY and hd["anthropic-dangerous-direct-browser-access"] == "true" and hd["anthropic-version"] == "2023-06-01"
+        assert r["body"]["tool_choice"] == {"type": "tool", "name": "connection_test"}
+        pg.click("#nb-job"); assert "dein Key · Anthropic Claude" in pg.inner_text("#jb-ai-state")
+        pg.fill("#jb-text", JOB_PLAIN); pg.fill("#jb-url", "https://jobs.example.com/123"); pg.click("#jb-analyze-text"); pg.wait_for_selector(".jb-title")
+        assert mock.last_text.startswith("<stellenanzeige>") and "Docker und Kubernetes" in mock.last_text
+        assert mock.last["body"]["system"] == json.loads(subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, r'%s'); import jobs, json; print(json.dumps(jobs.SYSTEM))" % ROOT], capture_output=True, text=True).stdout)
+        assert pg.inner_text(".jb-score b") == "46 %" and pg.inner_text("#ats-badge") == f"{to_int(g * 0.4 + 46 * 0.6)}%"
+        assert pg.get_attribute(".jb-sub a", "href") == "https://jobs.example.com/123"
+        with Server_pdf() as pdf:
+            pg.set_input_files("#file-input", str(pdf)); pg.wait_for_selector("#imp-preview", timeout=60000)
+        doc = mock.last["body"]["messages"][0]["content"][0]
+        import base64 as _b
+        assert doc["type"] == "document" and _b.b64decode(doc["source"]["data"])[:4] == b"%PDF" and mock.last["body"]["max_tokens"] == 8000
+        assert "Seite" not in pg.inner_text("#imp-preview")
+        pg.click("#imp-apply"); pg.click("#imp-apply"); pg.wait_for_function("document.querySelector('.cvh-name').textContent === 'Max Import'")
+        assert pg.locator(".cvh-photo").count() == 1
+        assert not errs, errs; ctx.close()
+
+
+@contextlib.contextmanager
+def Server_pdf():
+    with server() as (base, _):
+        yield cv_pdf(base)
+
+
+@story("US-38", "Browser-Modus mit OpenAI und eigener URL; Import nur mit Claude")
+def t38(b):
+    with Pages() as pages, MockClaude() as mock:
+        ctx, pg, errs = open_web(b, pages, mock, init_script=ai_settings_script(provider="openai"))
+        pg.click("#nb-ai"); pg.click("#ai-test"); pg.wait_for_selector("#ai-msg.ok")
+        r = mock.last; assert r["path"] == "/v1/chat/completions" and r["headers"]["authorization"] == "Bearer " + UKEY and r["body"]["model"] == "gpt-5.6"
+        assert r["body"]["tool_choice"] == {"type": "function", "function": {"name": "connection_test"}}
+        pg.click("#nb-job"); pg.fill("#jb-text", JOB_PLAIN); pg.click("#jb-analyze-text"); pg.wait_for_selector(".jb-title")
+        assert mock.last["path"] == "/v1/chat/completions" and pg.locator(".chip").count() == 6
+        with Server_pdf() as pdf:
+            pg.set_input_files("#file-input", str(pdf)); pg.wait_for_selector("#imp-msg.err")
+        assert "nur Claude" in pg.inner_text("#imp-msg") and "Docker" in pg.inner_text("#imp-msg")
+        pg.click("#nb-ai"); pg.select_option("#ai-provider", "custom"); pg.fill("#ai-base", "https://llm.example.com/x/v1"); pg.fill("#ai-model", "mistral-large")
+        pg.click("#ai-test"); pg.wait_for_selector("#ai-msg.ok")
+        assert mock.last["path"] == "/x/v1/chat/completions" and mock.last["body"]["model"] == "mistral-large"
+        mock.mode = "e401key"; pg.click("#ai-test"); pg.wait_for_selector("#ai-msg.err")
+        assert "abgelehnt" in pg.inner_text("#ai-msg") and UKEY not in pg.inner_text("#ai-msg")
+        mock.mode = "e500"; pg.click("#nb-job"); pg.click("#jb-analyze-text"); pg.wait_for_function("CV.job && CV.job.ai === false")
+        assert "Einfache Analyse (ohne KI)" in pg.inner_text(".jb-card") and "HTTP 500" in pg.inner_text(".jb-card")
+        assert not errs, errs; ctx.close()
+        ctx, pg, errs = open_web(b, pages, None, init_script=ai_settings_script())                         # offline / KI nicht erreichbar
+        ctx.route("https://api.anthropic.com/**", lambda r: r.abort())
+        pg.click("#nb-ai"); pg.click("#ai-test"); pg.wait_for_selector("#ai-msg.err")
+        assert "nicht erreichbar" in pg.inner_text("#ai-msg"); assert not errs, errs; ctx.close()
+
+
+@story("US-39", "Browser-Modus ohne Key: gleiche einfache Analyse wie der Server")
+def t39(b):
+    with server() as (base, _):
+        st, d = api(base, "/api/job", {"text": JOB_PLAIN}); assert st == 200 and not d["ai"]
+        py_job = d["job"]
+    with Pages() as pages:
+        ctx, pg, errs = open_web(b, pages)
+        js = pg.evaluate("t => webAnalyzeJob(t)", JOB_PLAIN)
+        assert js["job"] == py_job, (js["job"], py_job)
+        for t in (JOB_PLAIN.replace("Docker", "Docker-Erfahrung"), "Senior Python Entwickler\n" + "Wir suchen C++, C#, .NET, Node.js und CI/CD Profis mit Englischkenntnissen. " * 3):
+            with server() as (base, _):
+                py = api(base, "/api/job", {"text": t})[1]["job"]
+            assert pg.evaluate("t => webAnalyzeJob(t)", t)["job"] == py, t[:40]
+        pg.click("#nb-job"); pg.fill("#jb-text", "zu kurz"); pg.click("#jb-analyze-text"); assert "zu kurz" in pg.inner_text("#jb-msg")
+        pg.fill("#jb-text", JOB_PLAIN); pg.click("#jb-analyze-text"); pg.wait_for_selector(".jb-title")
+        assert "Einfache Analyse (ohne KI)" in pg.inner_text(".jb-card")
+        with Server_pdf() as pdf:
+            pg.set_input_files("#file-input", str(pdf)); pg.wait_for_selector("#imp-msg.err")
+        assert "API-Key" in pg.inner_text("#imp-msg")
+        assert not errs, errs; ctx.close()
+
+
+@story("US-40", "Browser und Server säubern KI-Antworten identisch")
+def t40(b):
+    assert subprocess.run([sys.executable, str(ROOT / "tools" / "sync_shared.py"), "--check"]).returncode == 0, "index.html nicht synchron: python tools/sync_shared.py"
+    sys.path.insert(0, str(ROOT))
+    import importlib
+    ai_mod, jobs_mod = importlib.import_module("ai"), importlib.import_module("jobs")
+    evil_cv = {"personal": {"name": "<img src=x onerror=a()>Eve", "email": "x" * 500, "title": 42, "phone": True, "location": ["x"]},
+               "summary": "<script>bad()</script>Zeile 1\r\nZeile   2\n\n", "experience": [{"jobtitle": f"<b>Job {i}</b>", "desc": "- <i>a</i>\n- b"} for i in range(40)] + ["kaputt"],
+               "education": [{"degree": "D", "grade": 1.7}], "skills": [{"name": "<svg onload=x()></svg>"}, {"name": "Go", "level": "4"}, {"name": "Rust", "level": 4.9},
+               {"name": "C", "level": "viel"}, {"name": "Z", "level": 0}, {"name": "Y", "level": -3}, {"name": "Q", "level": " 7 "}],
+               "languages": [{"name": "Deutsch", "level": {"x": 1}}, {"name": ""}, "x"], "projects": "nein", "certifications": [{"name": "AWS", "org": None, "date": 2024}], "hobbies": {"x": 1}}
+    evil_job = {"title": "<b>T</b>", "company": None, "requirements": [{"term": "<i>Python</i>", "variants": ["py", "<b>PY</b>", 5, None], "category": "x", "importance": "must"},
+                {"term": "python", "category": "skill"}, {"term": "  ", "category": "skill"}, "kaputt"] + [{"term": f"T{i}", "category": "tool", "importance": "nice"} for i in range(50)],
+                "tips": ["<a href=javascript:1>x</a>", 3, None, "a", "b", "c", "d"], "summary": "x" * 999}
+    with Pages() as pages:
+        ctx, pg, errs = open_web(b, pages)
+        assert pg.evaluate("c => cleanCV(c)", evil_cv) == ai_mod.clean_cv(evil_cv)
+        assert pg.evaluate("c => cleanAnalysis(c)", evil_job) == jobs_mod.clean_analysis(evil_job)
+        assert pg.evaluate("c => cleanCV(c)", IMPORT_CV) == ai_mod.clean_cv(IMPORT_CV)
+        for t in (ai_mod.IMPORT_TOOL, jobs_mod.TOOL, ai_mod.PING_TOOL):
+            assert pg.evaluate("s => geminiSchema(s)", t["input_schema"]) == ai_mod.gemini_schema(t["input_schema"])
+        assert "minimum" not in json.dumps(ai_mod.gemini_schema(ai_mod.IMPORT_TOOL["input_schema"]))
+        assert pg.evaluate("t => cleanText(t)", " a \t b \n\n a  b\nc\r\nc ") == jobs_mod._clean_text(" a \t b \n\n a  b\nc\r\nc ")
+        assert pg.evaluate("SH.providers") == {k: {"label": v["label"], "model": v["model"]} for k, v in ai_mod.PROVIDERS.items()}
+        assert pg.evaluate("Object.fromEntries(Object.entries(AI_PROVIDERS).map(([k, v]) => [k, v.model]))") == {k: v["model"] for k, v in ai_mod.PROVIDERS.items()}
+        assert not errs, errs; ctx.close()
+
+
+@story("US-41", "Teilen per Link: keine persönlichen Daten, Handy-tauglich")
+def t41(b):
+    html = (ROOT / "index.html").read_text(encoding="utf-8")
+    for v in (SEED_CV["personal"]["name"], SEED_CV["personal"]["email"], SEED_CV["personal"]["phone"]):
+        assert v not in html, ("Beispieldaten in index.html", v)
+    m = re.search(r"const DEFAULT_CV = (\{.*?\n\});", html, re.S); d = json.loads(m.group(1))
+    assert d["personal"]["name"] == "" and d["personal"]["photo"] == "" and d["experience"] == []
+    gi = (ROOT / ".gitignore").read_text(); assert "data/" in gi and ".env" in gi
+    assert "App öffnen" in (ROOT / "README.md").read_text(encoding="utf-8")
+    with Pages() as pages, MockClaude() as mock:
+        ctx, pg, errs = open_web(b, pages, mock, 390, 844, mobile=True)
+        assert "Fang an" in txt(pg)
+        pg.tap('.mobile-bar [data-v="nav"]'); pg.tap("#nb-ai"); pg.fill("#ai-key", UKEY); pg.tap("#ai-test"); pg.wait_for_selector("#ai-msg.ok")
+        pg.tap('.mobile-bar [data-v="nav"]'); pg.tap("#nb-personal"); pg.fill("#pf-name", "Freundin Test"); pg.fill("#pf-email", "f@example.com"); pg.tap(".save-btn")
+        pg.tap('.mobile-bar [data-v="nav"]'); pg.tap("#nb-job"); pg.fill("#jb-text", JOB_PLAIN); pg.tap("#jb-analyze-text"); pg.wait_for_selector(".jb-title")
+        assert no_hscroll(pg) and pg.locator(".chip").count() == 6
+        pg.tap('.mobile-bar [data-v="prev"]'); assert pg.inner_text(".cvh-name") == "Freundin Test" and no_hscroll(pg)
+        pb = pg.locator("#pdf-btn").bounding_box(); assert 0 <= pb["x"] and pb["x"] + pb["width"] <= 391
+        assert not errs, errs; ctx.close()
+
+
+
+@story("US-42", "Einzeldatei zum Teilen: läuft allein per Doppelklick, inkl. KI, Speichern und PDF")
+def t42(b):
+    assert subprocess.run([sys.executable, str(ROOT / "tools" / "build_standalone.py"), "--check"]).returncode == 0, "Lebenslauf-Builder.html veraltet: python tools/build_standalone.py"
+    html = (ROOT / "Lebenslauf-Builder.html").read_text(encoding="utf-8")
+    assert SEED_CV["personal"]["name"] not in html and "manifest.webmanifest" not in html and 'href="icon.svg"' not in html
+    alone = Path(tempfile.mkdtemp()) / "Lebenslauf-Builder.html"; shutil.copy(ROOT / "Lebenslauf-Builder.html", alone)
+    with MockClaude() as mock:
+        for w, h, mobile in ((1440, 900, False), (390, 844, True)):
+            ctx = b.new_context(viewport={"width": w, "height": h}, is_mobile=mobile, has_touch=mobile, accept_downloads=True)
+            bridge_ai(ctx, mock)
+            ctx.add_init_script("window.__p = 0; window.print = () => { window.__p++; };")
+            pg = ctx.new_page(); errs = []; local = []
+            pg.on("pageerror", lambda e: errs.append(str(e)))
+            pg.on("requestfailed", lambda r: local.append(r.url) if r.url.startswith("file:") and not r.url.endswith("/api/status") else None)
+            pg.goto(alone.as_uri()); pg.wait_for_function("MODE === 'web'")
+            assert pg.evaluate("document.querySelector('link[rel=icon]').href.startsWith('data:image/svg+xml')")
+            tap = pg.tap if mobile else pg.click
+            go = (lambda sel: (pg.tap('.mobile-bar [data-v="nav"]'), pg.tap(sel))) if mobile else (lambda sel: pg.click(sel))
+            go("#nb-personal"); pg.fill("#pf-name", "Freund Test"); pg.fill("#pf-email", "f@example.com"); tap(".save-btn")
+            go("#nb-ai"); pg.fill("#ai-key", UKEY); tap("#ai-test"); pg.wait_for_selector("#ai-msg.ok")
+            assert mock.last["headers"]["anthropic-dangerous-direct-browser-access"] == "true"
+            go("#nb-job"); pg.fill("#jb-text", JOB_PLAIN); tap("#jb-analyze-text"); pg.wait_for_selector(".jb-title")
+            assert pg.locator(".chip").count() == 6
+            if mobile:
+                pg.tap('.mobile-bar [data-v="prev"]')
+            with pg.expect_download() as d:
+                tap(".preview-bar .tb-btn >> text=Speichern")
+            saved = json.loads(Path(d.value.path()).read_text(encoding="utf-8"))
+            assert saved["personal"]["name"] == "Freund Test" and UKEY not in json.dumps(saved)
+            tap("#pdf-btn"); poll(lambda: pg.evaluate("window.__p") == 1)
+            pg.reload(); pg.wait_for_selector(".cvh-name"); assert pg.inner_text(".cvh-name") == "Freund Test"
+            assert no_hscroll(pg) and not errs and not local, (errs, local)
+            ctx.close()
+
+
+
+def pdf_pages(body):
+    f = Path(tempfile.mkdtemp()) / "x.pdf"; f.write_bytes(body)
+    out = subprocess.run(["pdfinfo", str(f)], capture_output=True, text=True).stdout
+    n = int(re.search(r"Pages:\s+(\d+)", out).group(1))
+    top2 = None
+    if n > 1:
+        bb = subprocess.run(["pdftotext", "-bbox", "-f", "2", "-l", "2", str(f), "-"], capture_output=True, text=True).stdout
+        ys = [float(y) for y in re.findall(r'yMin="([\d.]+)"', bb)]; top2 = min(ys) if ys else None
+    return n, top2
+
+
+@story("US-43", "Alle Abschnitte gemeinsam formatieren: Gesamtgröße, Abstände, alle gleich groß")
+def t43(b):
+    with server() as (base, _):
+        ctx, pg, errs = open_app(b, base); import_seed(pg)
+        sizes = lambda: pg.evaluate("[...document.querySelectorAll('#cv-page .cvs-t')].map(t => parseFloat(getComputedStyle(t).fontSize))")
+        s100 = sizes(); assert len(set(s100)) == 1
+        pg.click("#nb-design"); assert pg.is_visible("#cv-scale-range") and "Seite" in pg.inner_text("#ed-body")
+        pg.locator("#cv-scale-range").evaluate("e => { e.value = 110; e.dispatchEvent(new Event('input')); }")
+        s110 = sizes(); assert all(abs(a / b0 - 1.1) < 0.01 for a, b0 in zip(s110, s100)), (s100, s110)
+        assert pg.inner_text("#scale-out") == "110 %" and pg.evaluate("CV.design.scale") == 110
+        name0 = pg.evaluate("parseFloat(getComputedStyle(document.querySelector('.cvh-name')).fontSize)")
+        assert abs(name0 / (10.93 * 1.1 * 1.95) - 1) < 0.02, "Kopfbereich skaliert mit"
+        h_normal = pg.evaluate("contentHeight()")
+        pg.click("#sp-compact"); h_compact = pg.evaluate("contentHeight()"); pg.click("#sp-tight"); h_tight = pg.evaluate("contentHeight()")
+        assert h_normal > h_compact > h_tight and pg.evaluate("document.getElementById('cv-page').dataset.spacing") == "tight"
+        assert "sel" in pg.get_attribute("#sp-tight", "class")
+        pg.click("#nb-sections")                                                                     # Einzelgrößen verstellen …
+        pg.locator("input[oninput*=\"setSectionSize('experience'\"]").evaluate("e => { e.value = 130; e.dispatchEvent(new Event('input')); }")
+        pg.evaluate("CV.summary.fontSize = 14; CV.summary.text = 'Kurzprofil mit genug Text.'; renderCV()")
+        assert len(set(sizes())) > 1
+        assert "Seite &" in pg.inner_html(".info-box") or "Seite" in pg.inner_text(".info-box")
+        pg.click("#nb-design"); pg.click("#eq-btn")                                                  # … und mit einem Klick angleichen
+        assert len(set(sizes())) == 1 and pg.evaluate("JSON.stringify(CV.design.sectionSizes) === '{}' && CV.summary.fontSize === 11 && CV.hobbies.fontSize === 11")
+        assert "gleiche Größe" in pg.inner_text("#fit-msg")
+        pg.reload(wait_until="domcontentloaded"); pg.wait_for_selector(".cvh-name")
+        assert pg.evaluate("CV.design.scale === 110 && CV.design.spacing === 'tight'"), "Einstellungen bleiben gespeichert"
+        assert pg.evaluate("getComputedStyle(document.getElementById('cv-page')).getPropertyValue('--cv-scale').trim()") == "1.1"
+        assert not errs, errs; ctx.close()
+
+
+@story("US-44", "Seitenzähler wie im PDF, Seitenlinie in der Vorschau, „Auf 1 Seite einpassen“")
+def t44(b):
+    big = copy.deepcopy(SEED_CV); big["experience"] = big["experience"] * 8; big["projects"] = big["projects"] * 3
+    with server() as (base, _):
+        ctx, pg, errs = open_app(b, base); import_seed(pg)
+        assert pg.inner_text("#page-count") == "2 Seiten" and "warn" in pg.get_attribute("#page-count", "class"), pg.inner_text("#page-count")
+        assert pg.locator(".pg-guide").count() == 1 and pg.inner_text(".pg-guide") == "Seite 2"
+        n, top2 = pdf_pages(http("POST", base + "/api/pdf", json.dumps(pg.evaluate("CV")).encode(), {"Content-Type": "application/json"})[2])
+        assert n == 2 and top2 > 25, ("Seite 2 braucht oberen Rand", top2)
+        with pg.expect_download() as d:
+            pg.click("#pdf-btn")
+        assert pdf_pages(Path(d.value.path()).read_bytes())[0] == 2
+        assert "Seite 2" not in subprocess.run(["pdftotext", d.value.path(), "-"], capture_output=True, text=True).stdout, "Seitenlinie darf nicht gedruckt werden"
+        pg.click("#page-count"); assert pg.inner_text("#ed-title") == "Design & Layout" and "2 Seiten" in pg.inner_text("#page-msg")
+        pg.click("#fit-btn")
+        assert "Eingepasst" in pg.inner_text("#fit-msg") and pg.inner_text("#page-count") == "1 Seite" and pg.locator(".pg-guide").count() == 0, (pg.inner_text("#fit-msg"), pg.inner_text("#page-count"))
+        sc, sp = pg.evaluate("[CV.design.scale, CV.design.spacing]"); assert sc >= 85 and sp in ("normal", "compact", "tight")
+        assert "Passt auf 1 Seite" in pg.inner_text("#page-msg")
+        body = http("POST", base + "/api/pdf", json.dumps(pg.evaluate("CV")).encode(), {"Content-Type": "application/json"})[2]
+        assert pdf_pages(body)[0] == 1, "PDF muss nach dem Einpassen 1 Seite haben"
+        pg.click("#fit-btn"); assert "bereits" in pg.inner_text("#fit-msg")
+        pg.evaluate("c => { CV = normalizeCV(c); renderCV(); renderEditor(); }", big)                   # zu viel Inhalt
+        before = pg.evaluate("[CV.design.scale, CV.design.spacing]"); n_big = pg.evaluate("pageCount()")
+        pg.click("#fit-btn")
+        msg = pg.inner_text("#fit-msg"); assert "Passt auch bei kleinster" in msg and "Berufserfahrung" in msg, msg
+        assert pg.evaluate("[CV.design.scale, CV.design.spacing]") == before and pg.evaluate("pageCount()") == n_big, "Einstellungen müssen unverändert bleiben"
+        for sc, sp in ((100, "normal"), (92.5, "compact"), (85, "tight")):                             # Vorschau zählt wie das PDF
+            c = copy.deepcopy(big); c["design"] = {**c["design"], "scale": sc, "spacing": sp}
+            pg.evaluate("c => { CV = normalizeCV(c); renderCV(); }", c)
+            pdf_n = pdf_pages(http("POST", base + "/api/pdf", json.dumps(c).encode(), {"Content-Type": "application/json"})[2])[0]
+            assert pg.evaluate("pageCount()") == pdf_n == pg.locator(".pg-guide").count() + 1, (sc, sp, pdf_n)
+        assert not errs, errs; ctx.close()
+        put_cv(base, SEED_CV)
+        ctx, pg, errs = open_app(b, base, 390, 844, mobile=True); pg.wait_for_selector(".cvh-name")
+        assert pg.locator("#page-count").is_visible() and no_hscroll(pg), "mobil sichtbar"
+        pg.tap("#page-count"); assert pg.evaluate("document.getElementById('app').dataset.view") == "edit" and "2 Seiten" in pg.inner_text("#page-msg")
+        pg.tap("#fit-btn"); assert "Eingepasst" in pg.inner_text("#fit-msg"), pg.inner_text("#fit-msg")
+        assert pg.inner_text("#page-count") == "1 Seite" and no_hscroll(pg), pg.inner_text("#page-count")
+        pg.tap('.mobile-bar [data-v="prev"]'); assert pg.locator(".pg-guide").count() == 0 and pg.evaluate("pageCount()") == 1
+        assert not errs, errs; ctx.close()
+
+
+
+@story("US-45", "Verkaufsfertige Oberfläche: eindeutige IDs, Werkzeugleiste ohne Umbruch, ATS-Instrument")
+def t45(b):
+    with server() as (base, _):
+        put_cv(base, SEED_CV)
+        for w, h, mobile in ((1024, 768, True), (1280, 800, False), (1440, 900, False), (1920, 1080, False)):
+            ctx, pg, errs = open_app(b, base, w, h, mobile=mobile, icons=True); pg.wait_for_selector(".cvh-name")
+            bar = pg.locator(".preview-bar").bounding_box()
+            for btn in pg.locator(".preview-bar .tb-btn, #page-count").all():
+                bb = btn.bounding_box()
+                lines = btn.evaluate("e => { const r = document.createRange(); r.selectNodeContents(e); return new Set([...r.getClientRects()].filter(x => x.width > 4).map(x => Math.round(x.top))).size; }")
+                assert lines == 1, (w, btn.inner_text(), "Button bricht um")
+                assert bb["x"] >= bar["x"] - 1 and bb["x"] + bb["width"] <= bar["x"] + bar["width"] + 1, (w, btn.inner_text(), "Button abgeschnitten")
+            assert pg.evaluate("getComputedStyle(document.body).fontFamily").startswith('"Plus Jakarta Sans"')
+            ctx.close()
+        ctx, pg, errs = open_app(b, base); pg.wait_for_selector(".cvh-name")
+        dup = "() => { const c = {}; document.querySelectorAll('[id]').forEach(e => c[e.id] = (c[e.id] || 0) + 1); return Object.keys(c).filter(k => c[k] > 1); }"
+        for nav_id in ("#nb-personal", "#nb-experience", "#nb-skills", "#nb-languages", "#nb-job", "#nb-ai", "#nb-design", "#nb-sections"):
+            pg.click(nav_id); assert pg.evaluate(dup) == [], (nav_id, pg.evaluate(dup))
+        score = int(pg.inner_text("#ats-badge").rstrip("%"))
+        off = float(pg.evaluate("document.getElementById('ats-gauge-ring').style.strokeDashoffset").replace("px", ""))
+        assert abs(off - 119.38 * (1 - score / 100)) < 0.5, (off, score)
+        ring_col = pg.evaluate("getComputedStyle(document.getElementById('ats-gauge-ring')).stroke")
+        assert ring_col == ("rgb(74, 222, 128)" if score >= 75 else "rgb(251, 191, 36)" if score >= 50 else "rgb(248, 113, 113)"), ring_col
+        pg.click("text=Vollständige Analyse"); pg.wait_for_selector("#ats-modal", state="visible")
+        assert pg.evaluate(dup) == []
+        modal_score = int(pg.inner_text("#ats-ring-score").rstrip("%"))
+        exp = "rgb(22, 163, 74)" if modal_score >= 75 else "rgb(217, 119, 6)" if modal_score >= 50 else "rgb(220, 38, 38)"
+        assert pg.evaluate("getComputedStyle(document.getElementById('ats-ring')).borderTopColor") == exp, "Dialog-Ring ohne Farbe"
+        assert not errs, errs; ctx.close()
+
+
+
+@story("US-46", "PDF ohne Browser-Extras: kein Datum/Uhrzeit/Adresse, Dateiname = Name")
+def t46(b):
+    js_rules = """() => { const out = []; for (const s of document.styleSheets) { let r; try { r = s.cssRules; } catch (e) { continue; }
+      for (const x of r) if (x instanceof CSSPageRule) out.push([x.selectorText || '', x.style.marginTop, x.style.marginBottom]); } return out; }"""
+    with Pages() as pages:
+        ctx, pg, errs = open_web(b, pages, init_script="window.__t = []; window.print = () => { window.__t.push(document.title); };")
+        rules = pg.evaluate(js_rules)
+        assert rules and all(r[1] in ("0px", "0") and r[2] in ("0px", "0") for r in rules), ("Browser-Rand → Kopf-/Fußzeilen möglich", rules)
+        import_seed(pg); title0 = pg.evaluate("document.title")
+        pg.click("#pdf-btn"); poll(lambda: pg.evaluate("window.__t.length") == 1)
+        assert pg.evaluate("window.__t[0]") == "Max_Mustermann_Lebenslauf", pg.evaluate("window.__t")
+        assert "Kopf- und Fußzeilen" in pg.inner_text("body"), "Hinweis für Browser, die trotzdem Kopfzeilen drucken"
+        poll(lambda: pg.evaluate("document.title") == title0)
+        pg.evaluate("CV.personal.name = ''; renderCV()"); pg.click("#pdf-btn"); poll(lambda: pg.evaluate("window.__t.length") == 2)
+        assert pg.evaluate("window.__t[1]") == "Lebenslauf"
+        assert not errs, errs; ctx.close()
+    with server() as (base, _):                                        # Server-PDF: gleiche Abstände ohne Browser-Rand
+        big = copy.deepcopy(SEED_CV); big["experience"] = big["experience"] * 3
+        for sp in ("normal", "compact", "tight"):
+            c = copy.deepcopy(big); c["design"] = {**c["design"], "spacing": sp}
+            body = http("POST", base + "/api/pdf", json.dumps(c).encode(), {"Content-Type": "application/json"})[2]
+            f = Path(tempfile.mkdtemp()) / "x.pdf"; f.write_bytes(body)
+            n = int(re.search(r"Pages:\s+(\d+)", subprocess.run(["pdfinfo", str(f)], capture_output=True, text=True).stdout).group(1))
+            assert n >= 2
+            for k in range(1, n + 1):
+                bb = subprocess.run(["pdftotext", "-bbox", "-f", str(k), "-l", str(k), str(f), "-"], capture_output=True, text=True).stdout
+                top = min(float(y) for y in re.findall(r'yMin="([\d.]+)"', bb)); bottom = max(float(y) for y in re.findall(r'yMax="([\d.]+)"', bb))
+                assert top >= 25 and bottom <= 842 - 25, (sp, k, top, bottom)
+
+
+
+
+@story("US-47", "Kostenloser Gemini-Key: eigener Anbieter (auch neue AQ.-Keys), Browser und Server, PDF-Import")
+def t47(b):
+    GKEY = "AQ.Ab8testKey_1234567890"
+    with Site() as site, MockClaude() as mock, server(env=mock_env(mock, JOB_RATE_LIMIT="100")) as (base, _):
+        st, d = api(base, "/api/job", {"text": JOB_PLAIN}, user_hdrs("gemini", key=GKEY)); r = mock.last
+        assert st == 200 and d["ai"] and len(d["job"]["requirements"]) == 6 and d["aiInfo"]["provider"] == "gemini", d
+        assert r["path"] == "/v1beta/models/gemini-3.8-flash:generateContent" and r["headers"]["x-goog-api-key"] == GKEY
+        assert "authorization" not in r["headers"] and "key=" not in r["path"], "Key genau einmal senden (Header), nicht doppelt"
+        bd = r["body"]
+        assert bd["toolConfig"] == {"functionCallingConfig": {"mode": "ANY", "allowedFunctionNames": ["job_analysis"]}}
+        assert bd["tools"][0]["functionDeclarations"][0]["name"] == "job_analysis" and bd["systemInstruction"]["parts"][0]["text"].startswith("Du bist")
+        assert "<stellenanzeige>" in mock.last_text
+        st, d = api(base, "/api/import", {"data": b64(cv_pdf(base))}, user_hdrs("gemini", key=GKEY))
+        part = mock.last["body"]["contents"][0]["parts"][0]
+        assert st == 200 and d["cv"]["personal"]["name"] == "Max Import" and part["inline_data"]["mime_type"] == "application/pdf"
+        assert "minimum" not in json.dumps(mock.last["body"]["tools"]), "Gemini kennt minimum/maximum nicht"
+        assert api(base, "/api/ai/test", {}, user_hdrs("gemini", key=GKEY, Model="../../v1/x"))[1]["code"] == "ai_config"
+        st, d = api(base, "/api/ai/test", {}, user_hdrs("custom", key=GKEY, Model="gemini-3.8-flash", Base_Url="https://aistudio.google.com"))
+        assert st == 400 and "Google Gemini" in d["error"], d
+        mock.mode = "e401key"
+        st, d = api(base, "/api/ai/test", {}, user_hdrs("gemini", key=GKEY)); assert st == 502 and GKEY not in json.dumps(d)
+        mock.mode = "ok"
+    with Pages() as pages, MockClaude() as mock:                                 # Browser-Modus (Link / Datei), so wie im Screenshot
+        ctx, pg, errs = open_web(b, pages, mock, 390, 844, mobile=True,
+                                 init_script=ai_settings_script(provider="custom", key=GKEY, baseUrl="https://aistudio.google.com", model="gemini-3.8-flash"))
+        pg.tap('.mobile-bar [data-v="nav"]'); pg.tap("#nb-ai"); pg.tap("#ai-test")
+        assert "Google Gemini" in pg.inner_text("#ai-msg") and len(mock.requests) == 0, "Falsche URL muss erklärt werden, ohne Anfrage"
+        pg.select_option("#ai-provider", "gemini")
+        assert pg.is_visible("#ai-gemini-note") and pg.locator("#ai-base").count() == 0 and pg.get_attribute("#ai-model", "placeholder") == "gemini-3.8-flash"
+        pg.tap("#ai-test"); pg.wait_for_selector("#ai-msg.ok")
+        assert "Google Gemini · gemini-3.8-flash" in pg.inner_text("#ai-msg")
+        r = mock.last; assert r["path"] == "/v1beta/models/gemini-3.8-flash:generateContent" and r["headers"]["x-goog-api-key"] == GKEY
+        pg.tap('.mobile-bar [data-v="nav"]'); pg.tap("#nb-job"); pg.fill("#jb-text", JOB_PLAIN); pg.tap("#jb-analyze-text"); pg.wait_for_selector(".jb-title")
+        assert pg.locator(".chip").count() == 6 and "Einfache Analyse" not in pg.inner_text(".jb-card")
+        with Server_pdf() as pdf:
+            pg.set_input_files("#file-input", str(pdf)); pg.wait_for_selector("#imp-preview", timeout=60000)
+        assert mock.last["body"]["contents"][0]["parts"][0]["inline_data"]["mime_type"] == "application/pdf"
+        assert no_hscroll(pg) and not errs, errs; ctx.close()
+
+
+# ───────── Runner ─────────
+if __name__ == "__main__":
+    only = set(sys.argv[1:])
+    failed = 0
+    with sync_playwright() as p:
+        browser = p.chromium.launch(args=["--no-sandbox"])
+        for sid, title, fn in sorted(STORIES, key=lambda s: s[0]):
+            if only and sid not in only:
+                continue
+            try:
+                fn(browser); print(f"✓ {sid}  {title}", flush=True)
+            except Exception as e:  # noqa: BLE001
+                failed += 1; print(f"✗ {sid}  {title}\n     → {type(e).__name__}: {str(e)[:400]}", flush=True)
+        browser.close()
+    total = len([s for s in STORIES if not only or s[0] in only])
+    print(f"\n{total - failed}/{total} User Stories bestanden")
+    sys.exit(1 if failed else 0)

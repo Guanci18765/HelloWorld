@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""Lebenslauf-Builder: Auslieferung der App, Sync (/api/cv) und PDF-Erzeugung (/api/pdf)."""
+import base64
+import binascii
+import json
+import os
+import shutil
+import threading
+from datetime import date
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import ai
+import jobs
+
+APP = Path(__file__).resolve().parent
+DATA = Path(os.environ.get("DATA_DIR", APP / "data"))
+PORT = int(os.environ.get("PORT", "8080"))
+MAX_BODY = 5 * 1024 * 1024
+KEEP_BACKUPS = 7
+CV_FILE = DATA / "cv.json"
+HTML = "text/html; charset=utf-8"
+STATIC = {
+    "/": ("index.html", HTML),
+    "/index.html": ("index.html", HTML),
+    "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+    "/icon.svg": ("icon.svg", "image/svg+xml"),
+}
+
+
+def render_pdf(cv: dict) -> bytes:
+    """Rendert den Lebenslauf mit Chromium als A4-PDF (echter Text, ATS-tauglich)."""
+    from playwright.sync_api import sync_playwright
+
+    with jobs.BROWSER_LOCK, sync_playwright() as p:
+        browser = p.chromium.launch(args=["--no-sandbox", "--disable-dev-shm-usage"])
+        try:
+            page = browser.new_page()
+            page.goto((APP / "index.html").as_uri(), wait_until="domcontentloaded")
+            page.evaluate("cv => { CV = cv; renderCV(); }", cv)
+            try:
+                page.wait_for_function("document.fonts.status === 'loaded'", timeout=5000)
+            except Exception:
+                pass
+            page.emulate_media(media="print")
+            return page.pdf(format="A4", print_background=True, prefer_css_page_size=True)   # Ränder aus @page (Folgeseiten)
+        finally:
+            browser.close()
+
+
+def save_cv(cv: dict) -> None:
+    DATA.mkdir(parents=True, exist_ok=True)
+    if CV_FILE.exists():  # erste Änderung des Tages sichert den Stand davor
+        daily = DATA / f"cv-{date.today():%Y%m%d}.json.bak"
+        if not daily.exists():
+            shutil.copy2(CV_FILE, daily)
+            for old in sorted(DATA.glob("cv-*.json.bak"))[:-KEEP_BACKUPS]:
+                old.unlink()
+    tmp = CV_FILE.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(cv, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, CV_FILE)
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "LebenslaufBuilder"
+
+    def log_message(self, fmt, *args):
+        print(self.address_string(), fmt % args, flush=True)
+
+    def _send(self, code, body=b"", ctype="application/json", extra=None):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, code, obj):
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"))
+
+    def _read_cv(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0:
+            raise ValueError("leerer Body")
+        if n > MAX_BODY:
+            raise OverflowError("zu groß")
+        data = json.loads(self.rfile.read(n))
+        if not isinstance(data, dict) or not isinstance(data.get("personal"), dict) \
+                or not isinstance(data.get("experience"), list):
+            raise ValueError("kein Lebenslauf-Format")
+        return data
+
+    def do_GET(self):
+        path = self.path.split("?", 1)[0]
+        if path == "/healthz":
+            return self._send(200, b"ok", "text/plain")
+        if path == "/api/status":
+            cfg = ai.server_cfg()
+            return self._json(200, {"ai": bool(cfg), "model": cfg["model"] if cfg else None, "byok": True,
+                                    "providers": {k: {"label": v["label"], "model": v["model"]} for k, v in ai.PROVIDERS.items()},
+                                    "allowLocal": ai.allow_local()})
+        if path == "/api/cv":
+            if CV_FILE.exists():
+                return self._send(200, CV_FILE.read_bytes())
+            return self._json(404, {"error": "kein Stand gespeichert"})
+        entry = STATIC.get(path)
+        if not entry:
+            return self._json(404, {"error": "nicht gefunden"})
+        self._send(200, (APP / entry[0]).read_bytes(), entry[1])
+
+    def _api_write(self, handler):
+        try:
+            handler(self._read_cv())
+        except OverflowError:
+            self._json(413, {"error": "Anfrage zu groß"})
+        except (ValueError, json.JSONDecodeError) as e:
+            self._json(400, {"error": str(e)})
+        except Exception as e:  # noqa: BLE001
+            self._json(500, {"error": f"Fehler: {e}"})
+
+    def do_PUT(self):
+        if self.path.split("?", 1)[0] != "/api/cv":
+            return self._json(404, {"error": "nicht gefunden"})
+        def store(cv):
+            save_cv(cv)
+            self._json(200, {"ok": True})
+        self._api_write(store)
+
+    def _job(self):
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0:
+                return self._json(400, {"error": "Leere Anfrage.", "code": "bad_request"})
+            if n > 200_000:
+                return self._json(413, {"error": "Der Text ist zu lang.", "code": "too_large"})
+            data = json.loads(self.rfile.read(n))
+            url, text = data.get("url"), data.get("text")
+            if not isinstance(data, dict) or not isinstance(url, (str, type(None))) or not isinstance(text, (str, type(None))):
+                return self._json(400, {"error": "Ungültige Anfrage.", "code": "bad_request"})
+            if text and len(text) > 30_000:
+                return self._json(413, {"error": "Der Text ist zu lang (max. 30.000 Zeichen).", "code": "too_large"})
+            cfg = ai.resolve(self.headers)
+            if not jobs.rate_ok():
+                return self._json(429, {"error": "Zu viele Analysen. Bitte kurz warten.", "code": "rate_limit"})
+            self._json(200, jobs.analyze(url=url, text=text, cfg=cfg))
+        except ai.ConfigError as e:
+            self._json(400, {"error": str(e), "code": "ai_config"})
+        except jobs.JobError as e:
+            self._json(e.status, {"error": e.message, "code": e.code, "hint": e.hint})
+        except (ValueError, AttributeError):
+            self._json(400, {"error": "Ungültige Anfrage.", "code": "bad_request"})
+        except Exception as e:  # noqa: BLE001
+            self._json(500, {"error": f"Fehler bei der Analyse: {type(e).__name__}", "code": "server_error"})
+
+    def _read_json(self, limit):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0:
+            raise ValueError("leer")
+        if n > limit:
+            raise OverflowError
+        data = json.loads(self.rfile.read(n))
+        if not isinstance(data, dict):
+            raise ValueError("kein Objekt")
+        return data
+
+    def _ai_test(self):
+        try:
+            cfg = ai.resolve(self.headers)
+            if not cfg:
+                return self._json(400, {"error": "Kein API-Key hinterlegt.", "code": "no_ai"})
+            if not jobs.rate_ok():
+                return self._json(429, {"error": "Zu viele Anfragen. Bitte kurz warten.", "code": "rate_limit"})
+            ai.test(cfg)
+            self._json(200, {"ok": True, "ai": ai.describe(cfg)})
+        except ai.ConfigError as e:
+            self._json(400, {"error": str(e), "code": "ai_config"})
+        except ai.AiError as e:
+            self._json(502, {"error": str(e), "code": "ai_error"})
+        except Exception as e:  # noqa: BLE001
+            self._json(500, {"error": f"Fehler: {type(e).__name__}", "code": "server_error"})
+
+    def _import(self):
+        try:
+            cfg = ai.resolve(self.headers)
+            data = self._read_json(15 * 1024 * 1024)
+            raw = data.get("data")
+            if not isinstance(raw, str) or not raw:
+                return self._json(400, {"error": "Keine Datei übermittelt.", "code": "bad_request"})
+            try:
+                pdf = base64.b64decode(raw.split(",", 1)[-1], validate=True)
+            except (ValueError, binascii.Error):
+                return self._json(400, {"error": "Die Datei ist beschädigt.", "code": "bad_request"})
+            if cfg and not jobs.rate_ok():
+                return self._json(429, {"error": "Zu viele Anfragen. Bitte kurz warten.", "code": "rate_limit"})
+            self._json(200, ai.import_pdf(cfg, pdf))
+        except OverflowError:
+            self._json(413, {"error": "Die Datei ist zu groß (max. 10 MB).", "code": "too_large"})
+        except ai.ConfigError as e:
+            self._json(400, {"error": str(e), "code": "ai_config"})
+        except jobs.JobError as e:
+            self._json(e.status, {"error": e.message, "code": e.code, "hint": e.hint})
+        except ai.AiError as e:
+            self._json(502, {"error": str(e), "code": "ai_error"})
+        except (ValueError, json.JSONDecodeError):
+            self._json(400, {"error": "Ungültige Anfrage.", "code": "bad_request"})
+        except Exception as e:  # noqa: BLE001
+            self._json(500, {"error": f"Fehler beim Import: {type(e).__name__}", "code": "server_error"})
+
+    def do_POST(self):
+        route = self.path.split("?", 1)[0]
+        if route == "/api/ai/test":
+            return self._ai_test()
+        if route == "/api/import":
+            return self._import()
+        if self.path.split("?", 1)[0] == "/api/job":
+            return self._job()
+        if self.path.split("?", 1)[0] != "/api/pdf":
+            return self._json(404, {"error": "nicht gefunden"})
+        def make(cv):
+            pdf = render_pdf(cv)
+            self._send(200, pdf, "application/pdf",
+                       {"Content-Disposition": 'attachment; filename="Lebenslauf.pdf"'})
+        self._api_write(make)
+
+
+if __name__ == "__main__":
+    DATA.mkdir(parents=True, exist_ok=True)
+    print(f"Lebenslauf-Builder läuft auf Port {PORT} (Daten: {DATA})", flush=True)
+    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

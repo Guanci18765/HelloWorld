@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Überträgt Prompts, Werkzeug-Schemas und Begriffslisten aus jobs.py/ai.py in index.html,
+damit Browser-Modus (GitHub Pages) und Server exakt gleich arbeiten.
+Aufruf nach Änderungen an jobs.py/ai.py:  python tools/sync_shared.py   (Test: --check)"""
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import ai  # noqa: E402
+import jobs  # noqa: E402
+
+START, END = "/*SHARED-START*/", "/*SHARED-END*/"
+
+
+def shared():
+    return {
+        "categories": sorted(jobs.CATEGORIES),
+        "categoriesOrder": jobs.CATEGORIES_ORDER,
+        "maxReq": jobs.MAX_REQ,
+        "maxText": jobs.MAX_TEXT,
+        "relax": sorted(jobs._RELAX),
+        "known": [[t, c, v] for t, c, v in jobs.KNOWN],
+        "langs": [list(x) for x in jobs.LANGS],
+        "mustH": jobs._MUST_H.pattern, "niceH": jobs._NICE_H.pattern,
+        "otherH": jobs._OTHER_H.pattern, "mustW": jobs._MUST_W.pattern,
+        "jobSystem": jobs.SYSTEM, "jobTool": jobs.TOOL,
+        "importSystem": ai.IMPORT_SYSTEM, "importTool": ai.IMPORT_TOOL, "pingTool": ai.PING_TOOL,
+        "providers": {k: {"label": v["label"], "model": v["model"]} for k, v in ai.PROVIDERS.items()},
+        "maxPdf": ai.MAX_PDF,
+    }
+
+
+def render():
+    return START + json.dumps(shared(), ensure_ascii=False, separators=(",", ":")) + END
+
+
+def main():
+    p = ROOT / "index.html"
+    s = p.read_text(encoding="utf-8")
+    a, b = s.index(START), s.index(END) + len(END)
+    new = s[:a] + render() + s[b:]
+    if "--check" in sys.argv:
+        sys.exit(0 if new == s else 1)
+    p.write_text(new, encoding="utf-8")
+    print("index.html aktualisiert")
+
+
+if __name__ == "__main__":
+    main()
