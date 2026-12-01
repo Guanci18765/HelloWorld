@@ -1,0 +1,259 @@
+# User Stories – Lebenslauf Builder
+
+Rollen: **Bewerber:in** (nutzt die App), **Mobilnutzer:in** (Handy/Tablet), **Betreiber:in** (hostet per Docker).
+Jede Story hat eine automatisierte Prüfung in `tests/test_stories.py` (Aufruf: `python tests/test_stories.py`).
+
+## A. Lebenslauf erstellen
+
+**US-01 Abschnitte auswählen und befüllen**
+Als Bewerber:in möchte ich aus Abschnitten (Berufserfahrung, Ausbildung, Fähigkeiten …) wählen und dort meine Angaben machen, damit mein Lebenslauf nur enthält, was für die Stelle relevant ist.
+- Die Navigation zeigt alle 10 Inhaltsabschnitte plus Design und Abschnittsverwaltung.
+- Ein neuer Eintrag erscheint sofort in der Vorschau.
+- Ein ausgeblendeter Abschnitt verschwindet aus der Vorschau, die Daten bleiben erhalten.
+
+**US-02 Einträge bearbeiten und löschen**
+Als Bewerber:in möchte ich Einträge nachträglich ändern oder entfernen, damit ich Fehler schnell korrigieren kann.
+- Bearbeiten übernimmt die Änderung in der Vorschau.
+- Löschen braucht zwei Klicks („Sicher?“), damit nichts versehentlich verloren geht.
+
+**US-03 Bullet-Points**
+Als Bewerber:in möchte ich Aufgaben als Stichpunkte schreiben (eine Zeile pro Punkt, optional mit „-“), damit der Lebenslauf übersichtlich ist.
+- Mehrere Zeilen werden zu Bullets, auch einzelne Zeilen mit „-“.
+- Gilt in Berufserfahrung, Bildungsweg und Projekten.
+- Eine einzelne Zeile ohne „-“ bleibt normaler Text.
+
+**US-04 Größe pro Abschnitt einstellen**
+Als Bewerber:in möchte ich die Größe jedes Abschnitts regeln (70–130 %), damit alles gut auf die Seite passt.
+- Der Regler wirkt sofort auf genau diesen Abschnitt.
+
+**US-05 Design wie Wozber**
+Als Bewerber:in möchte ich ein fertiges, professionelles Layout (Foto, Kontakt rechts, Abschnittstitel mit gepunkteter Linie, Datum rechts), damit ich nur noch Inhalte eintragen muss.
+- Akzentfarbe und Schriftart sind wählbar.
+
+**US-06 Foto**
+Als Bewerber:in möchte ich ein Foto hochladen und wieder entfernen können, damit der Lebenslauf persönlich wirkt.
+- Das Foto wird quadratisch zugeschnitten und rund dargestellt.
+
+## B. ATS-Kompatibilität
+
+**US-07 ATS-Bewertung**
+Als Bewerber:in möchte ich live sehen, wie gut mein Lebenslauf bei automatischen Bewerbersystemen abschneidet, damit ich ihn gezielt verbessern kann.
+- Ein Prozentwert steht dauerhaft in der Seitenleiste.
+- Die Analyse listet 12 Kriterien, nicht erfüllte mit konkretem Tipp.
+- Mehr Inhalt erhöht den Wert.
+
+**US-11 PDF mit echtem Text**
+Als Bewerber:in möchte ich ein PDF mit auswählbarem Text bekommen (kein Bild), damit ATS-Systeme es lesen können.
+- Ein Klick auf „PDF“ lädt eine A4-Datei mit Namen herunter, Text ist extrahierbar.
+
+**US-12 PDF ohne Server**
+Als Bewerber:in möchte ich auch ohne Docker ein PDF erzeugen können, damit die App überall nutzbar bleibt.
+- Ohne Server öffnet „PDF“ den Druckdialog (Als PDF speichern), ohne Fehler.
+
+## C. Daten
+
+**US-08 Nichts geht verloren**
+Als Bewerber:in möchte ich, dass meine Eingaben automatisch gespeichert werden, damit ein Neuladen oder Schließen nichts löscht.
+
+**US-09 Export und Import**
+Als Bewerber:in möchte ich meinen Stand als Datei sichern und wieder laden, damit ich ihn auf andere Geräte mitnehmen kann.
+
+**US-10 Leerer Start und Zurücksetzen**
+Als Bewerber:in möchte ich mit einem leeren Lebenslauf starten und bei Bedarf alles zurücksetzen können.
+- Zurücksetzen braucht zwei Klicks.
+
+**US-16 Gerätübergreifender Stand**
+Als Bewerber:in möchte ich am Handy denselben Lebenslauf sehen wie am PC, damit ich überall weiterarbeiten kann.
+- Änderungen werden automatisch zum Server synchronisiert.
+- Ein leerer Server überschreibt nie vorhandene lokale Daten.
+
+## D. Geräte
+
+**US-13 Handy**
+Als Mobilnutzer:in möchte ich den Lebenslauf bequem mit dem Daumen bearbeiten, damit ich unterwegs arbeiten kann.
+- Unter 900 px: Tabs „Bereiche / Editor / Vorschau“, Auswahl eines Bereichs öffnet den Editor.
+- Kein seitliches Scrollen, die Vorschau passt in die Bildschirmbreite.
+- Touch-Ziele mindestens 44 px, Eingabefelder 16 px (kein Zoom auf iOS).
+- Der Speichern-Button bleibt über der Tab-Leiste sichtbar.
+
+**US-14 Tablet**
+Als Mobilnutzer:in möchte ich auf dem Tablet Editor und Vorschau nebeneinander sehen.
+- 901–1200 px: schmale Icon-Leiste, Editor und Vorschau gleichzeitig.
+- Hochkant-Tablets (≤ 900 px) nutzen das Tab-Layout.
+
+**US-15 Desktop**
+Als Bewerber:in möchte ich am Desktop drei Spalten mit beschrifteter Navigation und großer Vorschau.
+
+## E. Betrieb
+
+**US-17 Docker-Betrieb**
+Als Betreiber:in möchte ich die App mit `docker compose up -d` starten, damit sie dauerhaft im Heimnetz läuft.
+- Healthcheck vorhanden, Daten liegen im Volume `./data` und überleben Neustarts.
+
+**US-18 Sicherheit**
+Als Betreiber:in möchte ich, dass nur die App-Dateien ausgeliefert werden und fehlerhafte Anfragen abgewiesen werden.
+- Server-Code, Daten und Pfad-Tricks (`../`) liefern 404.
+- Ungültiges JSON → 400, zu große Anfragen → 413.
+
+**US-19 Als App installierbar**
+Als Mobilnutzer:in möchte ich die App zum Homescreen hinzufügen.
+- Manifest, Icon, Theme-Farbe und `viewport-fit=cover` sind vorhanden.
+
+**US-20 Backups**
+Als Betreiber:in möchte ich tägliche Sicherungen des Lebenslaufs, damit ein Fehler rückgängig zu machen ist.
+- Die erste Änderung des Tages sichert den Stand davor (letzte 7 Tage).
+
+## F. Zielstelle (Stellenanzeige + KI)
+
+**US-21 Stellenanzeige per Link analysieren**
+Als Bewerber:in möchte ich den Link zu einer Jobanzeige einfügen und von einer KI analysieren lassen, damit ich sehe, was die Stelle wirklich verlangt.
+- Die KI liefert Titel, Firma, Ort und konkrete Anforderungen (Muss/Wünschenswert) mit Synonymen.
+- Es wird nur der Anzeigentext an die KI gesendet, nie mein Lebenslauf.
+- Funktioniert auch auf dem Handy ohne seitliches Scrollen.
+
+**US-22 ATS-Passung zur Stelle**
+Als Bewerber:in möchte ich sehen, welche Anforderungen mein Lebenslauf abdeckt und welche fehlen, damit ich ihn gezielt anpassen kann.
+- Grün = gefunden, rot = fehlt, grau = Soft Skills/Erfahrung (nicht bewertet).
+- Muss-Anforderungen zählen dreifach, Wünschenswertes einfach.
+- Der Gesamtwert besteht zu 40 % aus den allgemeinen Prüfungen und zu 60 % aus der Stellenpassung.
+- Änderungen am Lebenslauf aktualisieren die Passung sofort.
+- Tipps nennen fehlende Muss-Begriffe, mit Hinweis, nur wirklich vorhandene Fähigkeiten zu ergänzen.
+
+**US-23 Ohne API-Key arbeiten**
+Als Bewerber:in möchte ich die Funktion auch ohne KI-Schlüssel nutzen, indem ich den Anzeigentext einfüge.
+- Eine einfache Begriffserkennung findet bekannte Technologien, Sprachen, Abschlüsse und Soft Skills (auch in Komposita wie „Englischkenntnisse“).
+- Die Oberfläche kennzeichnet diese Analyse als „ohne KI“.
+
+**US-24 Verschiedene Anzeigenseiten**
+Als Bewerber:in möchte ich möglichst viele Jobseiten per Link nutzen können.
+- Normales HTML, strukturierte Daten (JSON-LD `JobPosting`), Weiterleitungen und Seiten, die per JavaScript laden (Chromium-Rendering).
+
+**US-25 Sicherer Abruf**
+Als Betreiber:in möchte ich, dass der Server nicht für Angriffe auf mein Netzwerk missbraucht werden kann.
+- Private/lokale Adressen, `file://`, Zugangsdaten im Link und ungewöhnliche Ports werden abgelehnt, auch nach Weiterleitungen.
+- Die KI-Antwort wird gesäubert (kein HTML, Längen- und Mengenlimits) und in der Oberfläche nur als Text angezeigt.
+
+**US-26 Verständliche Fehler**
+Als Bewerber:in möchte ich bei Problemen eine klare Meldung und einen Ausweg.
+- Login/Bot-Schutz oder leere Seiten → Hinweis, den Text einzufügen.
+- KI-Fehler (Key abgelehnt, Dienst down, leere Antwort) → automatische einfache Analyse mit Hinweis.
+- Limits: 10 Analysen pro Minute, Text höchstens 30.000 Zeichen.
+
+**US-27 Analyse bleibt erhalten**
+Als Bewerber:in möchte ich, dass die Zielstelle mit dem Lebenslauf gespeichert und auf allen Geräten sichtbar ist, und dass ich sie wieder entfernen kann (2 Klicks).
+
+**US-28 Schlüssel bleibt geheim**
+Als Betreiber:in möchte ich, dass der API-Key nur auf dem Server liegt und nie an Browser, Antworten oder Fehlermeldungen gelangt.
+
+## G. Eigener API-Key (BYOK) und Import
+
+**US-29 Eigenen API-Key verwalten**
+Als Bewerber:in möchte ich meinen eigenen KI-Key eintragen, testen und wieder löschen, damit ich die KI-Funktionen auf eigene Kosten nutze, ohne dass jemand anderes meinen Key sieht.
+- „Speichern & testen“ prüft die Verbindung mit einer Mini-Anfrage.
+- Der Key wird nur maskiert angezeigt („Anzeigen“ blendet ihn ein) und nur im Browser gespeichert: dauerhaft oder bis der Tab geschlossen wird.
+- Er steht nie im Lebenslauf, im Export, in der Server-Synchronisation oder in Antworten.
+- Löschen braucht zwei Klicks.
+
+**US-30 Anbieter wählen**
+Als Bewerber:in möchte ich zwischen Claude, OpenAI und jedem OpenAI-kompatiblen Dienst (eigene URL) wählen.
+- Standardmodelle: `claude-sonnet-5-5`, `gpt-5.6`. Bei eigener URL sind URL und Modell Pflicht.
+- Ein eigener Key hat Vorrang vor einem Server-Key.
+
+**US-31 Sicherheit bei eigenen URLs**
+Als Betreiber:in möchte ich, dass über eigene API-URLs keine internen Adressen erreicht werden.
+- Nur https und öffentliche Adressen (lokal nur mit `AI_ALLOW_LOCAL=1`), keine Zugangsdaten in der URL.
+- Fehlermeldungen des Anbieters werden ohne Key weitergegeben.
+
+**US-32 ATS-Prüfung nach Anzeige mit eigenem Key**
+Als Bewerber:in möchte ich einen Link zur Stellenanzeige geben und die ATS-Prüfung mit meinem eigenen Key daran ausrichten.
+- Ohne Key führt ein Link direkt zu den KI-Einstellungen.
+
+**US-33 Alten Lebenslauf importieren**
+Als Bewerber:in möchte ich ein altes Lebenslauf-PDF hochladen, damit die KI den Inhalt in die Struktur überträgt und ich daran weiterarbeiten kann.
+- Vorschau mit Name, Stationen, Fähigkeiten, vor dem Übernehmen.
+- Übernehmen ersetzt nur Inhalte (mit Rückfrage, wenn schon etwas da ist). Foto, Design und Zielstelle bleiben.
+- „Import rückgängig machen“ und „Verwerfen“ sind möglich, auch am Handy.
+
+**US-34 Import mit allen Anbietern**
+Als Bewerber:in möchte ich den Import auch mit OpenAI oder einem kompatiblen Dienst nutzen.
+- Claude bekommt das PDF als Dokument (auch Scans), andere Anbieter den ausgelesenen Text.
+- Scans ohne Text bei Nicht-Claude-Anbietern: klare Meldung mit Tipp.
+
+**US-35 Robuster Import**
+Als Bewerber:in möchte ich bei Problemen verständliche Meldungen, und die KI-Ausgabe darf meinen Lebenslauf nicht beschädigen.
+- Kein Key, kein PDF, kaputte Datei, zu groß (10 MB), KI-Fehler: jeweils eine eigene Meldung.
+- KI-Ausgabe wird gesäubert (kein HTML/Skript, Typen geprüft, Mengen- und Längenlimits, Level 1–5).
+- Eine ungültige JSON-Datei beim Laden lässt den Lebenslauf unverändert.
+
+## H. Teilen per Link (Browser-Modus, ohne Server)
+
+**US-36 App per Link nutzen**
+Als Freund:in möchte ich die App über einen Link (GitHub Pages) oder durch Anklicken der Datei nutzen, ohne etwas zu installieren.
+- Die App erkennt, dass kein Server da ist, und speichert nur lokal („Lokal gespeichert“), ohne Sync-Fehler.
+- PDF über den Druckdialog. Die Stellenanalyse nimmt eingefügten Text, der Link ist optional zum Wiederfinden.
+
+**US-37 KI direkt aus dem Browser (Claude)**
+Als Freund:in möchte ich mit meinem eigenen Claude-Key Stellen analysieren und alte PDFs importieren, auch ohne Server.
+- Aufrufe gehen direkt an api.anthropic.com (`anthropic-dangerous-direct-browser-access`). Gleiche Prompts und Schemas wie der Server.
+
+**US-38 OpenAI und eigene URL im Browser**
+Als Freund:in möchte ich auch OpenAI oder einen kompatiblen Dienst nutzen.
+- Verbindungstest und Stellenanalyse funktionieren. Der PDF-Import ohne Server erklärt, dass er nur mit Claude geht.
+- Fehler (Key abgelehnt, Dienst down, offline) werden verständlich und ohne Key angezeigt. Bei KI-Fehlern greift die einfache Analyse.
+
+**US-39 Ohne Key gleiche Ergebnisse**
+Als Freund:in ohne API-Key bekomme ich dieselbe einfache Analyse wie mit Server.
+
+**US-40 Gleiche Sicherheit wie der Server**
+Als Betreiber:in möchte ich, dass der Browser KI-Antworten genauso säubert wie der Server.
+- Gleiches Ergebnis für dieselben (auch bösartigen) Eingaben. Gemeinsame Konstanten werden per `tools/sync_shared.py` übertragen und geprüft.
+
+**US-41 Teilen ohne persönliche Daten**
+Als Betreiber:in möchte ich den Link teilen, ohne meine Daten preiszugeben.
+- `index.html` enthält keine persönlichen Daten, `.gitignore` schließt `data/` und `.env` aus, README mit „App öffnen“-Link.
+- Kompletter Ablauf am Handy (Key, Daten, Stellenanalyse, Vorschau, PDF-Button) ohne Seitwärts-Scrollen.
+
+**US-42 Als einzelne Datei teilen**
+Als Betreiber:in möchte ich die App als eine HTML-Datei verschicken können, die allein per Doppelklick läuft.
+- Keine Zusatzdateien nötig (Icon eingebettet, kein Manifest), keine persönlichen Daten.
+- Daten, KI-Test, Stellenanalyse, Speichern (JSON), PDF (Druckdialog) und Neuladen funktionieren am PC und am Handy.
+- Wird aus `index.html` erzeugt (`tools/build_standalone.py`), ein Test prüft, dass sie aktuell ist.
+
+## I. Seitenlayout
+
+**US-43 Alle Abschnitte gemeinsam formatieren**
+Als Bewerber:in möchte ich die Größe aller Abschnitte auf einmal ändern, damit alles einheitlich bleibt.
+- Ein Regler „Gesamtgröße“ (85–115 %) skaliert alle Abschnitte und den Kopfbereich gleich.
+- Drei Abstandsstufen (Normal, Kompakt, Eng). „Alle gleich groß“ setzt Einzelgrößen zurück.
+- Die Einstellungen bleiben gespeichert und gelten auch im PDF.
+
+**US-44 Auf eine Seite bringen**
+Als Bewerber:in möchte ich sehen, wie viele Seiten mein Lebenslauf hat, und ihn mit einem Klick auf eine Seite bringen, damit er nicht auf zwei Seiten gestreckt wird.
+- Seitenzähler in der Vorschau, gleiche Seitenzahl wie im PDF. Eine gestrichelte Linie zeigt den Seitenumbruch und wird nicht gedruckt.
+- „Auf 1 Seite einpassen“ wählt die größte passende Einstellung (mindestens 85 %). Passt es nicht, bleiben die Einstellungen unverändert, und die App nennt die längsten Abschnitte.
+- Ab Seite 2 hat das PDF oben einen Rand. Funktioniert auch am Handy im Editor-Tab.
+
+## J. Erscheinungsbild
+
+**US-45 Verkaufsfertige Oberfläche**
+Als Käufer:in einer Lizenz erwarte ich eine aufgeräumte, hochwertige Oberfläche, die auf jedem Gerät sauber aussieht.
+- Eigenes Erscheinungsbild: dunkle Navigation, heller Editor, Vorschau als Blatt auf dem Tisch, Schrift Plus Jakarta Sans.
+- ATS-Bewertung als Ring-Instrument mit Farbe nach Wert (rot, gelb, grün) und Kurzurteil.
+- Keine doppelten IDs auf allen Seiten. Werkzeugleiste ohne Umbruch und ohne abgeschnittene Buttons von 1024 bis 1920 px.
+- Sichtbarer Tastaturfokus, reduzierte Bewegung respektiert. Das Lebenslauf-Blatt selbst bleibt im Wozber-Stil.
+
+**US-46 PDF ohne Browser-Extras**
+Als Bewerber:in möchte ich ein sauberes PDF ohne Datum, Uhrzeit, Seitentitel oder Internetadresse am Rand.
+- Das Dokument fordert beim Drucken keinen Browser-Rand an (`@page margin: 0`), dadurch druckt Chrome/Edge keine Kopf- und Fußzeilen.
+- Den Abstand von 12 mm oben und unten auf jeder Seite erzeugt die App selbst (wiederholter Tabellenkopf und -fuß).
+- Der Dateiname beim „Als PDF speichern“ ist der eigene Name (`Vorname_Nachname_Lebenslauf`), ein Hinweis erklärt den Fall anderer Browser.
+
+**US-47 Kostenloser Gemini-Key**
+Als Freund:in ohne Budget möchte ich die KI kostenlos mit Google Gemini nutzen.
+- Eigener Anbieter „Google Gemini“ (native Schnittstelle, Key im Header `x-goog-api-key`). Funktioniert auch mit den neuen `AQ.`-Keys, die an der OpenAI-kompatiblen Schnittstelle abgelehnt werden.
+- Stellenanalyse und PDF-Import (Gemini liest PDFs direkt), im Browser-Modus und mit Server.
+- Wer `aistudio.google.com` als eigene URL einträgt, bekommt einen klaren Hinweis statt „nicht erreichbar“.
+- Hinweis zum Datenschutz im kostenlosen Tarif.
+
+## Definition of Done
+Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.

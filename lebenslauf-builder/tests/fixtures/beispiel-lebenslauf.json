@@ -1,0 +1,152 @@
+{
+ "personal": {
+  "name": "Max Mustermann",
+  "title": "Student Computer Science",
+  "email": "max.mustermann@example.com",
+  "phone": "+49 170 0000000",
+  "location": "20095, Hamburg",
+  "linkedin": "www.linkedin.com/in/max-mustermann",
+  "website": "",
+  "photo": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wAARCAEsASwDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD6loooroMQooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAoorM1zXdO0dVF3IxlYblijGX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"
+ },
+ "summary": {
+  "text": "",
+  "fontSize": 11,
+  "enabled": true
+ },
+ "experience": [
+  {
+   "jobtitle": "IT-Werkstudent",
+   "company": "Ingenieurbüro Beispiel GmbH Brandschutz",
+   "location": "Hamburg",
+   "start": "4/2026",
+   "end": "jetzt",
+   "desc": "- 1&2 Level Support + Dokumentation\n- Systemadministration\n- Entwicklung verschiedener Software Tools, Testung und Integrierung in die Firmenumgebung"
+  },
+  {
+   "jobtitle": "Schiedsrichter",
+   "company": "FC Musterstadt",
+   "location": "Hamburg",
+   "start": "",
+   "end": "",
+   "desc": "Ehrenamtlicher Schiedsrichter im Jugendfußball beim FC Musterstadt"
+  }
+ ],
+ "education": [
+  {
+   "degree": "Computer Science",
+   "school": "Technische Universität Hamburg - B.Sc.",
+   "location": "",
+   "start": "2023",
+   "end": "Heute",
+   "grade": "",
+   "desc": ""
+  },
+  {
+   "degree": "Abitur",
+   "school": "Stadtteilschule Musterstadt",
+   "location": "",
+   "start": "2012",
+   "end": "2022",
+   "grade": "",
+   "desc": ""
+  },
+  {
+   "degree": "Auslandsjahr",
+   "school": "Austauschprogramm - Kentucky, USA",
+   "location": "",
+   "start": "2018",
+   "end": "2019",
+   "grade": "",
+   "desc": "- Mitglied im Highschool-Football-/Wrestling-Team\n- Business-Class: Management der schulinternen Shops"
+  }
+ ],
+ "skills": [
+  {
+   "name": "Python, C++, C",
+   "level": 4
+  },
+  {
+   "name": "Software-Engineering",
+   "level": 3
+  },
+  {
+   "name": "Skripting",
+   "level": 3
+  },
+  {
+   "name": "Netzwerke und Betriebssysteme (Windows&OS)",
+   "level": 4
+  }
+ ],
+ "languages": [
+  {
+   "name": "Deutsch, Türkisch",
+   "level": "Muttersprache"
+  },
+  {
+   "name": "Englisch",
+   "level": "Fließend"
+  }
+ ],
+ "projects": [
+  {
+   "name": "Kalendersoftware für Kindergärten",
+   "tech": "",
+   "url": "",
+   "start": "",
+   "end": "",
+   "desc": "- Teilleitung der Produktentwicklung im Team\n- Sprints moderierung\n- Auszeichnung für den größten Funktionsumfang unter 16 teilnehmenden Gruppen"
+  },
+  {
+   "name": "Publikumspreis – Hanseatic Hackathon, Technische Hochschule Lübeck",
+   "tech": "",
+   "url": "",
+   "start": "",
+   "end": "",
+   "desc": "- 2-tägige Entwicklung eines KI-gestützten E-Mail-Assistenten im 6-köpfigen Entwicklerteam\n- 81 % Nutzbarkeitsrate und bereits genutztes Tool bei einem Start-up"
+  },
+  {
+   "name": "Wissenschaftliche Arbeit über ML im chirurgischen Bereich der Medizin",
+   "tech": "",
+   "url": "",
+   "start": "03.2025",
+   "end": "08.2025",
+   "desc": "- Grundkenntnisse über ML wie Implementierung und Trainingsmöglichkeiten"
+  },
+  {
+   "name": "Inventarsystem, Automatisierung & Homelab",
+   "tech": "Bash, PowerShell, Linux Windows, Netzwerkdienste, Python",
+   "url": "",
+   "start": "",
+   "end": "",
+   "desc": "- Entwicklung eines eigenen Inventarsystems zur strukturierten Erfassung und Verwaltung von Beständen\n- Automatisierung wiederkehrender System- und Verwaltungsaufgaben mittels Bash- und PowerShell-Skripten\n- Aufbau und Betrieb einer eigenen Homelab-/Homeserver-Struktur für Netzwerkdienste, Tests und Self-Hosting"
+  }
+ ],
+ "certifications": [],
+ "references": [],
+ "hobbies": {
+  "text": "",
+  "fontSize": 10,
+  "enabled": true
+ },
+ "design": {
+  "accent": "#1a1a1a",
+  "font": "Arial",
+  "template": "single",
+  "headerStyle": "clean",
+  "showPhoto": true,
+  "sectionSizes": {}
+ },
+ "sections": {
+  "summary": true,
+  "experience": true,
+  "education": true,
+  "skills": true,
+  "languages": true,
+  "projects": true,
+  "certifications": true,
+  "references": false,
+  "hobbies": true
+ }
+}

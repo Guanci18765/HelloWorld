@@ -1,0 +1,36 @@
+# Release: Tag „lebenslauf-v1.0.0“ pushen → GitHub-Release mit Einzeldatei und Projekt-ZIP
+name: Lebenslauf Builder Release
+
+on:
+  push:
+    tags: ['lebenslauf-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Release erstellen
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Einzeldatei prüfen und Pakete bauen
+        working-directory: lebenslauf-builder
+        run: |
+          python tools/build_standalone.py --check
+          VERSION="${GITHUB_REF_NAME#lebenslauf-}"
+          zip -qr "../lebenslauf-builder-${VERSION}.zip" . -x 'tests/*' '*/__pycache__/*'
+          cp Lebenslauf-Builder.html ../
+      - name: GitHub-Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#lebenslauf-}"
+          gh release create "$GITHUB_REF_NAME" \
+            --title "Lebenslauf Builder ${VERSION}" \
+            --generate-notes \
+            Lebenslauf-Builder.html "lebenslauf-builder-${VERSION}.zip"

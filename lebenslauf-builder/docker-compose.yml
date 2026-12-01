@@ -1,0 +1,20 @@
+services:
+  lebenslauf:
+    build: .
+    container_name: lebenslauf-builder
+    ports:
+      - "8080:8080"          # Host-Port links ändern, falls 8080 belegt ist
+    volumes:
+      - ./data:/data         # Lebenslauf + tägliche Backups bleiben erhalten
+    environment:
+      - DATA_DIR=/data
+      - PORT=8080
+      - TZ=Europe/Berlin
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}      # optionaler Server-Key; normalerweise eigener Key in der App (BYOK)
+      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-sonnet-5-5}
+      - AI_ALLOW_LOCAL=${AI_ALLOW_LOCAL:-0}           # 1 = lokale KI (z. B. Ollama) erlauben
+    extra_hosts:
+      - "host.docker.internal:host-gateway"         # lokale KI auf dem Host erreichbar machen
+    shm_size: "512mb"        # Chromium braucht für PDFs etwas gemeinsamen Speicher
+    init: true
+    restart: unless-stopped

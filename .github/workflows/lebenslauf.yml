@@ -1,0 +1,172 @@
+# Lebenslauf Builder: Prüfen → Testen → Docker → Veröffentlichen (Pages + GHCR)
+name: Lebenslauf Builder CI/CD
+
+on:
+  push:
+    branches: [main]
+    paths: ['lebenslauf-builder/**', '.github/workflows/lebenslauf.yml']
+  pull_request:
+    paths: ['lebenslauf-builder/**', '.github/workflows/lebenslauf.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: lebenslauf-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: lebenslauf-builder
+
+env:
+  PYTHON_VERSION: '3.12'
+  IMAGE: ghcr.io/guanci18765/lebenslauf-builder
+
+jobs:
+  checks:
+    name: Statische Prüfungen
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Python-Syntax
+        run: python -m py_compile server.py jobs.py ai.py tools/*.py tests/test_stories.py
+      - name: JavaScript-Syntax
+        run: |
+          python - <<'PY'
+          import re
+          s = open('index.html', encoding='utf-8').read()
+          open('/tmp/app.js', 'w', encoding='utf-8').write(re.search(r'<script>(.*)</script>', s, re.S).group(1))
+          PY
+          node --check /tmp/app.js
+      - name: Browser und Server arbeiten mit denselben Prompts und Listen
+        run: python tools/sync_shared.py --check
+      - name: Einzeldatei Lebenslauf-Builder.html ist aktuell
+        run: python tools/build_standalone.py --check
+      - name: Keine persönlichen Daten im Repo
+        run: |
+          test ! -e data || { echo "::error::Ordner data/ gehört nicht ins Repo (persönliche Daten)"; exit 1; }
+          test ! -e .env || { echo "::error::.env gehört nicht ins Repo (API-Keys)"; exit 1; }
+          if grep -RIl --exclude-dir=tests -E 'data:image/(jpeg|png);base64' . ; then
+            echo "::error::Eingebettetes Foto außerhalb von tests/ gefunden"; exit 1
+          fi
+
+  tests:
+    name: User-Story-Tests
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: lebenslauf-builder/requirements-dev.txt
+      - name: Abhängigkeiten
+        run: |
+          pip install -r requirements-dev.txt
+          python -m playwright install --with-deps chromium
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
+      - name: Alle User Stories (siehe USER_STORIES.md)
+        run: python tests/test_stories.py
+
+  docker:
+    name: Docker-Image bauen und testen
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-buildx-action@v4
+      - name: Image bauen
+        uses: docker/build-push-action@v7
+        with:
+          context: lebenslauf-builder
+          load: true
+          tags: lebenslauf-builder:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke-Test (Start, Healthcheck, App, Status, PDF)
+        run: |
+          docker run -d --name lb -p 8080:8080 lebenslauf-builder:ci
+          for i in $(seq 1 30); do curl -fsS http://localhost:8080/healthz && break; sleep 1; done
+          curl -fsS http://localhost:8080/ | grep -q "Lebenslauf Builder"
+          curl -fsS http://localhost:8080/api/status | python3 -c "import json,sys; assert json.load(sys.stdin)['byok'] is True"
+          curl -fsS -X POST -H 'Content-Type: application/json' \
+            --data @tests/fixtures/beispiel-lebenslauf.json http://localhost:8080/api/pdf -o /tmp/cv.pdf
+          test "$(head -c 4 /tmp/cv.pdf)" = "%PDF"
+          echo "PDF: $(stat -c %s /tmp/cv.pdf) Bytes"
+      - name: Container-Log
+        if: always()
+        run: docker logs lb || true
+
+  pages:
+    name: Web-App veröffentlichen (GitHub Pages)
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [tests, docker]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}lebenslauf-builder/
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/configure-pages@v5
+      - name: Seite zusammenstellen
+        run: |
+          mkdir -p ../_site/lebenslauf-builder
+          cp index.html manifest.webmanifest icon.svg Lebenslauf-Builder.html ../_site/lebenslauf-builder/
+          printf '%s\n' '<!DOCTYPE html><meta charset="utf-8"><title>Lebenslauf Builder</title>' \
+            '<meta http-equiv="refresh" content="0; url=lebenslauf-builder/">' \
+            '<a href="lebenslauf-builder/">Zum Lebenslauf Builder</a>' > ../_site/index.html
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  image:
+    name: Docker-Image veröffentlichen (GHCR)
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [tests, docker]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=raw,value=latest
+            type=sha,format=short
+      - uses: docker/build-push-action@v7
+        with:
+          context: lebenslauf-builder
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
