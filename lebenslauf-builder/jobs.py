@@ -477,8 +477,11 @@ def clean_analysis(raw):
         seen.add(term.lower())
         vs = [_s(v, 60) for v in (r.get("variants") if isinstance(r.get("variants"), list) else [])[:8]]
         cat = r.get("category") if r.get("category") in CATEGORIES else "skill"
-        reqs.append({"term": term, "variants": [v for v in vs if v and v.lower() != term.lower()], "category": cat,
-                     "importance": "must" if r.get("importance") == "must" else "nice"})
+        item = {"term": term, "variants": [v for v in vs if v and v.lower() != term.lower()], "category": cat,
+                "importance": "must" if r.get("importance") == "must" else "nice"}
+        if isinstance(r.get("level"), str) and re.fullmatch(r"[ABC][12]", r["level"]):
+            item["level"] = r["level"]
+        reqs.append(item)
         if len(reqs) >= MAX_REQ:
             break
     tips = [_s(t, 220) for t in (raw.get("tips") if isinstance(raw.get("tips"), list) else [])[:5]]
@@ -590,6 +593,41 @@ def _scan(text):
     return out
 
 
+# Sprachniveaus (GER/CEFR), Reihenfolge = Vorrang. Identisch im Browser: SH.levelWords
+LEVEL_WORDS = [
+    (r"\b([abc][12])\b", ""),
+    (r"muttersprach|native|mother tongue", "C2"),
+    (r"verhandlungssicher|fließend|fliessend|fluent|sehr gut|excellent|very good|proficient|business", "C1"),
+    (r"\bgut|\bgood", "B2"),
+    (r"grundkenntnis|basic|elementary|beginner", "A2"),
+]
+
+
+def _clause(line, h):
+    cs = max(line.rfind(",", 0, h), line.rfind(";", 0, h)) + 1
+    ce = min([x for x in (line.find(",", h), line.find(";", h)) if x >= 0] or [len(line)])
+    return line[cs:ce]
+
+
+def level_of(text):
+    """Sprachniveau aus einem Textstück (z. B. „Deutsch C1“, „fließend Englisch“) oder ""."""
+    for pat, code in LEVEL_WORDS:
+        m = re.search(pat, text, re.I)
+        if m:
+            return code or m.group(1).upper()
+    return ""
+
+
+def canon_language(r):
+    """„Deutsch C1“, „Deutschkenntnisse“, „German“ → einheitlich „Deutsch“ (Kategorie Sprache)."""
+    forms = [r["term"]] + list(r.get("variants") or [])
+    for de, en in LANGS:
+        if r["category"] == "language" or any(_nk(f).startswith((_nk(de), _nk(en))) for f in forms):
+            if any(_form_re(x, True).search(f) for x in (de, en) for f in forms):
+                return {**r, "term": de, "variants": [en], "category": "language"}
+    return r
+
+
 def _hit_must(line, state, h):
     """Muss an dieser Fundstelle? „preferably X“ wirkt ab dem Signalwort, „… is a plus“ nicht auf Satzteile mit Muss-Wort."""
     if state == "nice":
@@ -597,9 +635,7 @@ def _hit_must(line, state, h):
     pre = _NICE_PRE.search(line)
     if pre and pre.start() < h:
         return False
-    cs = max(line.rfind(",", 0, h), line.rfind(";", 0, h)) + 1
-    ce = min([x for x in (line.find(",", h), line.find(";", h)) if x >= 0] or [len(line)])
-    return not _NICE_POST.search(line) or bool(_MUST_W.search(line[cs:ce]))
+    return not _NICE_POST.search(line) or bool(_MUST_W.search(_clause(line, h)))
 
 
 def anchor_requirements(reqs, text, meta):
@@ -608,9 +644,15 @@ def anchor_requirements(reqs, text, meta):
     lines = _scan(text)
     title_l = (meta.get("title") or next((l for l in text.split("\n") if 5 < len(l) < 120), "")).lower()
     simple = analyze_simple(text, {"title": title_l})["requirements"]
+    canon = []
+    for r in map(canon_language, reqs):
+        if not any(_keys(r) & _keys(q) for q in canon):
+            canon.append(r)
+    reqs = canon
     extra = [r for r in simple if not any(_keys(r) & _keys(q) for q in reqs)]
     out, dropped = [], 0
     for r in list(reqs) + extra:
+        lvl = ""
         pats = [_form_re(f, r["category"] in _RELAX) for f in [r["term"]] + list(r.get("variants") or []) if f.strip()]
         imp, first = None, None
         for i, (line, state, must_line) in enumerate(lines):
@@ -618,6 +660,8 @@ def anchor_requirements(reqs, text, meta):
             if not hits:
                 continue
             first = i if first is None else first
+            if r["category"] == "language" and not lvl:
+                lvl = next((level_of(_clause(line, h)) for h in hits if level_of(_clause(line, h))), "")
             if must_line and any(_hit_must(line, state, h) for h in hits):
                 imp = "must"
             elif imp is None:
@@ -627,7 +671,11 @@ def anchor_requirements(reqs, text, meta):
             continue
         if title_l and any(p.search(title_l) for p in pats):
             imp = "must"
-        out.append((first, {**r, "importance": imp}))
+        item = {k: v for k, v in r.items() if k != "level"}
+        item["importance"] = imp
+        if lvl:
+            item["level"] = lvl
+        out.append((first, item))
     out.sort(key=lambda x: (x[1]["importance"] != "must", CATEGORIES_ORDER.get(x[1]["category"], 9), x[0], x[1]["term"].lower()))
     return [r for _, r in out][:MAX_REQ], {"dropped": dropped, "added": len(extra)}
 

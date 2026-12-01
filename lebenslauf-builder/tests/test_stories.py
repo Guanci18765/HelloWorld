@@ -1618,6 +1618,46 @@ def t50(b):
         assert not errs, errs; ctx.close()
 
 
+JOB_LANG = """Werkstudent Data Analytics (m/w/d)
+Deine Aufgaben
+• Auswertungen mit Python und SQL
+Dein Profil
+• Studium der Informatik
+• Deutsch C1, Englisch fließend
+• Französisch ist ein Plus"""
+
+
+@story("US-51", "Sprachen mit Niveau: „Deutsch C1“ wird einheitlich erkannt und mit dem Niveau im Lebenslauf verglichen")
+def t51(b):
+    sys.path.insert(0, str(ROOT)); import jobs
+    variants = [("Deutsch C1", "language"), ("Deutschkenntnisse (C1)", "skill"), ("German", "language"), ("Deutsch", "language")]
+    results = []
+    for term, cat in variants:                                        # jede Schreibweise der KI → dasselbe Ergebnis
+        raw = {"requirements": [{"term": term, "category": cat, "importance": "nice"}, {"term": "English C1", "category": "language", "importance": "nice"}]}
+        reqs = jobs.anchor_requirements(jobs.clean_analysis(raw)["requirements"], JOB_LANG, {})[0]
+        results.append(reqs)
+        langs = {r["term"]: (r["importance"], r.get("level")) for r in reqs if r["category"] == "language"}
+        assert langs == {"Deutsch": ("must", "C1"), "Englisch": ("must", "C1"), "Französisch": ("nice", None)}, (term, langs)
+    assert all(r == results[0] for r in results)
+    assert jobs.level_of("German: basic") == "A2" and jobs.level_of("verhandlungssicheres Englisch") == "C1" and jobs.level_of("Deutsch (B2)") == "B2"
+    with Pages() as pages, MockClaude() as mock:
+        mock.analysis = {**ANALYSIS, "requirements": [{"term": "Deutsch C1", "variants": [], "category": "language", "importance": "must"},
+                                                      {"term": "Englischkenntnisse", "variants": ["English"], "category": "skill", "importance": "nice"}]}
+        ctx, pg, errs = open_web(b, pages, mock, init_script=ai_settings_script(provider="gemini", key="AQ.Ab8testKey_1234567890"))
+        raw = jobs.clean_analysis(mock.analysis)["requirements"]
+        assert pg.evaluate("([r, t]) => anchorReqs(r, t, {}).requirements", [raw, JOB_LANG]) == jobs.anchor_requirements(raw, JOB_LANG, {})[0]
+        pg.evaluate("""() => { CV.languages = [{ name: 'Deutsch', level: 'Muttersprache' }, { name: 'Englisch', level: 'B2 – gut' }]; persist(); }""")
+        pg.click("#nb-job"); pg.fill("#jb-text", JOB_LANG); pg.click("#jb-analyze-text"); pg.wait_for_function("CV.job && CV.job.ai === true")
+        items = {i["term"]: i for i in pg.evaluate("jobMatch().items")}
+        assert items["Deutsch"]["found"] and items["Deutsch"]["level"] == "C1", "Muttersprache erfüllt C1"
+        assert not items["Englisch"]["found"] and items["Englisch"]["low"] and items["Englisch"]["have"] == "B2", "B2 erfüllt C1 nicht"
+        assert pg.locator(".chip", has_text="Deutsch · C1").count() == 1 and pg.locator(".chip.miss", has_text="Englisch · C1").count() == 1
+        assert "gefordert C1, in deinem Lebenslauf B2" in pg.inner_text(".jb-tips")
+        pg.evaluate("() => { CV.languages[1].level = 'C2 – verhandlungssicher'; persist(); }"); pg.click("#nb-skills"); pg.click("#nb-job")
+        assert pg.evaluate("jobMatch().items.find(i => i.term === 'Englisch').found"), "C2 erfüllt C1"
+        assert not errs, errs; ctx.close()
+
+
 # ───────── Runner ─────────
 if __name__ == "__main__":
     only = set(sys.argv[1:])

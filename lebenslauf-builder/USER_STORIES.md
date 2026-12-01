@@ -276,5 +276,11 @@ Als Bewerber:in möchte ich, dass dieselbe Anzeige mit demselben Lebenslauf imme
 - Must/Nice ergibt sich aus dem Abschnitt (Profil/Requirements = must, Aufgaben/Benefits = nice) und aus Signalwörtern: „preferably X“ macht X zu nice, „… is a plus“ alles davor, außer Satzteile mit Muss-Wort („Fluent English, German is a plus“).
 - Feste Reihenfolge nach Position in der Anzeige. Browser und Server rechnen identisch.
 
+**US-51 Sprachen mit Niveau**
+Als Bewerber:in möchte ich, dass „Deutsch C1“ nicht mal gefunden und mal nicht gefunden wird, je nachdem wie die KI es schreibt.
+- „Deutsch C1“, „Deutschkenntnisse (C1)“, „German“ und „Deutsch“ werden zu einer Anforderung „Deutsch“ zusammengefasst.
+- Das geforderte Niveau liest die App aus dem Anzeigentext (C1, „fließend“, „verhandlungssicher“, „Grundkenntnisse“ …) und zeigt es am Chip („Deutsch · C1“).
+- Abgleich mit dem Niveau im Lebenslauf: Muttersprache > C2 > C1 > … > A1. Liegt das eigene Niveau darunter, ist der Punkt rot mit Hinweis. Ist kein Niveau angegeben, wird nicht abgewertet.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.
