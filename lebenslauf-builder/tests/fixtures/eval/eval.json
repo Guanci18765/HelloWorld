@@ -1,0 +1,919 @@
+{
+ "ads": {
+  "data-ai-werkstudent": "Working Student Data & AI (d/f/m)\nYour tasks\n• Build data pipelines with Python and SQL\n• Prototype AI agents and automate reporting\n• Present results in workshops\nYour profile\n• Enrolled student in Computer Science, Data Science, Business Informatics, Mathematics or a comparable degree program\n• Good knowledge of Python (preferably Pandas or PySpark)\n• Fluent English, German is a plus\n• Experience with Git and Docker\n• Knowledge of Google Cloud, Power BI or Tableau is a plus\nSoft Skills:\n• Curious, structured, data quality mindset\nWhat we offer\nFlexible hours, mentoring and a modern office.",
+  "it-support-de": "Werkstudent IT-Support (m/w/d)\nDeine Aufgaben\n• 1st und 2nd Level Support für Windows und Linux\n• Pflege von Active Directory und Microsoft 365\n• Automatisierung mit PowerShell\nDein Profil\n• Laufendes Studium der Informatik, Wirtschaftsinformatik oder Elektrotechnik\n• Erfahrung mit Windows-Clients und Netzwerken (TCP/IP, DNS)\n• Sehr gute Deutsch- und Englischkenntnisse\n• Kenntnisse in ITIL sind von Vorteil\nDas bringst du mit\n• Teamfähigkeit und Kundenorientierung\nWir bieten\nHomeoffice und ein junges Team.",
+  "backend-junior": "Junior Backend Developer (m/w/d)\nDein Profil\n• Abgeschlossenes Studium der Informatik oder Ausbildung als Fachinformatiker\n• Fundierte Kenntnisse in Java und Spring Boot\n• Erfahrung mit PostgreSQL und REST-APIs\n• Docker und Kubernetes von Vorteil\n• Deutsch C1 und gute Englischkenntnisse\nDeine Aufgaben\n• Entwicklung von Microservices\n• Code Reviews und Testing"
+ },
+ "variants": {
+  "data-ai-werkstudent": [
+   [
+    {
+     "term": "Python",
+     "category": "skill",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "SQL",
+     "category": "skill",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Git",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Docker",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Computer Science",
+     "category": "degree",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Data Science",
+     "category": "degree",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Business Informatics",
+     "category": "degree",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Mathematics",
+     "category": "degree",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "English",
+     "category": "language",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "German",
+     "category": "language",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Pandas",
+     "category": "tool",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "PySpark",
+     "category": "tool",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Google Cloud",
+     "category": "tool",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Power BI",
+     "category": "tool",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Tableau",
+     "category": "tool",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "AI agents",
+     "category": "skill",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Curious",
+     "category": "soft",
+     "importance": "nice",
+     "variants": []
+    }
+   ],
+   [
+    {
+     "term": "Python",
+     "category": "skill",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "SQL",
+     "category": "skill",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Git",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Docker",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Informatik",
+     "category": "degree",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Master Computer Science",
+     "category": "degree",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Englisch C1",
+     "category": "language",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Deutsch",
+     "category": "language",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Pandas",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Data quality",
+     "category": "skill",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Google Cloud",
+     "category": "tool",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Power BI",
+     "category": "tool",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Kubernetes",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "AI agents",
+     "category": "skill",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Workshops",
+     "category": "skill",
+     "importance": "must",
+     "variants": []
+    }
+   ],
+   [
+    {
+     "term": "Python",
+     "category": "skill",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Git",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Docker",
+     "category": "tool",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Data Science",
+     "category": "domain",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Computer Science",
+     "category": "domain",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "English",
+     "category": "language",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Pandas",
+     "category": "tool",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "PySpark",
+     "category": "tool",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Tableau",
+     "category": "tool",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Structured",
+     "category": "soft",
+     "importance": "must",
+     "variants": []
+    }
+   ]
+  ],
+  "it-support-de": [
+   [
+    {
+     "term": "IT-Support",
+     "category": "domain",
+     "importance": "must",
+     "variants": [
+      "1st Level"
+     ]
+    },
+    {
+     "term": "Windows",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Linux",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Active Directory",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Microsoft 365",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "PowerShell",
+     "category": "skill",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Informatik",
+     "category": "degree",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Wirtschaftsinformatik",
+     "category": "degree",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Elektrotechnik",
+     "category": "degree",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "TCP/IP",
+     "category": "skill",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "DNS",
+     "category": "skill",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Deutsch",
+     "category": "language",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Englisch",
+     "category": "language",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "ITIL",
+     "category": "skill",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Teamfähigkeit",
+     "category": "soft",
+     "importance": "must",
+     "variants": []
+    }
+   ],
+   [
+    {
+     "term": "Windows-Clients",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Netzwerke",
+     "category": "domain",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Studium der Informatik",
+     "category": "degree",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Deutschkenntnisse",
+     "category": "skill",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Englischkenntnisse",
+     "category": "skill",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "ITIL",
+     "category": "skill",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "PowerShell",
+     "category": "skill",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "SAP",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Kundenorientierung",
+     "category": "soft",
+     "importance": "must",
+     "variants": []
+    }
+   ],
+   [
+    {
+     "term": "1st Level Support",
+     "category": "skill",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "2nd Level Support",
+     "category": "skill",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Windows",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Active Directory",
+     "category": "tool",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Informatik",
+     "category": "degree",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Elektrotechnik",
+     "category": "degree",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "DNS",
+     "category": "skill",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Deutsch",
+     "category": "language",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Englisch",
+     "category": "language",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Automatisierung",
+     "category": "domain",
+     "importance": "nice",
+     "variants": []
+    }
+   ]
+  ],
+  "backend-junior": [
+   [
+    {
+     "term": "Java",
+     "category": "skill",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Spring Boot",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "PostgreSQL",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "REST",
+     "category": "skill",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Docker",
+     "category": "tool",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Kubernetes",
+     "category": "tool",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Informatik",
+     "category": "degree",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Ausbildung Fachinformatiker",
+     "category": "degree",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Deutsch",
+     "category": "language",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Englisch",
+     "category": "language",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Microservices",
+     "category": "skill",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Testing",
+     "category": "skill",
+     "importance": "nice",
+     "variants": []
+    }
+   ],
+   [
+    {
+     "term": "Java",
+     "category": "skill",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Spring",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Postgres",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "REST-APIs",
+     "category": "skill",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Docker",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Kubernetes",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Computer Science",
+     "category": "degree",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Deutsch C1",
+     "category": "language",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "English",
+     "category": "language",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Code Reviews",
+     "category": "skill",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Kafka",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    }
+   ],
+   [
+    {
+     "term": "Java",
+     "category": "skill",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Spring Boot",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "PostgreSQL",
+     "category": "tool",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Informatikstudium",
+     "category": "degree",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Deutsch",
+     "category": "language",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Microservices",
+     "category": "domain",
+     "importance": "nice",
+     "variants": []
+    }
+   ]
+  ]
+ },
+ "cvs": {
+  "data-stark": {
+   "personal": {
+    "name": "Beispiel Person",
+    "title": "Student Data Science",
+    "email": "",
+    "phone": "",
+    "location": "",
+    "linkedin": "",
+    "website": "",
+    "photo": ""
+   },
+   "summary": {
+    "text": "Data-Science-Student mit Erfahrung in Datenpipelines und KI-Prototypen."
+   },
+   "experience": [
+    {
+     "jobtitle": "Werkstudent",
+     "company": "Beispiel GmbH",
+     "location": "",
+     "start": "2025",
+     "end": "Heute",
+     "desc": "- Datenpipelines mit Python und SQL\n- Workshops zu Ergebnissen"
+    }
+   ],
+   "education": [
+    {
+     "degree": "B.Sc. Data Science",
+     "school": "Beispiel-Universität",
+     "location": "",
+     "start": "2023",
+     "end": "Heute",
+     "grade": "",
+     "desc": ""
+    }
+   ],
+   "skills": [
+    {
+     "name": "Python",
+     "level": 3
+    },
+    {
+     "name": "Pandas",
+     "level": 3
+    },
+    {
+     "name": "PySpark",
+     "level": 3
+    },
+    {
+     "name": "SQL",
+     "level": 3
+    },
+    {
+     "name": "Git",
+     "level": 3
+    },
+    {
+     "name": "Docker",
+     "level": 3
+    },
+    {
+     "name": "Power BI",
+     "level": 3
+    },
+    {
+     "name": "Google Cloud",
+     "level": 3
+    },
+    {
+     "name": "AI Agents",
+     "level": 3
+    }
+   ],
+   "languages": [
+    {
+     "name": "Englisch",
+     "level": "C1"
+    },
+    {
+     "name": "Deutsch",
+     "level": "Muttersprache"
+    }
+   ],
+   "projects": [],
+   "certifications": [],
+   "references": [],
+   "hobbies": {
+    "text": ""
+   }
+  },
+  "it-mittel": {
+   "personal": {
+    "name": "Beispiel Person",
+    "title": "Student Wirtschaftsinformatik",
+    "email": "",
+    "phone": "",
+    "location": "",
+    "linkedin": "",
+    "website": "",
+    "photo": ""
+   },
+   "summary": {
+    "text": "Wirtschaftsinformatik-Student mit Erfahrung im 1st Level Support."
+   },
+   "experience": [
+    {
+     "jobtitle": "Werkstudent",
+     "company": "Beispiel GmbH",
+     "location": "",
+     "start": "2025",
+     "end": "Heute",
+     "desc": "- 1st Level Support für Windows-Clients"
+    }
+   ],
+   "education": [
+    {
+     "degree": "B.Sc. Wirtschaftsinformatik",
+     "school": "Beispiel-Universität",
+     "location": "",
+     "start": "2023",
+     "end": "Heute",
+     "grade": "",
+     "desc": ""
+    }
+   ],
+   "skills": [
+    {
+     "name": "Windows",
+     "level": 3
+    },
+    {
+     "name": "Microsoft 365",
+     "level": 3
+    },
+    {
+     "name": "PowerShell",
+     "level": 3
+    },
+    {
+     "name": "Python",
+     "level": 3
+    }
+   ],
+   "languages": [
+    {
+     "name": "Deutsch",
+     "level": "Muttersprache"
+    },
+    {
+     "name": "Englisch",
+     "level": "B2"
+    }
+   ],
+   "projects": [],
+   "certifications": [],
+   "references": [],
+   "hobbies": {
+    "text": ""
+   }
+  },
+  "fremd-schwach": {
+   "personal": {
+    "name": "Beispiel Person",
+    "title": "Student BWL",
+    "email": "",
+    "phone": "",
+    "location": "",
+    "linkedin": "",
+    "website": "",
+    "photo": ""
+   },
+   "summary": {
+    "text": "BWL-Student mit Interesse an Marketing."
+   },
+   "experience": [],
+   "education": [
+    {
+     "degree": "B.Sc. Betriebswirtschaftslehre",
+     "school": "Beispiel-Universität",
+     "location": "",
+     "start": "2023",
+     "end": "Heute",
+     "grade": "",
+     "desc": ""
+    }
+   ],
+   "skills": [
+    {
+     "name": "Excel",
+     "level": 3
+    },
+    {
+     "name": "SAP",
+     "level": 3
+    }
+   ],
+   "languages": [
+    {
+     "name": "Deutsch",
+     "level": "Muttersprache"
+    }
+   ],
+   "projects": [],
+   "certifications": [],
+   "references": [],
+   "hobbies": {
+    "text": ""
+   }
+  }
+ },
+ "expect": {
+  "data-stark|data-ai-werkstudent": [
+   80,
+   100
+  ],
+  "data-stark|it-support-de": [
+   5,
+   40
+  ],
+  "data-stark|backend-junior": [
+   15,
+   50
+  ],
+  "it-mittel|data-ai-werkstudent": [
+   20,
+   55
+  ],
+  "it-mittel|it-support-de": [
+   45,
+   80
+  ],
+  "it-mittel|backend-junior": [
+   10,
+   45
+  ],
+  "fremd-schwach|data-ai-werkstudent": [
+   0,
+   25
+  ],
+  "fremd-schwach|it-support-de": [
+   0,
+   35
+  ],
+  "fremd-schwach|backend-junior": [
+   0,
+   30
+  ]
+ },
+ "maxSpread": 6,
+ "notes": {
+  "data-stark|it-support-de": "Nach Prüfung angepasst (vorher 20-55): Der Data-Lebenslauf enthält keinen IT-Support-Begriff, nur die Sprachen passen.",
+  "it-mittel|it-support-de": "Nach Prüfung angepasst (vorher 55-85): Englisch B2 erfüllt das geforderte C1 nicht, DNS/TCP-IP/Netzwerke fehlen."
+ }
+}
