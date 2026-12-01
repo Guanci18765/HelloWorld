@@ -1,0 +1,3 @@
+# Tests (python tests/test_stories.py)
+-r requirements.txt
+pillow==13.0.0

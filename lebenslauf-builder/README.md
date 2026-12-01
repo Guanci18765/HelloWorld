@@ -1,5 +1,9 @@
 # Lebenslauf Builder
 
+[![CI/CD](https://github.com/Guanci18765/HelloWorld/actions/workflows/lebenslauf.yml/badge.svg)](https://github.com/Guanci18765/HelloWorld/actions/workflows/lebenslauf.yml)
+[![Web-App](https://img.shields.io/badge/Web--App-online-3346D3)](https://guanci18765.github.io/HelloWorld/lebenslauf-builder/)
+[![Docker](https://img.shields.io/badge/Docker-ghcr.io-12141A?logo=docker)](https://github.com/Guanci18765/HelloWorld/pkgs/container/lebenslauf-builder)
+
 ### ▶ [App öffnen](https://guanci18765.github.io/HelloWorld/lebenslauf-builder/)
 Läuft im Browser, auch auf dem Handy. Keine Installation, kein Konto. Dein Lebenslauf bleibt auf deinem Gerät.
 Alternativ: [`Lebenslauf-Builder.html`](Lebenslauf-Builder.html) herunterladen und doppelklicken.
@@ -38,15 +42,28 @@ Unter **Design & Layout → Seite & Größe** (oder Klick auf den Seitenzähler 
 - Jeder Browser und jeder Speicherort der Datei hat eigene Daten. Wer die Datei verschiebt, holt seinen Lebenslauf mit **Laden** zurück.
 - Nach Änderungen an `index.html` neu erzeugen: `python tools/build_standalone.py`.
 
+## CI/CD
+Bei jedem Push und Pull Request läuft [`.github/workflows/lebenslauf.yml`](../.github/workflows/lebenslauf.yml):
+
+| Schritt | Was passiert |
+|---|---|
+| Statische Prüfungen | Python- und JavaScript-Syntax, Browser und Server synchron (`tools/sync_shared.py`), Einzeldatei aktuell (`tools/build_standalone.py`), keine persönlichen Daten (`data/`, `.env`, Fotos) im Repo |
+| User-Story-Tests | alle Stories aus [`USER_STORIES.md`](USER_STORIES.md) mit Chromium (`python tests/test_stories.py`) |
+| Docker | Image bauen, starten, Healthcheck, App, Status und PDF-Erzeugung prüfen |
+| Veröffentlichen (nur `main`) | Web-App auf GitHub Pages, Docker-Image nach `ghcr.io/guanci18765/lebenslauf-builder` |
+
+**Releases:** Ein Tag wie `lebenslauf-v1.0.0` pushen (`git tag lebenslauf-v1.0.0 && git push origin lebenslauf-v1.0.0`). Dann erzeugt [`lebenslauf-release.yml`](../.github/workflows/lebenslauf-release.yml) ein GitHub-Release mit `Lebenslauf-Builder.html` und Projekt-ZIP.
+**Dependabot** hält Actions, Python-Pakete und das Docker-Basisimage aktuell.
+
 ## Veröffentlichen (GitHub Pages, kostenlos)
-Einmalig im Repo **HelloWorld**: **Settings → Pages** → Source „Deploy from a branch“, Branch `main`, Ordner `/ (root)` → Save.
-Nach etwa einer Minute läuft die App unter https://guanci18765.github.io/HelloWorld/lebenslauf-builder/. Diesen Link an Freunde schicken.
+Einmalig im Repo **HelloWorld**: **Settings → Pages → Build and deployment → Source: „GitHub Actions“**. Danach veröffentlicht jeder Push auf `main` die App automatisch unter https://guanci18765.github.io/HelloWorld/lebenslauf-builder/.
 
 ## Starten (Docker)
 ```bash
 cd lebenslauf-builder
 docker compose up -d --build
 ```
+Oder fertiges Image ohne Bauen: `docker run -d -p 8080:8080 -v lebenslauf-data:/data ghcr.io/guanci18765/lebenslauf-builder:latest`
 Dann im Browser öffnen: `http://localhost:8080`
 
 **Vom Handy oder Tablet:** Im selben WLAN `http://<IP-des-Rechners>:8080` öffnen (IP z. B. mit `ipconfig` bzw. `ip a`). Wenn es nicht klappt: Firewall für Port 8080 freigeben. Im Handy-Browser „Zum Startbildschirm hinzufügen“ macht daraus eine App.
@@ -60,7 +77,7 @@ Dann im Browser öffnen: `http://localhost:8080`
 ## Ohne Docker
 `index.html` doppelklicken: Die App läuft dann im Browser-Modus wie über den Link (siehe Tabelle oben). Oder mit Server, ohne Docker:
 ```bash
-pip install playwright pypdf && playwright install chromium
+pip install -r requirements.txt && playwright install chromium
 python server.py          # http://localhost:8080
 ```
 
@@ -98,6 +115,7 @@ Unter **Stellenanzeige** den Link einfügen. Der Server lädt die Seite, die KI 
 Mit Server erzeugt „PDF“ eine A4-Datei mit echtem Text, die ATS-Systeme lesen können. Ohne Server öffnet sich der Druckdialog („Als PDF speichern“).
 
 ## Tests
+Vorbereitung: `pip install -r requirements-dev.txt && playwright install --with-deps chromium` (für die PDF-Prüfungen zusätzlich `poppler-utils`).
 Nach Änderungen an Prompts oder Begriffslisten in `jobs.py`/`ai.py`: `python tools/sync_shared.py` (überträgt sie in `index.html`).
 ```bash
 python tests/test_stories.py          # alle 47 User Stories, siehe USER_STORIES.md

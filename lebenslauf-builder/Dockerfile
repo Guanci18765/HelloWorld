@@ -1,12 +1,17 @@
 FROM python:3.12-slim-bookworm
 
+LABEL org.opencontainers.image.title="Lebenslauf Builder" \
+      org.opencontainers.image.description="ATS-optimierter Lebenslauf-Builder mit KI-Stellenanalyse und PDF-Export" \
+      org.opencontainers.image.source="https://github.com/Guanci18765/HelloWorld"
+
 ENV PYTHONUNBUFFERED=1 \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     DATA_DIR=/data \
     PORT=8080
 
 # Chromium (für die PDF-Erzeugung) + Schriften, damit das PDF auch ohne Internet gleich aussieht
-RUN pip install --no-cache-dir playwright==1.63.0 pypdf==6.17.0 \
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt \
  && playwright install --with-deps chromium \
  && apt-get update \
  && apt-get install -y --no-install-recommends fonts-roboto fonts-montserrat fonts-liberation \

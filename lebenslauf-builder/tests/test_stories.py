@@ -76,8 +76,11 @@ def open_app(b, base, w=1440, h=900, mobile=False, block_api=False, init_script=
                         device_scale_factor=2 if mobile else 1, is_mobile=mobile, has_touch=mobile)
     if block_api:
         ctx.route("**/api/**", lambda r: r.abort())
-    if icons:   # simuliert geladene Icon-Schrift (sonst: offline → Text-Fallback)
+    # Icon-Schrift reproduzierbar: icons=True → Stub, sonst blockiert (Text-Fallback), egal ob mit oder ohne Internet (CI)
+    if icons:
         ctx.route('**/tabler-icons.min.css', lambda r: r.fulfill(status=200, content_type='text/css', body=ICON_STUB))
+    else:
+        ctx.route('**/tabler-icons.min.css', lambda r: r.abort())
     if init_script:
         ctx.add_init_script(init_script)
     pg = ctx.new_page()
