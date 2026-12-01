@@ -552,13 +552,17 @@ class MockClaude:
         outer = self
         self.requests, self.mode, self.analysis, self.import_cv = [], "ok", ANALYSIS, IMPORT_CV
         self.busy_left = 0
-        self.verify = {"items": []}                             # Antwort auf die Nachprüfung (job_verify)                                      # so viele Anfragen mit 503 beantworten (Überlastung)
+        self.verify = {"items": []}
+        self.match, self.match_requests = {"items": []}, []          # Kontextabgleich (cv_match) wird separat aufgezeichnet                             # Antwort auf die Nachprüfung (job_verify)                                      # so viele Anfragen mit 503 beantworten (Überlastung)
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a): pass
             def do_POST(self):
                 n = int(self.headers.get("Content-Length") or 0); body = json.loads(self.rfile.read(n))
-                outer.requests.append({"path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body})
+                tools = body.get("tools") or [{}]
+                name = tools[0].get("name") or tools[0].get("function", {}).get("name") or (tools[0].get("functionDeclarations") or [{}])[0].get("name")
+                (outer.match_requests if name == "cv_match" else outer.requests).append(
+                    {"path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body})
                 if outer.busy_left > 0 or outer.mode == "busy":
                     outer.busy_left = max(0, outer.busy_left - 1)
                     return self._r(503, {"error": {"code": 503, "status": "UNAVAILABLE",
@@ -569,7 +573,7 @@ class MockClaude:
                     return self._r(code, {"type": "error", "error": {"type": "api_error", "message": msg}})
                 tools = body.get("tools") or [{}]
                 name = tools[0].get("name") or tools[0].get("function", {}).get("name") or (tools[0].get("functionDeclarations") or [{}])[0].get("name")
-                inp = {"cv_import": outer.import_cv, "connection_test": {"ok": True}, "job_verify": outer.verify}.get(name, outer.analysis)
+                inp = {"cv_import": outer.import_cv, "connection_test": {"ok": True}, "job_verify": outer.verify, "cv_match": outer.match}.get(name, outer.analysis)
                 if outer.mode == "empty" and name == "job_analysis":
                     inp = {**outer.analysis, "requirements": []}
                 if ":generateContent" in self.path:
@@ -605,6 +609,7 @@ class MockClaude:
 
 KEY = "test-key-123"
 def ai_env(mock, **extra):
+    extra.setdefault("JOB_RATE_LIMIT", "100")
     extra.setdefault("AI_RETRY_DELAYS", "0.05,0.05")
     return dict(ANTHROPIC_API_KEY=KEY, ANTHROPIC_BASE_URL=mock.url, ALLOW_PRIVATE_FETCH="1", **extra)
 def job_post(base, **body):
@@ -840,6 +845,7 @@ def b64(path):
     import base64
     return "data:application/pdf;base64," + base64.b64encode(Path(path).read_bytes()).decode()
 def mock_env(mock, **extra):
+    extra.setdefault("JOB_RATE_LIMIT", "100")
     extra.setdefault("AI_RETRY_DELAYS", "0.05,0.05")
     return dict(ANTHROPIC_BASE_URL=mock.url, OPENAI_BASE_URL=mock.url + "/v1", GEMINI_BASE_URL=mock.url, ALLOW_PRIVATE_FETCH="1", **extra)
 
@@ -1655,6 +1661,79 @@ def t51(b):
         assert "gefordert C1, in deinem Lebenslauf B2" in pg.inner_text(".jb-tips")
         pg.evaluate("() => { CV.languages[1].level = 'C2 – verhandlungssicher'; persist(); }"); pg.click("#nb-skills"); pg.click("#nb-job")
         assert pg.evaluate("jobMatch().items.find(i => i.term === 'Englisch').found"), "C2 erfüllt C1"
+        assert not errs, errs; ctx.close()
+
+
+@story("US-52", "Doppelte Schlüsselwörter werden zusammengefasst, dieselbe Anzeige wird auch am Link wiedererkannt")
+def t52(b):
+    sys.path.insert(0, str(ROOT)); import jobs
+    raw = {"requirements": [{"term": "Python", "category": "skill"}, {"term": "Python-Kenntnisse", "category": "skill"},
+                            {"term": "Python 3", "category": "skill"}, {"term": "Kenntnisse in Docker", "category": "tool"}, {"term": "Docker", "category": "tool"}]}
+    reqs = jobs.anchor_requirements(jobs.clean_analysis(raw)["requirements"], JOB_PLAIN, {})[0]
+    assert [r["term"] for r in reqs].count("Python") == 1 and not any(r["term"] in ("Python-Kenntnisse", "Python 3", "Docker") and r["term"] != "Python" and r["term"] != "Docker" for r in reqs)
+    py = next(r for r in reqs if r["term"] == "Python"); assert {"Python-Kenntnisse", "Python 3"} <= set(py["variants"]), py
+    assert sum(1 for r in reqs if "docker" in jobs._keys(r)) == 1, "Kenntnisse in Docker + Docker → ein Begriff"
+    with Pages() as pages:
+        ctx, pg, errs = open_web(b, pages)
+        P = jobs.clean_analysis(raw)["requirements"]
+        assert pg.evaluate("([r, t]) => anchorReqs(r, t, {}).requirements", [P, JOB_PLAIN]) == reqs, "Browser fasst identisch zusammen"
+        for t in ("Python-Kenntnisse", "Kenntnisse in SQL", "Python 3.12", "Erfahrung mit Docker", "Erfahrung"):
+            assert pg.evaluate("t => stem(t)", t) == jobs.stem(t), t
+        ctx.close()
+    with Site() as site, MockClaude() as mock, server(env=ai_env(mock)) as (base, _):
+        url = site.url("/job-static")
+        st, d1 = job_post(base, url=url)
+        prev = {"sig": "anderer-stand", "url": url, "requirements": d1["job"]["requirements"]}   # Seite leicht verändert, Link gleich
+        mock.analysis, mock.verify = ANALYSIS_EXTRA, VERIFY
+        n = len(mock.requests); st, d = job_post(base, url=url, prev=prev)
+        assert st == 200 and len(mock.requests) - n == 2 and _tool_name(mock.last) == "job_verify" and d["reconciled"], d
+        n = len(mock.requests); st, d = job_post(base, url=site.url("/job-ld"), prev=prev)
+        assert st == 200 and len(mock.requests) - n == 1 and d["reconciled"] is None, "Anderer Link und anderer Text: keine Nachprüfung"
+
+
+@story("US-53", "KI-Kontextabgleich mit dem Lebenslauf: ohne Kontaktdaten, Zitat wird geprüft, Regeln bleiben die Basis")
+def t53(b):
+    sys.path.insert(0, str(ROOT)); import jobs
+    with Site() as site, MockClaude() as mock, server(env=ai_env(mock)) as (base, _):
+        mock.match = {"items": [
+            {"term": "IT-Support", "verdict": "context", "quote": "1&2 Level Support + Dokumentation", "reason": "Support-Tätigkeit"},
+            {"term": "Kubernetes", "verdict": "context", "quote": "Kubernetes-Cluster betrieben", "reason": "erfunden"},   # Zitat existiert nicht
+            {"term": "Python", "verdict": "doubt", "reason": "Nur als Skill-Liste ohne Projektbezug"},
+            {"term": "<b>x</b>", "verdict": "context", "quote": "ab", "reason": "zu kurz"}]}
+        ctx, pg, errs = open_app(b, base); import_seed(pg); pg.wait_for_function("typeof JOB_STATUS !== 'undefined'")
+        pg.click("#nb-job"); pg.fill("#jb-url", site.url("/job-static")); pg.click("#jb-analyze")
+        pg.wait_for_selector("#jb-ctx-msg.ok")
+        assert len(mock.match_requests) == 1, "Kontextabgleich startet nach der Analyse automatisch"
+        sent = json.dumps(mock.match_requests[0]["body"], ensure_ascii=False)
+        for secret in ("Mustermann", "max.mustermann@example.com", "0000000", "linkedin", "base64"):
+            assert secret not in sent, f"{secret} darf nicht an die KI gehen"
+        assert "1&2 Level Support" in sent and "IT-Support" in sent and "[fehlt]" in sent and "[gefunden]" in sent
+        items = {i["term"]: i for i in pg.evaluate("jobMatch().items")}
+        assert items["IT-Support"]["found"] and items["IT-Support"]["ctx"]["quote"].startswith("1&2"), "Kontext-Treffer mit echtem Zitat zählt"
+        assert not items["Kubernetes"]["found"], "Erfundenes Zitat wird verworfen"
+        assert items["Python"]["found"] and items["Python"]["doubt"], "Zweifel ändert den Score nicht, gibt aber einen Hinweis"
+        assert pg.locator(".chip.ctx", has_text="IT-Support").count() == 1 and pg.locator(".chip", has_text="Python ⚠").count() == 1
+        assert "1 Anforderung zusätzlich belegt, 1 Hinweis" in pg.inner_text("#jb-ctx-msg")
+        before = pg.evaluate("jobMatch().score")
+        assert (before, pg.evaluate("jobMatch(true).score")) == (74, 63), "IT-Support (Muss, 3 Punkte) zählt zusätzlich: 20/27 statt 17/27"
+        pg.evaluate("() => { CV.experience[0].desc = 'Systemadministration'; persist(); }"); pg.click("#nb-skills"); pg.click("#nb-job")
+        assert not pg.evaluate("jobMatch().items.find(i => i.term === 'IT-Support').found"), "Zitat nicht mehr im Lebenslauf → zählt nicht mehr"
+        mock.mode = "busy"; pg.click("#jb-ctx"); pg.wait_for_selector("#jb-ctx-retry")
+        mock.mode = "ok"; pg.click("#jb-ctx-retry"); pg.wait_for_selector("#jb-ctx-msg.ok")
+        assert not errs, errs; ctx.close()
+    with Pages() as pages, MockClaude() as mock:                     # Browser-Modus: direkt zur KI, gleiche Bereinigung wie der Server
+        ctx, pg, errs = open_web(b, pages, mock, init_script=ai_settings_script(provider="gemini", key="AQ.Ab8testKey_1234567890"))
+        t = "Mail max@ex.com, Tel +49 170 0000000, 0170 1234567, www.x.de, 01/2023 - 06/2024, 2023 - 2026"
+        assert pg.evaluate("t => stripContact(t)", t) == jobs.strip_contact(t)
+        raw = {"items": [{"term": "A", "verdict": "context", "quote": "abcd"}, {"term": "a", "verdict": "doubt"}, {"term": "B", "verdict": "x"}, {"term": "C", "verdict": "doubt", "quote": "q", "reason": 5}]}
+        assert pg.evaluate("r => cleanMatch(r)", raw) == jobs.clean_match(raw)
+        reqs = [{"term": "Python", "variants": ["Py"], "found": True}, {"term": "SQL", "variants": [], "found": False}]
+        assert pg.evaluate("([c, r]) => matchPrompt(c, r)", ["CV", reqs]) == jobs.match_prompt("CV", reqs)
+        pg.set_input_files("#file-input", str(SEED)); pg.wait_for_selector(".cvh-name")
+        mock.match = {"items": [{"term": "IT-Support", "verdict": "context", "quote": "1&2 Level Support", "reason": "x"}]}
+        pg.click("#nb-job"); pg.fill("#jb-text", JOB_PLAIN); pg.click("#jb-analyze-text"); pg.wait_for_selector("#jb-ctx-msg.ok")
+        assert len(mock.match_requests) == 1 and "Mustermann" not in json.dumps(mock.match_requests[0]["body"], ensure_ascii=False)
+        assert pg.evaluate("jobMatch().items.find(i => i.term === 'IT-Support').ctx") is not None
         assert not errs, errs; ctx.close()
 
 
