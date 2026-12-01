@@ -269,5 +269,12 @@ Als Bewerber:in möchte ich bei mehrmaliger Analyse derselben Anzeige verlässli
 - Bestätigte Punkte bleiben, erfundene fallen weg, die Gewichtung wird korrigiert. Eine Fehlanalyse lässt sich so durch erneutes Analysieren ausbessern.
 - Die Meldung nennt, wie viele Punkte nachgeprüft, bestätigt und entfernt wurden. Browser und Server arbeiten identisch.
 
+**US-50 Stabiler ATS-Score**
+Als Bewerber:in möchte ich, dass dieselbe Anzeige mit demselben Lebenslauf immer denselben Score ergibt, egal wie die KI gerade antwortet.
+- Die KI schlägt Begriffe nur vor, feste Regeln entscheiden. Begriffe ohne Beleg im Anzeigentext (auch keine Variante) fallen weg.
+- Alle bekannten Fachbegriffe, Sprachen und Abschlüsse aus der Anzeige sind immer dabei (festes Gerüst).
+- Must/Nice ergibt sich aus dem Abschnitt (Profil/Requirements = must, Aufgaben/Benefits = nice) und aus Signalwörtern: „preferably X“ macht X zu nice, „… is a plus“ alles davor, außer Satzteile mit Muss-Wort („Fluent English, German is a plus“).
+- Feste Reihenfolge nach Position in der Anzeige. Browser und Server rechnen identisch.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.

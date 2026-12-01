@@ -521,6 +521,7 @@ class Site:
     def __exit__(self, *a): self.httpd.shutdown(); self.httpd.server_close()
 
 
+N_PLAIN = 15   # Anforderungen nach der Verankerung: 6 von der KI + 9 bekannte Begriffe aus der Anzeige (Gerüst)
 ANALYSIS = {"title": "Werkstudent IT-Support (m/w/d)", "company": "Muster AG", "location": "Hamburg", "seniority": "Werkstudent",
             "summary": "Unterstützung des IT-Teams im Support und bei der Automatisierung.",
             "requirements": [
@@ -623,7 +624,7 @@ def t21(b):
         pg.fill("#jb-url", site.url("/job-static")); pg.click("#jb-analyze")
         pg.wait_for_selector(".jb-title")
         assert pg.inner_text(".jb-title") == "Werkstudent IT-Support (m/w/d)"
-        assert pg.locator(".chip.ok").count() == 2 and pg.locator(".chip.miss").count() == 3 and pg.locator(".chip.muted").count() == 1
+        assert pg.locator(".chip.ok").count() == 9 and pg.locator(".chip.miss").count() == 4 and pg.locator(".chip.muted").count() == 2
         r = mock.requests[-1]; h = r["headers"]; body = r["body"]
         assert r["path"] == "/v1/messages" and h["x-api-key"] == KEY and h["anthropic-version"] == "2023-06-01"
         assert body["model"] == "claude-sonnet-5-5" and body["tool_choice"] == {"type": "tool", "name": "job_analysis"}
@@ -644,16 +645,16 @@ def t22(b):
         ctx, pg, errs = open_app(b, base); import_seed(pg)
         g = pg.evaluate("calcATS().score")
         pg.click("#nb-job"); pg.fill("#jb-url", site.url("/job-static")); pg.click("#jb-analyze"); pg.wait_for_selector(".jb-title")
-        assert pg.inner_text(".jb-score b") == "46 %", pg.inner_text(".jb-score b")      # (3+3) / (3+3+3+3+1)
-        assert pg.inner_text("#ats-sub") == f"Allgemein {g} % · Stelle 46 %"
-        assert pg.inner_text("#ats-badge") == f"{to_int(g * 0.4 + 46 * 0.6)}%"
+        assert pg.inner_text(".jb-score b") == "63 %", pg.inner_text(".jb-score b")      # 17 / 27 (7 Muss × 3 + 6 Nice)
+        assert pg.inner_text("#ats-sub") == f"Allgemein {g} % · Stelle 63 %"
+        assert pg.inner_text("#ats-badge") == f"{to_int(g * 0.4 + 63 * 0.6)}%"
         assert "Kubernetes" in pg.inner_text(".jb-tips") and "Hebe deine Erfahrung" in pg.inner_text(".jb-tips")
         pg.click("#nb-skills"); pg.fill("#sk-name", "Kubernetes"); pg.click(".inline-editor .add-btn")
         pg.click("#nb-job")
-        assert pg.inner_text(".jb-score b") == "69 %", "Live-Update nach neuer Fähigkeit"            # 9 / 13
-        assert pg.locator(".chip.ok").count() == 3
+        assert pg.inner_text(".jb-score b") == "74 %", "Live-Update nach neuer Fähigkeit"            # 20 / 27
+        assert pg.locator(".chip.ok").count() == 10
         pg.click("text=Vollständige Analyse"); pg.wait_for_selector("#ats-modal", state="visible")
-        assert "Passung zur Stelle" in pg.inner_text("#ats-job") and pg.locator("#ats-job .chip").count() == 6
+        assert "Passung zur Stelle" in pg.inner_text("#ats-job") and pg.locator("#ats-job .chip").count() == N_PLAIN
         assert pg.locator(".ats-check-item").count() == 12
         assert not errs, errs; ctx.close()
 
@@ -728,8 +729,9 @@ def t25(b):
         mock.analysis = evil
         with server(env=ai_env(mock)) as (base, _):
             st, d = job_post(base, url=site.url("/job-static")); j = d["job"]
-            assert st == 200 and len(j["requirements"]) == 40 and j["requirements"][0]["term"] == "Python"
-            assert j["requirements"][0]["category"] == "skill" and j["requirements"][0]["importance"] == "nice"
+            terms = {r["term"]: r for r in j["requirements"]}
+            assert st == 200 and len(j["requirements"]) <= 40 and not any(t.startswith("Begriff") for t in terms), "Ohne Beleg im Text → verworfen"
+            assert terms["Python"]["category"] == "skill" and terms["Python"]["importance"] == "nice"
             assert all(len(r["term"]) <= 60 for r in j["requirements"]) and len(j["company"]) <= 80
             assert not re.search(r"[<>]", json.dumps(j, ensure_ascii=False)), "HTML-Reste in der Antwort"
             ctx, pg, errs = open_app(b, base); pg.wait_for_function("typeof JOB_STATUS !== 'undefined'")
@@ -782,7 +784,7 @@ def t27(b):
         assert pa.evaluate("document.getElementById('ck-job').style.display") == "inline"
         poll(lambda: b"Werkstudent IT-Support" in http("GET", base + "/api/cv")[2])
         cb, pb, eb = open_app(b, base); pb.wait_for_selector(".cvh-name"); pb.click("#nb-job")           # zweites Gerät
-        pb.wait_for_selector(".jb-title"); assert pb.inner_text(".jb-score b") == "46 %"
+        pb.wait_for_selector(".jb-title"); assert pb.inner_text(".jb-score b") == "63 %"
         pa.reload(wait_until="domcontentloaded"); pa.wait_for_selector(".cvh-name"); pa.click("#nb-job"); pa.wait_for_selector(".jb-title")
         pa.click("#jb-remove"); assert pa.inner_text("#jb-remove") == "Sicher?" and pa.locator(".jb-title").count() == 1
         pa.click("#jb-remove"); assert pa.locator(".jb-title").count() == 0
@@ -882,7 +884,7 @@ def t30(b):
         assert d["aiInfo"]["source"] == "server"
         st, d = api(base, "/api/job", {"text": JOB_PLAIN}, user_hdrs()); assert st == 200 and mock.last["headers"]["x-api-key"] == UKEY and d["aiInfo"]["source"] == "user"
         st, d = api(base, "/api/job", {"text": JOB_PLAIN}, user_hdrs("openai")); r = mock.last
-        assert st == 200 and d["ai"] and len(d["job"]["requirements"]) == 6 and d["aiInfo"]["provider"] == "openai", d
+        assert st == 200 and d["ai"] and len(d["job"]["requirements"]) == N_PLAIN and d["aiInfo"]["provider"] == "openai", d
         assert r["path"] == "/v1/chat/completions" and r["headers"]["authorization"] == "Bearer " + UKEY and "x-api-key" not in r["headers"]
         assert r["body"]["model"] == "gpt-5.6" and r["body"]["tool_choice"] == {"type": "function", "function": {"name": "job_analysis"}}
         assert r["body"]["messages"][0]["role"] == "system" and r["body"]["tools"][0]["type"] == "function"
@@ -932,7 +934,7 @@ def t32(b):
         pg.click("#nb-job"); assert "dein Key · Anthropic Claude · claude-sonnet-5-5" in pg.inner_text("#jb-ai-state")
         pg.fill("#jb-url", site.url("/job-static")); pg.click("#jb-analyze"); pg.wait_for_selector(".jb-title")
         assert mock.last["headers"]["x-api-key"] == UKEY and "Docker und Kubernetes" in mock.last_text
-        assert pg.inner_text(".jb-score b") == "46 %" and pg.inner_text("#ats-badge") == f"{to_int(g * 0.4 + 46 * 0.6)}%"
+        assert pg.inner_text(".jb-score b") == "63 %" and pg.inner_text("#ats-badge") == f"{to_int(g * 0.4 + 63 * 0.6)}%"
         assert "Einfache Analyse (ohne KI)" not in pg.inner_text(".jb-card")
         assert not errs, errs; ctx.close()
 
@@ -1131,7 +1133,7 @@ def t37(b):
         pg.fill("#jb-text", JOB_PLAIN); pg.fill("#jb-url", "https://jobs.example.com/123"); pg.click("#jb-analyze-text"); pg.wait_for_selector(".jb-title")
         assert mock.last_text.startswith("<stellenanzeige>") and "Docker und Kubernetes" in mock.last_text
         assert mock.last["body"]["system"] == json.loads(subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, r'%s'); import jobs, json; print(json.dumps(jobs.SYSTEM))" % ROOT], capture_output=True, text=True).stdout)
-        assert pg.inner_text(".jb-score b") == "46 %" and pg.inner_text("#ats-badge") == f"{to_int(g * 0.4 + 46 * 0.6)}%"
+        assert pg.inner_text(".jb-score b") == "63 %" and pg.inner_text("#ats-badge") == f"{to_int(g * 0.4 + 63 * 0.6)}%"
         assert pg.get_attribute(".jb-sub a", "href") == "https://jobs.example.com/123"
         with Server_pdf() as pdf:
             pg.set_input_files("#file-input", str(pdf)); pg.wait_for_selector("#imp-preview", timeout=60000)
@@ -1158,7 +1160,7 @@ def t38(b):
         r = mock.last; assert r["path"] == "/v1/chat/completions" and r["headers"]["authorization"] == "Bearer " + UKEY and r["body"]["model"] == "gpt-5.6"
         assert r["body"]["tool_choice"] == {"type": "function", "function": {"name": "connection_test"}}
         pg.click("#nb-job"); pg.fill("#jb-text", JOB_PLAIN); pg.click("#jb-analyze-text"); pg.wait_for_selector(".jb-title")
-        assert mock.last["path"] == "/v1/chat/completions" and pg.locator(".chip").count() == 6
+        assert mock.last["path"] == "/v1/chat/completions" and pg.locator(".chip").count() == N_PLAIN
         with Server_pdf() as pdf:
             pg.set_input_files("#file-input", str(pdf)); pg.wait_for_selector("#imp-msg.err")
         assert "nur Claude" in pg.inner_text("#imp-msg") and "Docker" in pg.inner_text("#imp-msg")
@@ -1241,7 +1243,7 @@ def t41(b):
         pg.tap('.mobile-bar [data-v="nav"]'); pg.tap("#nb-ai"); pg.fill("#ai-key", UKEY); pg.tap("#ai-test"); pg.wait_for_selector("#ai-msg.ok")
         pg.tap('.mobile-bar [data-v="nav"]'); pg.tap("#nb-personal"); pg.fill("#pf-name", "Freundin Test"); pg.fill("#pf-email", "f@example.com"); pg.tap(".save-btn")
         pg.tap('.mobile-bar [data-v="nav"]'); pg.tap("#nb-job"); pg.fill("#jb-text", JOB_PLAIN); pg.tap("#jb-analyze-text"); pg.wait_for_selector(".jb-title")
-        assert no_hscroll(pg) and pg.locator(".chip").count() == 6
+        assert no_hscroll(pg) and pg.locator(".chip").count() == N_PLAIN
         pg.tap('.mobile-bar [data-v="prev"]'); assert pg.inner_text(".cvh-name") == "Freundin Test" and no_hscroll(pg)
         pb = pg.locator("#pdf-btn").bounding_box(); assert 0 <= pb["x"] and pb["x"] + pb["width"] <= 391
         assert not errs, errs; ctx.close()
@@ -1270,7 +1272,7 @@ def t42(b):
             go("#nb-ai"); pg.fill("#ai-key", UKEY); tap("#ai-test"); pg.wait_for_selector("#ai-msg.ok")
             assert mock.last["headers"]["anthropic-dangerous-direct-browser-access"] == "true"
             go("#nb-job"); pg.fill("#jb-text", JOB_PLAIN); tap("#jb-analyze-text"); pg.wait_for_selector(".jb-title")
-            assert pg.locator(".chip").count() == 6
+            assert pg.locator(".chip").count() == N_PLAIN
             if mobile:
                 pg.tap('.mobile-bar [data-v="prev"]')
             with pg.expect_download() as d:
@@ -1437,7 +1439,7 @@ def t47(b):
     GKEY = "AQ.Ab8testKey_1234567890"
     with Site() as site, MockClaude() as mock, server(env=mock_env(mock, JOB_RATE_LIMIT="100")) as (base, _):
         st, d = api(base, "/api/job", {"text": JOB_PLAIN}, user_hdrs("gemini", key=GKEY)); r = mock.last
-        assert st == 200 and d["ai"] and len(d["job"]["requirements"]) == 6 and d["aiInfo"]["provider"] == "gemini", d
+        assert st == 200 and d["ai"] and len(d["job"]["requirements"]) == N_PLAIN and d["aiInfo"]["provider"] == "gemini", d
         assert r["path"] == "/v1beta/models/gemini-3.8-flash:generateContent" and r["headers"]["x-goog-api-key"] == GKEY
         assert "authorization" not in r["headers"] and "key=" not in r["path"], "Key genau einmal senden (Header), nicht doppelt"
         bd = r["body"]
@@ -1465,7 +1467,7 @@ def t47(b):
         assert "Google Gemini · gemini-3.8-flash" in pg.inner_text("#ai-msg")
         r = mock.last; assert r["path"] == "/v1beta/models/gemini-3.8-flash:generateContent" and r["headers"]["x-goog-api-key"] == GKEY
         pg.tap('.mobile-bar [data-v="nav"]'); pg.tap("#nb-job"); pg.fill("#jb-text", JOB_PLAIN); pg.tap("#jb-analyze-text"); pg.wait_for_selector(".jb-title")
-        assert pg.locator(".chip").count() == 6 and "Einfache Analyse" not in pg.inner_text(".jb-card")
+        assert pg.locator(".chip").count() == N_PLAIN and "Einfache Analyse" not in pg.inner_text(".jb-card")
         with Server_pdf() as pdf:
             pg.set_input_files("#file-input", str(pdf)); pg.wait_for_selector("#imp-preview", timeout=60000)
         assert mock.last["body"]["contents"][0]["parts"][0]["inline_data"]["mime_type"] == "application/pdf"
@@ -1502,7 +1504,7 @@ def t48(b):
         pg.tap('.mobile-bar [data-v="nav"]'); pg.tap("#nb-job"); pg.fill("#jb-text", JOB_PLAIN); pg.tap("#jb-analyze-text"); pg.wait_for_selector("#jb-retry")
         assert "Einfache Analyse" in pg.inner_text("#jb-simple")
         mock.mode = "ok"; pg.tap("#jb-retry"); pg.wait_for_function("CV.job && CV.job.ai === true")
-        assert pg.locator("#jb-retry").count() == 0 and pg.locator(".chip").count() == 6
+        assert pg.locator("#jb-retry").count() == 0 and pg.locator(".chip").count() == N_PLAIN
         mock.mode = "busy"
         with Server_pdf() as pdf:
             pg.set_input_files("#file-input", str(pdf)); pg.wait_for_selector("#imp-retry", timeout=60000)
@@ -1517,10 +1519,15 @@ ANALYSIS_DRIFT = {**ANALYSIS, "requirements": [                      # zweite, s
     {"term": "Teamfähigkeit", "variants": [], "category": "soft", "importance": "must"},
     {"term": "Scrum", "variants": [], "category": "skill", "importance": "must"},          # war nice
     {"term": "Skywise", "variants": [], "category": "tool", "importance": "must"}]}       # neu, steht nicht in der Anzeige
-VERIFY = {"items": [{"term": "Scrum", "keep": True, "importance": "nice", "evidence": "Scrum von Vorteil"},
-                    {"term": "Skywise", "keep": False, "importance": "must", "evidence": ""},
-                    {"term": "Kubernetes", "keep": True, "importance": "must", "evidence": "Kubernetes"}]}
-EXPECT = {"Python": "must", "Docker": "must", "English": "must", "Teamfähigkeit": "must", "Kubernetes": "must", "Scrum": "nice"}
+ANALYSIS_EXTRA = {**ANALYSIS, "requirements": ANALYSIS["requirements"] + [   # KI liefert zusätzliche, im Text belegte Begriffe
+    {"term": "Homeoffice", "variants": [], "category": "domain", "importance": "must"},
+    {"term": "Arbeitszeiten", "variants": [], "category": "domain", "importance": "must"},
+    {"term": "Hamburg", "variants": [], "category": "domain", "importance": "must"},
+    {"term": "IT-Team", "variants": [], "category": "domain", "importance": "nice"}]}
+VERIFY = {"items": [{"term": "Homeoffice", "keep": False, "importance": "nice", "evidence": "Wir bieten Homeoffice"},
+                    {"term": "Arbeitszeiten", "keep": False, "importance": "nice", "evidence": ""},
+                    {"term": "Hamburg", "keep": False, "importance": "must", "evidence": ""},
+                    {"term": "IT-Team", "keep": True, "importance": "must", "evidence": "Verstärkung für das IT-Team"}]}
 def _tool_name(req):
     b = req["body"]
     return (b.get("tools") or [{}])[0].get("name") or (b["tools"][0].get("functionDeclarations") or [{}])[0].get("name")
@@ -1529,25 +1536,28 @@ def _tool_name(req):
 @story("US-49", "Stabile Stellenanalyse: Temperatur 0, bei starker Abweichung werden nur die strittigen Punkte nachgeprüft")
 def t49(b):
     sys.path.insert(0, str(ROOT)); import jobs
+    GK = "AQ.Ab8testKey_1234567890"
+    expect = {r["term"]: r["importance"] for r in jobs.anchor_requirements(
+        jobs.clean_analysis({"requirements": ANALYSIS["requirements"] + ANALYSIS_EXTRA["requirements"][-1:]})["requirements"], JOB_PLAIN, {})[0]}
     with MockClaude() as mock, server(env=mock_env(mock, JOB_RATE_LIMIT="100")) as (base, _):
-        st, d1 = api(base, "/api/job", {"text": JOB_PLAIN}, user_hdrs("gemini", key="AQ.Ab8testKey_1234567890"))
+        st, d1 = api(base, "/api/job", {"text": JOB_PLAIN}, user_hdrs("gemini", key=GK))
         assert st == 200 and d1["textSig"] and d1["reconciled"] is None and mock.last["body"]["generationConfig"]["temperature"] == 0
         api(base, "/api/job", {"text": JOB_PLAIN}, user_hdrs()); assert mock.last["body"]["temperature"] == 0, "Claude: Temperatur 0"
         prev = {"sig": d1["textSig"], "requirements": d1["job"]["requirements"]}
-        mock.analysis = {**ANALYSIS, "requirements": [{**r, "importance": "must"} if r["term"] == "Scrum" else r for r in ANALYSIS["requirements"]]}
-        n = len(mock.requests); st, d = api(base, "/api/job", {"text": JOB_PLAIN, "prev": prev}, user_hdrs("gemini", key="AQ.Ab8testKey_1234567890"))
-        assert len(mock.requests) - n == 1 and d["reconciled"] is None, "Kleine Abweichung (1 von 6): keine Nachprüfung"
-        mock.analysis, mock.verify = ANALYSIS_DRIFT, VERIFY
-        n = len(mock.requests); st, d = api(base, "/api/job", {"text": JOB_PLAIN, "prev": prev}, user_hdrs("gemini", key="AQ.Ab8testKey_1234567890"))
+        mock.analysis = ANALYSIS_DRIFT                                  # andere Gewichtung + erfundenes „Skywise“: Regeln gleichen das aus
+        n = len(mock.requests); st, d = api(base, "/api/job", {"text": JOB_PLAIN, "prev": prev}, user_hdrs("gemini", key=GK))
+        assert len(mock.requests) - n == 1 and d["reconciled"] is None and d["anchor"]["dropped"] == 1, d
+        mock.analysis, mock.verify = ANALYSIS_EXTRA, VERIFY             # 4 zusätzliche Begriffe von 19 → Nachprüfung
+        n = len(mock.requests); st, d = api(base, "/api/job", {"text": JOB_PLAIN, "prev": prev}, user_hdrs("gemini", key=GK))
         assert st == 200 and len(mock.requests) - n == 2 and _tool_name(mock.last) == "job_verify", d
         t = mock.last_text; pr = t[t.index("<pruefen>"):]
-        assert "- Scrum" in pr and "- Skywise" in pr and "- Kubernetes (auch: k8s)" in pr and "Python" not in pr and "<stellenanzeige>" in t
-        assert {r["term"]: r["importance"] for r in d["job"]["requirements"]} == EXPECT, d["job"]["requirements"]
-        assert d["reconciled"] == {"checked": 3, "kept": 2, "removed": 1}, d["reconciled"]
-        n = len(mock.requests); api(base, "/api/job", {"text": JOB_PLAIN + " Neu.", "prev": prev}, user_hdrs("gemini", key="AQ.Ab8testKey_1234567890"))
+        assert all(f"- {x}" in pr for x in ("Homeoffice", "Arbeitszeiten", "Hamburg", "IT-Team")) and "Python" not in pr and "<stellenanzeige>" in t
+        assert {r["term"]: r["importance"] for r in d["job"]["requirements"]} == expect, d["job"]["requirements"]
+        assert d["reconciled"] == {"checked": 4, "kept": 1, "removed": 3}, d["reconciled"]
+        n = len(mock.requests); api(base, "/api/job", {"text": JOB_PLAIN + " Neu.", "prev": prev}, user_hdrs("gemini", key=GK))
         assert len(mock.requests) - n == 1, "Andere Anzeige: keine Nachprüfung"
     with Pages() as pages, MockClaude() as mock:                     # Browser-Modus: gleiche Logik wie der Server
-        ctx, pg, errs = open_web(b, pages, mock, init_script=ai_settings_script(provider="gemini", key="AQ.Ab8testKey_1234567890"))
+        ctx, pg, errs = open_web(b, pages, mock, init_script=ai_settings_script(provider="gemini", key=GK))
         for txt in (JOB_PLAIN, "Ärger  mit\nC++ & C#"):
             assert pg.evaluate("t => textSig(t)", txt) == jobs.text_sig(txt), "Fingerabdruck wie auf dem Server"
         P, C = jobs.clean_analysis(ANALYSIS)["requirements"], jobs.clean_analysis(ANALYSIS_DRIFT)["requirements"]
@@ -1556,11 +1566,55 @@ def t49(b):
         assert abs(js[0] - share) < 1e-9 and js[1] == py[0] and js[2] == py[1], (js, py)
         pg.click("#nb-job"); pg.fill("#jb-text", JOB_PLAIN); pg.click("#jb-analyze-text"); pg.wait_for_function("CV.job && CV.job.ai === true")
         assert mock.last["body"]["generationConfig"]["temperature"] == 0
-        mock.analysis, mock.verify = ANALYSIS_DRIFT, VERIFY
+        mock.analysis, mock.verify = ANALYSIS_EXTRA, VERIFY
         pg.click("#jb-analyze-text"); pg.wait_for_function("CV.job && CV.job.reconciled")
         assert _tool_name(mock.last) == "job_verify" and "nachgeprüft" in pg.inner_text("#jb-msg")
         got = pg.evaluate("Object.fromEntries(CV.job.requirements.map(r => [r.term, r.importance]))")
-        assert got == EXPECT and pg.locator(".chip").count() == 6, got
+        assert got == expect and pg.locator(".chip").count() == N_PLAIN + 1, got
+        assert not errs, errs; ctx.close()
+
+
+JOB_EN = """Working Student Data & Automation (d/f/m)
+Your tasks
+• Automate reporting with Python and SQL
+• Build dashboards in Power BI
+Your profile
+• Enrolled in Computer Science or Business Informatics
+• Good knowledge of Python (preferably Pandas)
+• Fluent English, German is a plus
+• Experience with Docker or Kubernetes is an advantage
+• Team player with good communication skills
+What we offer
+Flexible hours and a modern office."""
+ANALYSIS_FLIP = {**ANALYSIS, "requirements": [{**r, "importance": "nice" if r["importance"] == "must" else "must"} for r in ANALYSIS["requirements"]]
+                 + [{"term": "SAP", "variants": [], "category": "tool", "importance": "must"},
+                    {"term": "Projektmanagement", "variants": [], "category": "skill", "importance": "must"}]}
+
+
+@story("US-50", "Stabiler ATS-Score: unterschiedliche KI-Antworten zur selben Anzeige ergeben denselben Score")
+def t50(b):
+    sys.path.insert(0, str(ROOT)); import jobs
+    for txt, raw in ((JOB_PLAIN, ANALYSIS), (JOB_EN, ANALYSIS_FLIP)):    # Regeln: Beleg im Text, Gerüst, Must/Nice nach Abschnitt
+        reqs, info = jobs.anchor_requirements(jobs.clean_analysis(raw)["requirements"], txt, {})
+        assert reqs and all(any(jobs._form_re(f, r["category"] in jobs._RELAX).search(txt) for f in [r["term"]] + r["variants"]) for r in reqs)
+    en = {r["term"]: r["importance"] for r in jobs.anchor_requirements([], JOB_EN, {})[0]}
+    assert en.get("Python") == "must" and en.get("Pandas") == "nice" and en.get("Deutsch") == "nice" and en.get("Englisch") == "must", en
+    assert en.get("Docker") == "nice" and en.get("SQL") == "nice", "Aufgaben und „is an advantage“ → nice"
+    with Pages() as pages, MockClaude() as mock:
+        ctx, pg, errs = open_web(b, pages, mock, init_script=ai_settings_script(provider="gemini", key="AQ.Ab8testKey_1234567890"))
+        for txt in (JOB_PLAIN, JOB_EN):                               # Browser rechnet exakt wie der Server
+            for raw in (ANALYSIS, ANALYSIS_DRIFT, ANALYSIS_FLIP):
+                P = jobs.clean_analysis(raw)["requirements"]; py = jobs.anchor_requirements(P, txt, {})
+                js = pg.evaluate("([r, t]) => { const a = anchorReqs(r, t, {}); return [a.requirements, a.info]; }", [P, txt])
+                assert js[0] == py[0] and js[1] == py[1], (txt[:20], raw is ANALYSIS_FLIP)
+        pg.click("#nb-job"); scores, lists = [], []
+        for raw in (ANALYSIS, ANALYSIS_FLIP, ANALYSIS_DRIFT, ANALYSIS):
+            mock.analysis = raw
+            pg.evaluate("CV.job = null"); pg.fill("#jb-text", JOB_PLAIN); pg.click("#jb-analyze-text")
+            pg.wait_for_function("CV.job && CV.job.ai === true")
+            scores.append(pg.evaluate("calcOverall().job"))
+            lists.append(pg.evaluate("CV.job.requirements.map(r => r.importance + ':' + r.category).join(',')"))
+        assert len(set(scores)) == 1 and len(set(lists)) == 1, (scores, lists)
         assert not errs, errs; ctx.close()
 
 

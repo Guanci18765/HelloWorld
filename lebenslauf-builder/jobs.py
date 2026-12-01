@@ -516,7 +516,7 @@ KNOWN = [
     _k("LLM", "domain", "Large Language Model"), _k("Data Science", "domain"), _k("Datenanalyse", "domain", "Data Analysis"),
     _k("Embedded", "domain"), _k("IoT", "domain"), _k("Cloud", "domain"), _k("Frontend", "domain", "Front-End"),
     _k("Backend", "domain", "Back-End"), _k("Fullstack", "domain", "Full-Stack"), _k("Android", "domain"), _k("iOS", "domain"),
-    _k("IT-Support", "domain", "Helpdesk", "1st Level", "2nd Level", "Support"), _k("Systemadministration", "domain", "Sysadmin", "Administration"),
+    _k("IT-Support", "domain", "IT Support", "Helpdesk", "Service Desk", "1st Level", "2nd Level"), _k("Systemadministration", "domain", "Sysadmin", "Administration"),
     _k("Softwareentwicklung", "domain", "Software Engineering", "Software Development"), _k("Datenbanken", "domain", "Datenbank", "Database"),
     _k("Automatisierung", "domain", "Automation"), _k("Scripting", "skill", "Skripting"), _k("Testing", "skill", "Tests", "Testautomatisierung"),
     _k("Bachelor", "degree", "B.Sc.", "Bachelorabschluss"), _k("Master", "degree", "M.Sc.", "Masterabschluss"),
@@ -570,6 +570,68 @@ def analyze_simple(text, meta):
     return {"title": meta.get("title") or first, "company": meta.get("company") or "", "requirements": reqs[:MAX_REQ]}
 
 
+# ───────── Verankerung: die KI schlägt vor, Regeln entscheiden (stabiler Score) ─────────
+_NICE_POST = re.compile(r"(is a plus|are a plus|a plus\b|ein plus|von vorteil|wünschenswert|nice[- ]to[- ]have|bonus|optional|an advantage)", re.I)
+_NICE_PRE = re.compile(r"(preferabl|ideally|idealerweise|optimalerweise|bevorzugt)", re.I)
+
+
+def _scan(text):
+    """Zeilen mit Abschnitts-Zustand wie in analyze_simple: [(Zeile, Zustand, Muss-Zeile)]."""
+    state, out = "other", []
+    for line in text.split("\n"):
+        short = len(line) < 90 and not line.startswith("•")
+        if short and _MUST_H.search(line):
+            state = "must"
+        elif short and _NICE_H.search(line):
+            state = "nice"
+        elif short and _OTHER_H.search(line):
+            state = "other"
+        out.append((line, state, state == "must" or bool(_MUST_W.search(line))))
+    return out
+
+
+def _hit_must(line, state, h):
+    """Muss an dieser Fundstelle? „preferably X“ wirkt ab dem Signalwort, „… is a plus“ nicht auf Satzteile mit Muss-Wort."""
+    if state == "nice":
+        return False
+    pre = _NICE_PRE.search(line)
+    if pre and pre.start() < h:
+        return False
+    cs = max(line.rfind(",", 0, h), line.rfind(";", 0, h)) + 1
+    ce = min([x for x in (line.find(",", h), line.find(";", h)) if x >= 0] or [len(line)])
+    return not _NICE_POST.search(line) or bool(_MUST_W.search(line[cs:ce]))
+
+
+def anchor_requirements(reqs, text, meta):
+    """Nur Begriffe mit Beleg im Anzeigentext, bekannte Begriffe immer dabei, Must/Nice und Reihenfolge nach festen Regeln
+    (identisch im Browser: anchorReqs). Gibt (Liste, {dropped, added}) zurück."""
+    lines = _scan(text)
+    title_l = (meta.get("title") or next((l for l in text.split("\n") if 5 < len(l) < 120), "")).lower()
+    simple = analyze_simple(text, {"title": title_l})["requirements"]
+    extra = [r for r in simple if not any(_keys(r) & _keys(q) for q in reqs)]
+    out, dropped = [], 0
+    for r in list(reqs) + extra:
+        pats = [_form_re(f, r["category"] in _RELAX) for f in [r["term"]] + list(r.get("variants") or []) if f.strip()]
+        imp, first = None, None
+        for i, (line, state, must_line) in enumerate(lines):
+            hits = [m.start() for m in (p.search(line) for p in pats) if m]
+            if not hits:
+                continue
+            first = i if first is None else first
+            if must_line and any(_hit_must(line, state, h) for h in hits):
+                imp = "must"
+            elif imp is None:
+                imp = "nice"
+        if first is None:
+            dropped += 1
+            continue
+        if title_l and any(p.search(title_l) for p in pats):
+            imp = "must"
+        out.append((first, {**r, "importance": imp}))
+    out.sort(key=lambda x: (x[1]["importance"] != "must", CATEGORIES_ORDER.get(x[1]["category"], 9), x[0], x[1]["term"].lower()))
+    return [r for _, r in out][:MAX_REQ], {"dropped": dropped, "added": len(extra)}
+
+
 CATEGORIES_ORDER = {"skill": 0, "tool": 1, "language": 2, "degree": 3, "domain": 4, "soft": 5, "experience": 6}
 
 
@@ -603,13 +665,16 @@ def analyze(url=None, text=None, cfg=None, prev=None):
                 raise ai.AiError("Die KI hat keine Anforderungen gefunden.")
             result["ai"] = True
             result["aiInfo"] = ai.describe(cfg)
+            job["requirements"], result["anchor"] = anchor_requirements(job["requirements"], body, meta)
             prev_reqs = clean_analysis(prev)["requirements"] if isinstance(prev, dict) and prev.get("sig") == sig else []
+            prev_reqs = anchor_requirements(prev_reqs, body, meta)[0] if prev_reqs else []
             if prev_reqs:
                 stable, disputed, share = diff_requirements(prev_reqs, job["requirements"])
                 if disputed and share >= RECONCILE_MIN:
                     try:
                         raw = ai.call_tool(cfg, VERIFY_SYSTEM, verify_prompt(body, disputed), VERIFY_TOOL, max_tokens=2000)
-                        job["requirements"], result["reconciled"] = merge_verified(stable, disputed, raw)
+                        merged, result["reconciled"] = merge_verified(stable, disputed, raw)
+                        job["requirements"] = anchor_requirements(merged, body, meta)[0]
                     except ai.AiError:
                         pass   # Nachprüfung ist optional: dann gilt die neue Analyse
         except ai.AiError as e:
