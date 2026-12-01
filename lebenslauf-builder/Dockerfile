@@ -9,12 +9,12 @@ ENV PYTHONUNBUFFERED=1 \
     DATA_DIR=/data \
     PORT=8080
 
-# Chromium (für die PDF-Erzeugung) + Schriften, damit das PDF auch ohne Internet gleich aussieht
+# Chromium (für die PDF-Erzeugung) + Schriften (Roboto lokal, Montserrat kommt über Google Fonts)
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt \
  && playwright install --with-deps chromium \
  && apt-get update \
- && apt-get install -y --no-install-recommends fonts-roboto fonts-montserrat fonts-liberation \
+ && apt-get install -y --no-install-recommends fonts-roboto fonts-liberation \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
