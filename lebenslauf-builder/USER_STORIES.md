@@ -300,5 +300,10 @@ Als Bewerber:in möchte ich, dass die Quote für dieselbe Anzeige nicht davon ab
 - Abschlüsse werden im Bildungsweg gesucht (plus Titel und Profil). Was nur im Soft-Skill-Abschnitt der Anzeige steht, wird nicht bewertet. KI-Begriffe bekommen die Schreibweisen aus dem Katalog („Informatik“ ↔ „Computer Science“).
 - Testsammlung (`tests/fixtures/eval/eval.json`): 3 erfundene Lebensläufe × 3 Anzeigen × 3 abweichende KI-Antworten. Die Quote liegt im vorher festgelegten Bereich und schwankt höchstens um 6 Punkte.
 
+**US-55 Begriffs-Katalog für DevOps, Softwareentwicklung und KI**
+Als Bewerber:in im IT-Bereich möchte ich, dass gängige Fachbegriffe und ihre Synonyme sicher erkannt werden.
+- Neu oder erweitert: CI/CD (Continuous Integration/Delivery, GitHub Actions, GitLab CI, Jenkins-Pipelines …), Testautomatisierung (Unit-, Integrations-, End-to-End-, Akzeptanz- und User-Story-Tests), Infrastructure as Code, Helm, Argo CD, Prometheus, Grafana, Monitoring, SRE, OOP, Design Patterns, Clean Code, Code Reviews, TDD, UML, Versionskontrolle, Software-Architektur, Datenstrukturen, Algorithmen, Requirements Engineering, Projektmanagement, Prompt Engineering, KI-Agenten, RAG, LangChain, LangGraph.
+- Synonyme sind fachlich korrekt: User-Story-Tests zählen als Testautomatisierung, aber nicht als CI/CD.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.

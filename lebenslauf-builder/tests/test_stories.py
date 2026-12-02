@@ -1775,6 +1775,31 @@ def t54(b):
         assert not errs, errs; ctx.close()
 
 
+@story("US-55", "Begriffs-Katalog für DevOps, Softwareentwicklung und KI: fachlich korrekte Synonyme")
+def t55(b):
+    sys.path.insert(0, str(ROOT)); import jobs
+    ad = """Junior DevOps Engineer (m/w/d)
+Dein Profil
+• Erfahrung mit CI/CD und Testautomatisierung
+• Kenntnisse in Infrastructure as Code (Terraform) und Monitoring
+• Objektorientierte Programmierung und Code Reviews
+• Erste Erfahrung mit KI-Agenten ist ein Plus"""
+    found = {r["term"]: r["importance"] for r in jobs.analyze_simple(ad, {})["requirements"]}
+    for t in ("CI/CD", "Testing", "Infrastructure as Code", "Terraform", "Monitoring", "Objektorientierte Programmierung", "Code Reviews", "KI-Agenten"):
+        assert t in found, (t, found)
+    with Pages() as pages:
+        ctx, pg, errs = open_web(b, pages)
+        reqs = jobs.anchor_requirements([], ad, {})[0]
+        def hit(cv_text, term):
+            return pg.evaluate("""([cv, r, term]) => { CV = normalizeCV({ summary: { text: cv } }); CV.job = { title: 'x', requirements: r };
+                return jobMatch().items.find(i => i.term === term).found; }""", [cv_text, reqs, term])
+        assert hit("54 automatisierte User-Story-Tests", "Testing"), "User-Story-Tests sind Testautomatisierung"
+        assert not hit("54 automatisierte User-Story-Tests", "CI/CD"), "User-Story-Tests allein sind kein CI/CD"
+        assert hit("Pipeline mit GitHub Actions", "CI/CD") and hit("Continuous Integration mit Jenkins", "CI/CD")
+        assert hit("OOP in Java", "Objektorientierte Programmierung") and hit("Erfahrung mit AI Agents", "KI-Agenten")
+        assert not errs, errs; ctx.close()
+
+
 # ───────── Runner ─────────
 if __name__ == "__main__":
     only = set(sys.argv[1:])
