@@ -559,7 +559,7 @@ def clean_analysis(raw):
         if not term or term.lower() in seen:
             continue
         seen.add(term.lower())
-        vs = [_s(v, 60) for v in (r.get("variants") if isinstance(r.get("variants"), list) else [])[:8]]
+        vs = [_s(v, 60) for v in (r.get("variants") if isinstance(r.get("variants"), list) else [])[:MAX_VAR]]
         cat = r.get("category") if r.get("category") in CATEGORIES else "skill"
         item = {"term": term, "variants": [v for v in vs if v and v.lower() != term.lower()], "category": cat,
                 "importance": "must" if r.get("importance") == "must" else "nice"}
@@ -611,7 +611,7 @@ KNOWN = [
     _k("Automatisierung", "domain", "Automation"), _k("Scripting", "skill", "Skripting"), _k("Testing", "skill", "Tests", "Testautomatisierung", "Test Automation", "automatisierte Tests", "automated testing",
         "Unit-Tests", "Unit Testing", "Integrationstests", "End-to-End-Tests", "E2E-Tests", "Akzeptanztests", "User-Story-Tests"),
     _k("Bachelor", "degree", "B.Sc.", "Bachelorabschluss"), _k("Master", "degree", "M.Sc.", "Masterabschluss"),
-    _k("Informatik", "degree", "Computer Science"), _k("Ausbildung", "degree"),
+    _k("Informatik", "degree", "Computer Science", "IT-Studium", "Informatikstudium", "IT-Studiengang", "IT-Student", "Informatikstudent"), _k("Ausbildung", "degree"),
     _k("Wirtschaftsinformatik", "degree", "Business Informatics", "Information Systems"), _k("Mathematik", "degree", "Mathematics"),
     _k("Physik", "degree", "Physics"), _k("Elektrotechnik", "degree", "Electrical Engineering"), _k("Maschinenbau", "degree", "Mechanical Engineering"),
     _k("Data Science", "domain", "Data Scientist"),
@@ -636,6 +636,19 @@ KNOWN = [
     _k("Analytisches Denken", "soft", "analytisch", "analytical"), _k("Problemlösung", "soft", "problem solving"),
     _k("Zuverlässigkeit", "soft", "zuverlässig"), _k("Flexibilität", "soft", "flexibel"), _k("Kundenorientierung", "soft"),
 ]
+
+# Diese Tools im Lebenslauf erfüllen den Oberbegriff (nur für den Abgleich mit dem Lebenslauf, nicht für die Anzeige)
+IMPLIES = {
+    "Containerisierung": ["Docker", "Kubernetes", "Podman", "OpenShift"],
+    "Cloud": ["AWS", "Azure", "GCP", "Google Cloud", "Amazon Web Services"],
+    "Versionskontrolle": ["Git", "GitHub", "GitLab"],
+    "Datenbanken": ["SQL", "PostgreSQL", "MySQL", "MongoDB", "Redis"],
+    "Testing": ["pytest", "Jest", "Selenium", "Cypress", "Playwright"],
+    "Machine Learning": ["PyTorch", "TensorFlow", "scikit-learn"],
+    "Scripting": ["Bash", "PowerShell"],
+    "Monitoring": ["Prometheus", "Grafana"],
+    "Infrastructure as Code": ["Terraform", "Ansible", "Pulumi", "CloudFormation"],
+}
 LANGS = [("Deutsch", "German"), ("Englisch", "English"), ("Französisch", "French"), ("Spanisch", "Spanish"), ("Türkisch", "Turkish")]
 _MUST_H = re.compile(r"(anforderung|dein profil|ihr profil|qualifikation|das bringst|das bringen sie|voraussetzung|requirements?|qualifications?|you bring|must[- ]have|your profile|about you)", re.I)
 _NICE_H = re.compile(r"(wünschenswert|von vorteil|nice[- ]to[- ]have|bonus|preferred|idealerweise)", re.I)
@@ -764,28 +777,43 @@ def _hit_must(line, state, h):
     return not _NICE_POST.search(line) or bool(_MUST_W.search(_clause(line, h)))
 
 
+MAX_VAR = 16
+
+
+def to_catalog(r):
+    """KI-Begriff auf den Katalog abbilden (identisch im Browser: toCatalog): gleicher Begriff/Synonym, oder der Begriff
+    enthält genau einen Katalog-Begriff („Cloud-Technologien“ → Cloud). Dann gelten Name, Kategorie und Synonyme des Katalogs."""
+    if r["category"] == "language":
+        return r
+    forms = [r["term"]] + list(r.get("variants") or [])
+    cat = [{"term": t, "category": c, "variants": list(v)} for t, c, v in KNOWN]
+    hit = [k for k in cat if _keys(r) & _keys(k)][:1]
+    if not hit:
+        hit = [k for k in cat if any(len(f) >= 4 and any(_form_re(f, len(f) >= 6).search(x) for x in forms)
+                                     for f in [k["term"]] + k["variants"])]
+        if len(hit) != 1:
+            return r
+    k, vs = hit[0], []
+    for f in k["variants"] + forms:
+        if f.lower() != k["term"].lower() and f.lower() not in (v.lower() for v in vs):
+            vs.append(f)
+    return {**r, "term": k["term"], "category": k["category"], "variants": vs[:MAX_VAR]}
+
+
 def anchor_requirements(reqs, text, meta):
     """Nur Begriffe mit Beleg im Anzeigentext, bekannte Begriffe immer dabei, Must/Nice und Reihenfolge nach festen Regeln
     (identisch im Browser: anchorReqs). Gibt (Liste, {dropped, added}) zurück."""
     lines = _scan(text)
     title_l = (meta.get("title") or next((l for l in text.split("\n") if 5 < len(l) < 120), "")).lower()
     simple = analyze_simple(text, {"title": title_l})["requirements"]
-    catalog = [{"term": t, "variants": list(v)} for t, _, v in KNOWN]
     canon = []
-    for r in map(lambda x: canon_language(split_level(x)), reqs):     # Doppelte zusammenfassen, Schreibweisen als Varianten behalten
-        r = {**r, "variants": list(r.get("variants") or [])}
-        for k in catalog:                          # Schreibweisen aus dem Katalog ergänzen („Informatik“ ↔ „Computer Science“)
-            if _keys(r) & _keys(k):
-                for f in [k["term"]] + k["variants"]:
-                    if f.lower() != r["term"].lower() and f.lower() not in (v.lower() for v in r["variants"]):
-                        r["variants"].append(f)
-        r["variants"] = r["variants"][:8]
+    for r in map(lambda x: to_catalog(canon_language(split_level(x))), reqs):   # Doppelte zusammenfassen, Schreibweisen behalten
         q = next((q for q in canon if _keys(r) & _keys(q)), None)
         if q is None:
             canon.append({**r, "variants": list(r.get("variants") or [])})
             continue
         for f in [r["term"]] + list(r.get("variants") or []):
-            if f.lower() != q["term"].lower() and f.lower() not in (v.lower() for v in q["variants"]) and len(q["variants"]) < 8:
+            if f.lower() != q["term"].lower() and f.lower() not in (v.lower() for v in q["variants"]) and len(q["variants"]) < MAX_VAR:
                 q["variants"].append(f)
     reqs = canon
     extra = [r for r in simple if not any(_keys(r) & _keys(q) for q in reqs)]

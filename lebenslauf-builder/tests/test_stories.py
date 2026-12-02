@@ -650,13 +650,13 @@ def t22(b):
         ctx, pg, errs = open_app(b, base); import_seed(pg)
         g = pg.evaluate("calcATS().score")
         pg.click("#nb-job"); pg.fill("#jb-url", site.url("/job-static")); pg.click("#jb-analyze"); pg.wait_for_selector(".jb-title")
-        assert pg.inner_text(".jb-score b") == "52 %", pg.inner_text(".jb-score b")      # Abschluss 2/2·20 + Muss 0/3·45 + Sprachen 2/2·15 + Nice 5/6·20
-        assert pg.inner_text("#ats-sub") == f"Allgemein {g} % · Stelle 52 %"
-        assert pg.inner_text("#ats-badge") == f"{to_int(g * 0.4 + 52 * 0.6)}%"
+        assert pg.inner_text(".jb-score b") == "45 %", pg.inner_text(".jb-score b")      # Gewicht × min(1, Anzahl/3): Abschluss 2/2·13,3 + Muss 0/3·45 + Sprachen 2/2·10 + Nice 5/6·20
+        assert pg.inner_text("#ats-sub") == f"Allgemein {g} % · Stelle 45 %"
+        assert pg.inner_text("#ats-badge") == f"{to_int(g * 0.4 + 45 * 0.6)}%"
         assert "Kubernetes" in pg.inner_text(".jb-tips") and "Hebe deine Erfahrung" in pg.inner_text(".jb-tips")
         pg.click("#nb-skills"); pg.fill("#sk-name", "Kubernetes"); pg.click(".inline-editor .add-btn")
         pg.click("#nb-job")
-        assert pg.inner_text(".jb-score b") == "67 %", "Live-Update nach neuer Fähigkeit"            # Muss 1/3 → +15
+        assert pg.inner_text(".jb-score b") == "62 %", "Live-Update nach neuer Fähigkeit"            # Muss 1/3
         assert pg.locator(".chip.ok").count() == 10
         pg.click("text=Vollständige Analyse"); pg.wait_for_selector("#ats-modal", state="visible")
         assert "Passung zur Stelle" in pg.inner_text("#ats-job") and pg.locator("#ats-job .chip").count() == N_PLAIN
@@ -789,7 +789,7 @@ def t27(b):
         assert pa.evaluate("document.getElementById('ck-job').style.display") == "inline"
         poll(lambda: b"Werkstudent IT-Support" in http("GET", base + "/api/cv")[2])
         cb, pb, eb = open_app(b, base); pb.wait_for_selector(".cvh-name"); pb.click("#nb-job")           # zweites Gerät
-        pb.wait_for_selector(".jb-title"); assert pb.inner_text(".jb-score b") == "52 %"
+        pb.wait_for_selector(".jb-title"); assert pb.inner_text(".jb-score b") == "45 %"
         pa.reload(wait_until="domcontentloaded"); pa.wait_for_selector(".cvh-name"); pa.click("#nb-job"); pa.wait_for_selector(".jb-title")
         pa.click("#jb-remove"); assert pa.inner_text("#jb-remove") == "Sicher?" and pa.locator(".jb-title").count() == 1
         pa.click("#jb-remove"); assert pa.locator(".jb-title").count() == 0
@@ -940,7 +940,7 @@ def t32(b):
         pg.click("#nb-job"); assert "dein Key · Anthropic Claude · claude-sonnet-5-5" in pg.inner_text("#jb-ai-state")
         pg.fill("#jb-url", site.url("/job-static")); pg.click("#jb-analyze"); pg.wait_for_selector(".jb-title")
         assert mock.last["headers"]["x-api-key"] == UKEY and "Docker und Kubernetes" in mock.last_text
-        assert pg.inner_text(".jb-score b") == "52 %" and pg.inner_text("#ats-badge") == f"{to_int(g * 0.4 + 52 * 0.6)}%"
+        assert pg.inner_text(".jb-score b") == "45 %" and pg.inner_text("#ats-badge") == f"{to_int(g * 0.4 + 45 * 0.6)}%"
         assert "Einfache Analyse (ohne KI)" not in pg.inner_text(".jb-card")
         assert not errs, errs; ctx.close()
 
@@ -1139,7 +1139,7 @@ def t37(b):
         pg.fill("#jb-text", JOB_PLAIN); pg.fill("#jb-url", "https://jobs.example.com/123"); pg.click("#jb-analyze-text"); pg.wait_for_selector(".jb-title")
         assert mock.last_text.startswith("<stellenanzeige>") and "Docker und Kubernetes" in mock.last_text
         assert mock.last["body"]["system"] == json.loads(subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, r'%s'); import jobs, json; print(json.dumps(jobs.SYSTEM))" % ROOT], capture_output=True, text=True).stdout)
-        assert pg.inner_text(".jb-score b") == "52 %" and pg.inner_text("#ats-badge") == f"{to_int(g * 0.4 + 52 * 0.6)}%"
+        assert pg.inner_text(".jb-score b") == "45 %" and pg.inner_text("#ats-badge") == f"{to_int(g * 0.4 + 45 * 0.6)}%"
         assert pg.get_attribute(".jb-sub a", "href") == "https://jobs.example.com/123"
         with Server_pdf() as pdf:
             pg.set_input_files("#file-input", str(pdf)); pg.wait_for_selector("#imp-preview", timeout=60000)
@@ -1715,7 +1715,7 @@ def t53(b):
         assert pg.locator(".chip.ctx", has_text="IT-Support").count() == 1 and pg.locator(".chip", has_text="Python ⚠").count() == 1
         assert "1 Anforderung zusätzlich belegt, 1 Hinweis" in pg.inner_text("#jb-ctx-msg")
         before = pg.evaluate("jobMatch().score")
-        assert (before, pg.evaluate("jobMatch(true).score")) == (67, 52), "IT-Support (Muss) zählt zusätzlich: Muss-Skills 1/3 statt 0/3"
+        assert (before, pg.evaluate("jobMatch(true).score")) == (62, 45), "IT-Support (Muss) zählt zusätzlich: Muss-Skills 1/3 statt 0/3"
         pg.evaluate("() => { CV.experience[0].desc = 'Systemadministration'; persist(); }"); pg.click("#nb-skills"); pg.click("#nb-job")
         assert not pg.evaluate("jobMatch().items.find(i => i.term === 'IT-Support').found"), "Zitat nicht mehr im Lebenslauf → zählt nicht mehr"
         mock.mode = "busy"; pg.click("#jb-ctx"); pg.wait_for_selector("#jb-ctx-retry")
@@ -1797,6 +1797,38 @@ Dein Profil
         assert not hit("54 automatisierte User-Story-Tests", "CI/CD"), "User-Story-Tests allein sind kein CI/CD"
         assert hit("Pipeline mit GitHub Actions", "CI/CD") and hit("Continuous Integration mit Jenkins", "CI/CD")
         assert hit("OOP in Java", "Objektorientierte Programmierung") and hit("Erfahrung mit AI Agents", "KI-Agenten")
+        assert not errs, errs; ctx.close()
+
+
+@story("US-56", "Stabile Quote bei wechselnder KI-Einordnung: Katalog entscheidet Kategorie, Oberbegriffe zählen, kleine Bereiche wiegen weniger")
+def t56(b):
+    sys.path.insert(0, str(ROOT)); import jobs
+    E = json.loads((ROOT / "tests" / "fixtures" / "eval" / "eval.json").read_text(encoding="utf-8"))
+    ad, cv = E["ads"]["devops-werkstudent"], E["cvs"]["devops-mittel"]
+    for t, cat, want in (("Cloud-Technologien", "skill", ("Cloud", "domain")), ("Immatrikulierter IT-Student", "degree", ("Informatik", "degree")),
+                         ("Erfahrung im Bereich DevOps", "soft", ("DevOps", "skill")), ("CI/CD-Pipelines", "skill", ("CI/CD", "tool"))):
+        r = jobs.to_catalog(jobs.clean_analysis({"requirements": [{"term": t, "category": cat}]})["requirements"][0])
+        assert (r["term"], r["category"]) == want, (t, r)
+    ci = jobs.to_catalog(jobs.clean_analysis({"requirements": [{"term": "CI/CD", "category": "tool", "variants": [f"V{i}" for i in range(8)]}]})["requirements"][0])
+    assert "GitHub Actions" in ci["variants"], "Katalog-Synonyme werden nicht mehr abgeschnitten"
+    with Pages() as pages:
+        ctx, pg, errs = open_web(b, pages)
+        for v in E["variants"]["devops-werkstudent"]:
+            raw = jobs.clean_analysis({"requirements": v})["requirements"]
+            assert pg.evaluate("([r, t]) => anchorReqs(r, t, {}).requirements", [raw, ad]) == jobs.anchor_requirements(raw, ad, {})[0]
+        scores = []
+        for v in E["variants"]["devops-werkstudent"]:                    # die drei Läufe aus dem Praxistest (vorher 62 / 78 / 27 %)
+            reqs = jobs.anchor_requirements(jobs.clean_analysis({"requirements": v})["requirements"], ad, {})[0]
+            scores.append(pg.evaluate("([c, r]) => { CV = normalizeCV(c); CV.job = { title: 'x', requirements: r }; return jobMatch().score; }", [cv, reqs]))
+        assert max(scores) - min(scores) <= 3, scores
+        items = {i["term"]: i for i in pg.evaluate("jobMatch().items")}
+        assert items["Containerisierung"]["found"] and items["Containerisierung"]["via"] == "Docker", "Docker erfüllt Containerisierung"
+        assert items["CI/CD"]["found"], "GitHub Actions erfüllt CI/CD"
+        assert not items["Cloud"]["found"] and not items["DevOps"]["found"]
+        w = pg.evaluate("""() => { CV.job = { title: 'x', requirements: [{ term: 'Rust', variants: [], category: 'skill', importance: 'must' },
+            { term: 'Deutsch', variants: [], category: 'language', importance: 'must' }, { term: 'Englisch', variants: [], category: 'language', importance: 'must' }] };
+            return jobMatch().buckets.find(b => b.key === 'must').weight; }""")
+        assert w == 15, "Ein einzelner Muss-Begriff bekommt nur ein Drittel des Bereichsgewichts"
         assert not errs, errs; ctx.close()
 
 

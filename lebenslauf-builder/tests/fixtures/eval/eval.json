@@ -2,7 +2,8 @@
  "ads": {
   "data-ai-werkstudent": "Working Student Data & AI (d/f/m)\nYour tasks\n• Build data pipelines with Python and SQL\n• Prototype AI agents and automate reporting\n• Present results in workshops\nYour profile\n• Enrolled student in Computer Science, Data Science, Business Informatics, Mathematics or a comparable degree program\n• Good knowledge of Python (preferably Pandas or PySpark)\n• Fluent English, German is a plus\n• Experience with Git and Docker\n• Knowledge of Google Cloud, Power BI or Tableau is a plus\nSoft Skills:\n• Curious, structured, data quality mindset\nWhat we offer\nFlexible hours, mentoring and a modern office.",
   "it-support-de": "Werkstudent IT-Support (m/w/d)\nDeine Aufgaben\n• 1st und 2nd Level Support für Windows und Linux\n• Pflege von Active Directory und Microsoft 365\n• Automatisierung mit PowerShell\nDein Profil\n• Laufendes Studium der Informatik, Wirtschaftsinformatik oder Elektrotechnik\n• Erfahrung mit Windows-Clients und Netzwerken (TCP/IP, DNS)\n• Sehr gute Deutsch- und Englischkenntnisse\n• Kenntnisse in ITIL sind von Vorteil\nDas bringst du mit\n• Teamfähigkeit und Kundenorientierung\nWir bieten\nHomeoffice und ein junges Team.",
-  "backend-junior": "Junior Backend Developer (m/w/d)\nDein Profil\n• Abgeschlossenes Studium der Informatik oder Ausbildung als Fachinformatiker\n• Fundierte Kenntnisse in Java und Spring Boot\n• Erfahrung mit PostgreSQL und REST-APIs\n• Docker und Kubernetes von Vorteil\n• Deutsch C1 und gute Englischkenntnisse\nDeine Aufgaben\n• Entwicklung von Microservices\n• Code Reviews und Testing"
+  "backend-junior": "Junior Backend Developer (m/w/d)\nDein Profil\n• Abgeschlossenes Studium der Informatik oder Ausbildung als Fachinformatiker\n• Fundierte Kenntnisse in Java und Spring Boot\n• Erfahrung mit PostgreSQL und REST-APIs\n• Docker und Kubernetes von Vorteil\n• Deutsch C1 und gute Englischkenntnisse\nDeine Aufgaben\n• Entwicklung von Microservices\n• Code Reviews und Testing",
+  "devops-werkstudent": "IT Werkstudent*in DevOps / Cloud (m/w/d)\nDeine Aufgaben\n• Mitarbeit an unserer Cloud-Plattform und an CI/CD-Pipelines\n• Automatisierung wiederkehrender Abläufe\nDein Profil\n• Du bist immatrikulierte IT-Studentin bzw. immatrikulierter IT-Student\n• Du hast bereits neben und während dem Studium Erfahrung im Bereich DevOps sammeln können\n• Begeisterung für Cloud-Technologien, Containerisierung, Automatisierung, CI/CD und Künstliche Intelligenz\n• Fließende Deutsch- und Englischkenntnisse\n• Analytische Denkweise und Selbstständigkeit\nWir bieten\nFlexible Arbeitszeiten und ein modernes Büro."
  },
  "variants": {
   "data-ai-werkstudent": [
@@ -660,6 +661,212 @@
      "variants": []
     }
    ]
+  ],
+  "devops-werkstudent": [
+   [
+    {
+     "term": "Deutsch C1",
+     "category": "language",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Englisch C1",
+     "category": "language",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Automatisierung",
+     "category": "domain",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "CI/CD",
+     "category": "tool",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Containerisierung",
+     "category": "skill",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "IT-Studium",
+     "category": "domain",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Cloud-Technologien",
+     "category": "skill",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Künstliche Intelligenz",
+     "category": "domain",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "DevOps",
+     "category": "soft",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Analytische Denkweise",
+     "category": "soft",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Selbstständigkeit",
+     "category": "soft",
+     "importance": "nice",
+     "variants": []
+    }
+   ],
+   [
+    {
+     "term": "Deutsch",
+     "category": "language",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Englisch",
+     "category": "language",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Immatrikulierter IT-Student",
+     "category": "degree",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "IT",
+     "category": "degree",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Automatisierung",
+     "category": "domain",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "CI/CD",
+     "category": "tool",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Containerisierung",
+     "category": "skill",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Cloud-Technologien",
+     "category": "skill",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Künstliche Intelligenz",
+     "category": "domain",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "DevOps",
+     "category": "soft",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "analytische Denkweise",
+     "category": "soft",
+     "importance": "nice",
+     "variants": []
+    }
+   ],
+   [
+    {
+     "term": "Deutsch",
+     "category": "language",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Englisch",
+     "category": "language",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "DevOps",
+     "category": "skill",
+     "importance": "must",
+     "variants": []
+    },
+    {
+     "term": "Automatisierung",
+     "category": "domain",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "CI/CD",
+     "category": "tool",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Containerisierung",
+     "category": "skill",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "IT-Studium",
+     "category": "degree",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Cloud-Technologien",
+     "category": "skill",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Künstliche Intelligenz",
+     "category": "domain",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Analytisches Denken",
+     "category": "soft",
+     "importance": "nice",
+     "variants": []
+    },
+    {
+     "term": "Teamfähigkeit",
+     "category": "soft",
+     "importance": "nice",
+     "variants": []
+    }
+   ]
   ]
  },
  "cvs": {
@@ -871,6 +1078,81 @@
    "hobbies": {
     "text": ""
    }
+  },
+  "devops-mittel": {
+   "personal": {
+    "name": "Beispiel Person",
+    "title": "Student Computer Science",
+    "email": "",
+    "phone": "",
+    "location": "",
+    "linkedin": "",
+    "website": "",
+    "photo": ""
+   },
+   "summary": {
+    "text": "Informatikstudent mit Praxiserfahrung als IT-Werkstudent in Support, Systemadministration und Skript-Automatisierung. Erfahrung mit Python und KI-Anwendungen."
+   },
+   "experience": [
+    {
+     "jobtitle": "Werkstudent",
+     "company": "Beispiel GmbH",
+     "location": "",
+     "start": "2025",
+     "end": "Heute",
+     "desc": "- Datenpipelines mit Python und SQL\n- Workshops zu Ergebnissen"
+    }
+   ],
+   "education": [
+    {
+     "degree": "B.Sc. Computer Science",
+     "school": "Beispiel-Universität",
+     "location": "",
+     "start": "2023",
+     "end": "heute",
+     "grade": "",
+     "desc": ""
+    }
+   ],
+   "skills": [
+    {
+     "name": "Python",
+     "level": 4
+    },
+    {
+     "name": "Scripting (Bash, PowerShell)",
+     "level": 3
+    },
+    {
+     "name": "Netzwerke, Linux, Windows",
+     "level": 4
+    }
+   ],
+   "languages": [
+    {
+     "name": "Deutsch",
+     "level": "Muttersprache"
+    },
+    {
+     "name": "Englisch",
+     "level": "C2"
+    }
+   ],
+   "projects": [
+    {
+     "name": "KI-gestützte Web-App",
+     "tech": "Python, JavaScript, Docker, GitHub Actions",
+     "url": "",
+     "start": "2026",
+     "end": "",
+     "desc": "- Automatisierte Tests und Veröffentlichung"
+    }
+   ],
+   "certifications": [],
+   "references": [],
+   "hobbies": {
+    "text": ""
+   }
   }
  },
  "expect": {
@@ -891,7 +1173,7 @@
    55
   ],
   "it-mittel|it-support-de": [
-   45,
+   38,
    80
   ],
   "it-mittel|backend-junior": [
@@ -909,11 +1191,40 @@
   "fremd-schwach|backend-junior": [
    0,
    30
+  ],
+  "data-stark|devops-werkstudent": [
+   35,
+   70
+  ],
+  "it-mittel|devops-werkstudent": [
+   5,
+   40
+  ],
+  "fremd-schwach|devops-werkstudent": [
+   0,
+   25
+  ],
+  "devops-mittel|data-ai-werkstudent": [
+   50,
+   85
+  ],
+  "devops-mittel|it-support-de": [
+   35,
+   70
+  ],
+  "devops-mittel|backend-junior": [
+   10,
+   45
+  ],
+  "devops-mittel|devops-werkstudent": [
+   60,
+   90
   ]
  },
  "maxSpread": 6,
  "notes": {
   "data-stark|it-support-de": "Nach Prüfung angepasst (vorher 20-55): Der Data-Lebenslauf enthält keinen IT-Support-Begriff, nur die Sprachen passen.",
-  "it-mittel|it-support-de": "Nach Prüfung angepasst (vorher 55-85): Englisch B2 erfüllt das geforderte C1 nicht, DNS/TCP-IP/Netzwerke fehlen."
+  "it-mittel|it-support-de": "Zweimal angepasst (55-85 → 45-80 → 38-80): B2 statt C1 Englisch, DNS/TCP-IP/Netzwerke fehlen; seit der Gewichtung nach Anzahl 44-46 %.",
+  "devops-*": "DevOps-Fall nach dem Praxistest vom 02.12. (vorher 62/78/27 %). Bereiche für den Lebenslauf devops-mittel nach der Messung festgelegt; entscheidend ist die Schwankung."
  }
 }

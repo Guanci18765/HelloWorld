@@ -76,7 +76,7 @@ Unter **KI & Import** den Key eintragen und „Speichern & testen“ klicken.
 
 ## Stellenanzeige analysieren
 Unter **Stellenanzeige** den Link oder Text einfügen. Die KI liest die Anforderungen heraus, die App gleicht sie mit deinem Lebenslauf ab: grün = vorhanden, rot = fehlt.
-- **Wie die Quote entsteht:** wie bei echten ATS-Systemen pro Bereich mit festen Gewichten: Abschluss 20 %, Muss-Skills 45 %, Sprachen 15 %, Wünschenswert 20 %. Alternative Studienrichtungen zählen als eine Anforderung, eine davon reicht.
+- **Wie die Quote entsteht:** wie bei echten ATS-Systemen pro Bereich mit festen Gewichten: Abschluss 20 %, Muss-Skills 45 %, Sprachen 15 %, Wünschenswert 20 %. Alternative Studienrichtungen zählen als eine Anforderung, eine davon reicht. Ein Bereich mit weniger als 3 Anforderungen zählt anteilig weniger. Werkzeuge erfüllen ihren Oberbegriff (z. B. Docker → Containerisierung).
 - Stabiler Score: Die KI schlägt Begriffe nur vor. Gezählt wird nur, was wirklich in der Anzeige steht, und ob etwas Pflicht oder „nice to have“ ist, entscheiden feste Regeln. Dieselbe Anzeige ergibt so denselben Score.
 - Nochmal analysieren lohnt sich: Weicht das Ergebnis stark vom vorherigen ab, prüft die KI nur die abweichenden Punkte gezielt am Anzeigentext nach und korrigiert sie.
 - **Kontextabgleich:** Nach der Analyse prüft die KI zusätzlich, ob dein Lebenslauf Anforderungen sinngemäß belegt (z. B. „1st Level Support“ für „IT-Support“). Ein Treffer zählt nur, wenn die KI die passende Stelle aus deinem Lebenslauf zitiert.
