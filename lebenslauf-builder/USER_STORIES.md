@@ -305,5 +305,13 @@ Als Bewerber:in im IT-Bereich möchte ich, dass gängige Fachbegriffe und ihre S
 - Neu oder erweitert: CI/CD (Continuous Integration/Delivery, GitHub Actions, GitLab CI, Jenkins-Pipelines …), Testautomatisierung (Unit-, Integrations-, End-to-End-, Akzeptanz- und User-Story-Tests), Infrastructure as Code, Helm, Argo CD, Prometheus, Grafana, Monitoring, SRE, OOP, Design Patterns, Clean Code, Code Reviews, TDD, UML, Versionskontrolle, Software-Architektur, Datenstrukturen, Algorithmen, Requirements Engineering, Projektmanagement, Prompt Engineering, KI-Agenten, RAG, LangChain, LangGraph.
 - Synonyme sind fachlich korrekt: User-Story-Tests zählen als Testautomatisierung, aber nicht als CI/CD.
 
+**US-56 Stabile Quote bei wechselnder KI-Einordnung**
+Als Bewerber:in möchte ich, dass dieselbe Anzeige nicht 62 %, 78 % und 27 % ergibt, nur weil die KI Begriffe anders einordnet.
+- Der Katalog entscheidet über Name und Kategorie: „DevOps“ ist immer ein Skill. KI-Begriffe, die genau einen Katalog-Begriff enthalten („Cloud-Technologien“, „Immatrikulierter IT-Student“, „Erfahrung im Bereich DevOps“), werden auf diesen abgebildet.
+- Katalog-Synonyme haben Vorrang und werden nicht mehr abgeschnitten (bis 16 Schreibweisen), „GitHub Actions“ erfüllt also CI/CD.
+- Oberbegriffe zählen beim Abgleich mit dem Lebenslauf: Docker/Kubernetes erfüllen Containerisierung, AWS/Azure/GCP Cloud, Git Versionskontrolle, SQL-Datenbanken Datenbanken, Terraform/Ansible IaC.
+- Ein Bereich bekommt sein volles Gewicht erst ab 3 Anforderungen. So kann ein einzelner Begriff nicht 45 % der Quote bestimmen.
+- Testfall aus dem Praxistest in der Testsammlung: Die drei KI-Antworten ergeben jetzt dieselbe Quote (Schwankung ≤ 3 Punkte).
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.
