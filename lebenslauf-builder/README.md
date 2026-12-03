@@ -74,6 +74,9 @@ Unter **KI & Import** den Key eintragen und „Speichern & testen“ klicken.
 - Im Heimnetz den Key nur im eigenen WLAN nutzen, nicht in fremden Netzen.
 - **„KI-Anbieter überlastet“ (HTTP 503):** Das liegt am Anbieter, nicht an deinem Key. Die App versucht es automatisch erneut. Klappt es nicht, „Erneut versuchen“ tippen oder später nochmal. Bei Gemini hilft oft ein kleineres Modell (z. B. eine „flash-lite“-Variante).
 
+## Rechtschreibung prüfen
+Unter **KI & Import → Rechtschreibung prüfen** liest die KI deinen Lebenslauf (ohne Name, Kontaktdaten und Foto) und schlägt Korrekturen vor. Du übernimmst oder ignorierst jeden Vorschlag einzeln, geändert wird nichts automatisch.
+
 ## Stellenanzeige analysieren
 Unter **Stellenanzeige** den Link oder Text einfügen. Die KI liest die Anforderungen heraus, die App gleicht sie mit deinem Lebenslauf ab: grün = vorhanden, rot = fehlt.
 - **Wie die Quote entsteht:** wie bei echten ATS-Systemen pro Bereich mit festen Gewichten: Abschluss 20 %, Muss-Skills 45 %, Sprachen 15 %, Wünschenswert 20 %. Alternative Studienrichtungen zählen als eine Anforderung, eine davon reicht. Ein Bereich mit weniger als 3 Anforderungen zählt anteilig weniger. Werkzeuge erfüllen ihren Oberbegriff (z. B. Docker → Containerisierung).
