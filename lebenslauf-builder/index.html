@@ -373,6 +373,10 @@ html, body { height: 100%; overflow: hidden; font-family: -apple-system, BlinkMa
 .msg.ok { background: var(--success-bg); color: var(--success); }
 .msg.info { background: var(--accent-bg); color: var(--accent-text); }
 .chip.ctx { border-style: dashed; }
+@media (min-width: 901px) and (max-width: 1200px) { .preview-bar .lbl { display: none; } }   /* Platz für die Pfeile */
+.hist-btn { padding: 6px 8px; min-width: 34px; justify-content: center; }
+.hist-btn:disabled { opacity: .35; cursor: default; }
+.no-icons .hist-btn::after { content: attr(data-fb); font-size: 15px; line-height: 1; }
 .sp-item { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-top: 8px; font-size: 13px; }
 .sp-item s { color: var(--danger); }
 .chip.grp small { font-weight: 400; opacity: .75; }
@@ -792,12 +796,14 @@ body .mobile-bar button.on i { background: var(--accent-bg); }
   <div class="preview-panel">
     <div class="preview-bar">
       <h3>Vorschau</h3>
+      <button class="tb-btn hist-btn" id="undo-btn" data-fb="↶" onclick="undo()" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" disabled><i class="ti ti-arrow-back-up"></i></button>
+      <button class="tb-btn hist-btn" id="redo-btn" data-fb="↷" onclick="redo()" title="Wiederholen (Strg+Y)" aria-label="Wiederholen" disabled><i class="ti ti-arrow-forward-up"></i></button>
       <button class="page-badge ok" id="page-count" onclick="nav('design')">1 Seite</button>
       <span id="sync-state" style="font-size:11px;color:var(--text3);white-space:nowrap"></span>
       <button class="tb-btn" onclick="showATS()"><i class="ti ti-chart-bar"></i> ATS-Check</button>
       <button class="tb-btn" onclick="saveJSON()"><i class="ti ti-download"></i> Speichern</button>
-      <button class="tb-btn" onclick="loadJSON()" title="Lebenslauf laden: JSON-Sicherung oder altes PDF (per KI)"><i class="ti ti-upload"></i> Laden</button>
-      <button class="tb-btn" id="reset-btn" onclick="resetCV()"><i class="ti ti-restore"></i> Zurücksetzen</button>
+      <button class="tb-btn" onclick="loadJSON()" title="Lebenslauf laden: JSON-Sicherung oder altes PDF (per KI)"><i class="ti ti-upload"></i> <span class="lbl">Laden</span></button>
+      <button class="tb-btn" id="reset-btn" onclick="resetCV()" title="Zurücksetzen"><i class="ti ti-restore"></i> <span class="lbl">Zurücksetzen</span></button>
       <button class="tb-btn primary" id="pdf-btn" onclick="downloadPDF()"><i class="ti ti-file-download"></i> PDF</button>
     </div>
     <div class="preview-scroll">
@@ -892,8 +898,75 @@ const DEFAULT_CV = {
 };
 const STORE_KEY = 'cv-builder-v2';
 function loadSaved() { try { const r = localStorage.getItem(STORE_KEY); return r ? JSON.parse(r) : null; } catch (e) { return null; } }
-function persist() { try { localStorage.setItem(STORE_KEY, JSON.stringify(CV)); } catch (e) {} pushServer(); }
+function persist() { try { localStorage.setItem(STORE_KEY, JSON.stringify(CV)); } catch (e) {} pushServer(); histRecord(); }
 let CV = loadSaved() || JSON.parse(JSON.stringify(DEFAULT_CV));
+
+// ══ VERLAUF: Rückgängig / Wiederholen für den ganzen Lebenslauf (Buttons, Strg+Z / Strg+Y), bleibt nach Neuladen erhalten ══
+const HIST_KEY = STORE_KEY + '-history', HIST_MAX = 50, HIST_KEEP = 20, HIST_MERGE_MS = 1000, SAME_PHOTO = '\u0000same';
+let HIST = { undo: [], redo: [], cur: null, t: 0, keys: '', restoring: false }, histTimer = null;
+function histChanged(prevJson) {                 // welche Bereiche haben sich geändert (z. B. "design")
+  try { const p = JSON.parse(prevJson); return Object.keys({ ...p, ...CV }).filter(k => JSON.stringify(p[k]) !== JSON.stringify(CV[k])).sort().join(','); }
+  catch (e) { return '*'; }
+}
+function histRecord() {
+  const now = JSON.stringify(CV);
+  if (HIST.cur === null || now === HIST.cur) { HIST.cur = now; return; }
+  if (!HIST.restoring) {
+    // schnelle Folgeänderungen am selben Bereich (z. B. Regler ziehen) werden zu einem Schritt zusammengefasst
+    const keys = histChanged(HIST.cur);
+    if (!HIST.undo.length || Date.now() - HIST.t > HIST_MERGE_MS || keys !== HIST.keys) { HIST.undo.push(HIST.cur); if (HIST.undo.length > HIST_MAX) HIST.undo.shift(); }
+    HIST.redo = []; HIST.t = Date.now(); HIST.keys = keys;
+  }
+  HIST.cur = now; histButtons();
+  clearTimeout(histTimer); histTimer = setTimeout(histSave, 600);
+}
+function histStrip(json, photo) {                // Foto nicht in jedem Schritt speichern, wenn es gleich geblieben ist
+  try { const o = JSON.parse(json); if (photo && o.personal && o.personal.photo === photo) o.personal.photo = SAME_PHOTO; return JSON.stringify(o); } catch (e) { return json; }
+}
+function histUnstrip(json, photo) {
+  try { const o = JSON.parse(json); if (o.personal && o.personal.photo === SAME_PHOTO) o.personal.photo = photo || ''; return JSON.stringify(o); } catch (e) { return json; }
+}
+function histSave() {
+  const photo = CV.personal.photo || '';
+  let keep = HIST_KEEP;
+  while (keep >= 0) {
+    try {
+      localStorage.setItem(HIST_KEY, JSON.stringify({ cur: histStrip(HIST.cur, photo), undo: HIST.undo.slice(-keep).map(j => histStrip(j, photo)),
+        redo: HIST.redo.slice(-keep).map(j => histStrip(j, photo)) }));
+      return;
+    } catch (e) { keep = keep ? Math.floor(keep / 2) : -1; }   // Speicher voll: weniger Schritte behalten
+  }
+}
+function histLoad() {
+  try {
+    const h = JSON.parse(localStorage.getItem(HIST_KEY) || 'null'), photo = CV.personal.photo || '', now = JSON.stringify(CV);
+    if (!h || histUnstrip(h.cur, photo) !== now) return;     // gehört nicht zum aktuellen Stand: verwerfen
+    HIST = { undo: arr(h.undo).map(j => histUnstrip(j, photo)), redo: arr(h.redo).map(j => histUnstrip(j, photo)), cur: now, t: 0, keys: '', restoring: false };
+  } catch (e) {}
+  histButtons();
+}
+function histReset() { HIST = { undo: [], redo: [], cur: null, t: 0, keys: '', restoring: false }; try { localStorage.removeItem(HIST_KEY); } catch (e) {} histButtons(); }
+function histApply(json) {
+  HIST.restoring = true;
+  try { CV = normalizeCV(JSON.parse(json)); } catch (e) { HIST.restoring = false; return; }
+  editingEntry = null;
+  renderEditor(); renderCV(); updateATS(); restoreChecks();
+  HIST.restoring = false; histButtons(); histSave();
+}
+function undo() { if (!HIST.undo.length) return; HIST.keys = ''; HIST.redo.push(HIST.cur); histApply(HIST.undo.pop()); setSync('Rückgängig gemacht'); }
+function redo() { if (!HIST.redo.length) return; HIST.keys = ''; HIST.undo.push(HIST.cur); histApply(HIST.redo.pop()); setSync('Wiederhergestellt'); }
+function histButtons() {
+  const u = document.getElementById('undo-btn'), r = document.getElementById('redo-btn');
+  if (u) u.disabled = !HIST.undo.length;
+  if (r) r.disabled = !HIST.redo.length;
+}
+document.addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const t = e.target, k = (e.key || '').toLowerCase();
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;   // im Feld: Strg+Z des Browsers
+  if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+  else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); redo(); }
+});
 
 let currentNav = 'personal';
 let editingEntry = null; // {key, idx} or null
@@ -1679,7 +1752,7 @@ function restoreChecks() {
 let resetArmed = false;
 function resetCV() {
   const b = document.getElementById('reset-btn');
-  const label = '<i class="ti ti-restore"></i> Zurücksetzen';
+  const label = '<i class="ti ti-restore"></i> <span class="lbl">Zurücksetzen</span>';
   if (!resetArmed) {
     resetArmed = true; b.textContent = 'Sicher?';
     setTimeout(() => { resetArmed = false; b.innerHTML = label; }, 3000);
@@ -2869,7 +2942,7 @@ async function serverLoad() {
     let d = null;
     if (r.status === 200) d = await r.json();
     syncOn = true; setSync('Sync ✓');
-    if (!isBlankCV(d)) { CV = d; renderEditor(); renderCV(); updateATS(); restoreChecks(); }
+    if (!isBlankCV(d) && JSON.stringify(d) !== JSON.stringify(CV)) { histReset(); CV = d; renderEditor(); renderCV(); updateATS(); restoreChecks(); }
     else if (!isBlankCV(CV)) pushServer();   // Server leer, lokal vorhanden: hochladen statt überschreiben
   } catch (e) {}
 }
@@ -2903,6 +2976,7 @@ async function downloadPDF() {
 }
 
 // ══ INIT ══
+histLoad();
 renderEditor();
 renderCV();
 updateATS();

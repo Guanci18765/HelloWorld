@@ -1387,7 +1387,7 @@ def t45(b):
             for btn in pg.locator(".preview-bar .tb-btn, #page-count").all():
                 bb = btn.bounding_box()
                 lines = btn.evaluate("e => { const r = document.createRange(); r.selectNodeContents(e); return new Set([...r.getClientRects()].filter(x => x.width > 4).map(x => Math.round(x.top))).size; }")
-                assert lines == 1, (w, btn.inner_text(), "Button bricht um")
+                assert lines <= 1, (w, btn.inner_text(), "Button bricht um")
                 assert bb["x"] >= bar["x"] - 1 and bb["x"] + bb["width"] <= bar["x"] + bar["width"] + 1, (w, btn.inner_text(), "Button abgeschnitten")
             assert pg.evaluate("getComputedStyle(document.body).fontFamily").startswith('"Plus Jakarta Sans"')
             ctx.close()
@@ -1879,6 +1879,45 @@ def t57(b):
         assert pg.evaluate("CV.skills.some(s => s.name === 'Technisches Verständnis')"), "Korrektur ist gespeichert"
         mock.mode = "busy"; pg.click("#nb-ai"); pg.click("#sp-run"); pg.wait_for_selector("#sp-retry")
         assert not errs, errs; ctx.close()
+
+
+@story("US-58", "Rückgängig und Wiederholen für den ganzen Lebenslauf: Pfeile, Strg+Z/Strg+Y, auch nach Neuladen und in der Einzeldatei")
+def t58(b):
+    def check(pg):
+        pg.set_input_files("#file-input", str(SEED)); pg.wait_for_selector(".cvh-name")
+        name = pg.inner_text(".cvh-name"); n_exp = pg.evaluate("CV.experience.length")
+        assert not pg.is_disabled("#undo-btn") and pg.is_disabled("#redo-btn"), "Laden ist ein rückgängig machbarer Schritt"
+        pg.click("#nb-personal"); pg.fill("#pf-name", "Erika Neu"); pg.click(".save-btn")
+        assert pg.inner_text(".cvh-name") == "Erika Neu"
+        pg.click("#undo-btn"); assert pg.inner_text(".cvh-name") == name, "Pfeil zurück stellt den Namen wieder her"
+        assert not pg.is_disabled("#redo-btn")
+        pg.click("#redo-btn"); assert pg.inner_text(".cvh-name") == "Erika Neu", "Pfeil vor wiederholt"
+        pg.evaluate("() => { CV.experience.splice(0, 1); renderCV(); }")              # Eintrag gelöscht (direkt danach: eigener Schritt)
+        assert pg.evaluate("CV.experience.length") == n_exp - 1
+        pg.locator("body").click(position={"x": 5, "y": 5}); pg.keyboard.press("Control+z")
+        assert pg.evaluate("CV.experience.length") == n_exp, "Strg+Z holt den gelöschten Eintrag zurück"
+        pg.keyboard.press("Control+y"); assert pg.evaluate("CV.experience.length") == n_exp - 1, "Strg+Y wiederholt"
+        pg.keyboard.press("Control+z")
+        pg.click("#nb-personal"); pg.focus("#pf-name"); pg.keyboard.press("Control+z")
+        assert pg.evaluate("CV.experience.length") == n_exp, "Strg+Z im Eingabefeld bleibt beim Browser"
+        before = pg.evaluate("HIST.undo.length")
+        pg.evaluate("() => { for (let i = 0; i < 5; i++) { CV.design.scale = 95 + i; renderCV(); } }")   # Regler ziehen
+        assert pg.evaluate("HIST.undo.length") == before + 1, "Schnelle Folgeänderungen = ein Schritt"
+        photo = pg.evaluate("CV.personal.photo")
+        pg.wait_for_timeout(800); pg.reload(); pg.wait_for_selector(".cvh-name")
+        assert not pg.is_disabled("#undo-btn"), "Verlauf bleibt nach Neuladen erhalten"
+        pg.click("#undo-btn"); assert pg.evaluate("CV.design.scale") != 99 and pg.evaluate("CV.personal.photo") == photo, "Foto bleibt erhalten"
+    with Pages() as pages:
+        ctx, pg, errs = open_web(b, pages); check(pg)
+        assert not errs, errs; ctx.close()
+        ctx, pg, errs = open_web(b, pages, 390, 844, mobile=True)
+        pg.tap('.mobile-bar [data-v="prev"]'); assert pg.is_visible("#undo-btn") and no_hscroll(pg), "Pfeile passen aufs Handy"
+        ctx.close()
+    ctx = b.new_context(viewport={"width": 1280, "height": 900}); errs = []
+    ctx.route("**/tabler-icons.min.css", lambda r: r.abort())
+    pg = ctx.new_page(); pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.goto((ROOT / "Lebenslauf-Builder.html").as_uri()); pg.wait_for_selector("#undo-btn")   # heruntergeladene Einzeldatei
+    check(pg); assert not errs, errs; ctx.close()
 
 
 # ───────── Runner ─────────

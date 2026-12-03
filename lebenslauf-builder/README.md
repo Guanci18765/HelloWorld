@@ -74,6 +74,9 @@ Unter **KI & Import** den Key eintragen und „Speichern & testen“ klicken.
 - Im Heimnetz den Key nur im eigenen WLAN nutzen, nicht in fremden Netzen.
 - **„KI-Anbieter überlastet“ (HTTP 503):** Das liegt am Anbieter, nicht an deinem Key. Die App versucht es automatisch erneut. Klappt es nicht, „Erneut versuchen“ tippen oder später nochmal. Bei Gemini hilft oft ein kleineres Modell (z. B. eine „flash-lite“-Variante).
 
+## Rückgängig und Wiederholen
+Mit den Pfeilen ↶ ↷ über der Vorschau oder mit **Strg+Z** / **Strg+Y** nimmst du Änderungen zurück, z. B. einen gelöschten Eintrag. Bis zu 50 Schritte, auch nach dem Neuladen. Im Textfeld macht Strg+Z wie gewohnt nur die Eingabe rückgängig.
+
 ## Rechtschreibung prüfen
 Unter **KI & Import → Rechtschreibung prüfen** liest die KI deinen Lebenslauf (ohne Name, Kontaktdaten und Foto) und schlägt Korrekturen vor. Du übernimmst oder ignorierst jeden Vorschlag einzeln, geändert wird nichts automatisch.
 
