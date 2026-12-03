@@ -328,5 +328,11 @@ Als Bewerber:in möchte ich eine Änderung zurücknehmen können, wenn ich mich 
 - Schnelle Folgeänderungen am selben Bereich (z. B. Regler ziehen) zählen als ein Schritt. Bis zu 50 Schritte.
 - Der Verlauf bleibt nach Neuladen erhalten (lokal im Browser, Foto nur einmal gespeichert). Funktioniert gleich im Link, in der heruntergeladenen Einzeldatei und in Docker.
 
+**US-59 Seitenränder und freie Größen**
+Als Bewerber:in möchte ich das Layout selbst bestimmen, z. B. den unteren Rand etwas kleiner machen, statt dass der Lebenslauf wegen weniger Millimeter auf Seite 2 rutscht.
+- Design & Layout → Seitenränder: oben, unten und links/rechts von 0 bis 40 mm, „Ränder auf Standard“ setzt zurück. Vorschau, Seitenzähler und PDF halten dieselben Ränder ein.
+- Gesamtgröße 50–150 % per Regler oder Zahl, Abschnittsgrößen 50–150 %, Schriftgröße von Profil und Interessen 6–20 px.
+- „Auf 1 Seite einpassen“ verkleinert zuerst nur den unteren Rand (bis 8 mm, Text bleibt gleich), dann Größe und Abstände (nicht unter 85 %), zuletzt beides mit 8 mm Rand.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.

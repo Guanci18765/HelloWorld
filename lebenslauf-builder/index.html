@@ -374,6 +374,7 @@ html, body { height: 100%; overflow: hidden; font-family: -apple-system, BlinkMa
 .msg.info { background: var(--accent-bg); color: var(--accent-text); }
 .chip.ctx { border-style: dashed; }
 @media (min-width: 901px) and (max-width: 1200px) { .preview-bar .lbl { display: none; } }   /* Platz für die Pfeile */
+.num-in { width: 64px; padding: 4px 6px; text-align: right; }
 .hist-btn { padding: 6px 8px; min-width: 34px; justify-content: center; }
 .hist-btn:disabled { opacity: .35; cursor: default; }
 .no-icons .hist-btn::after { content: attr(data-fb); font-size: 15px; line-height: 1; }
@@ -636,14 +637,15 @@ body .mobile-bar button.on i { background: var(--accent-bg); }
   .preview-scroll { padding: 0; display: block; overflow: visible; }
   #cv-page { box-shadow: none; width: 210mm; min-height: 0; font-size: calc(14px * var(--cv-scale, 1)); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   #cv-page .pg-guide, .page-badge { display: none !important; }
-  #cv-page { padding-top: max(0px, calc(var(--pt) - 12mm)); }
+  #cv-page { padding-top: max(0px, calc(var(--pt) - var(--m-top, 12mm))); }
   #cv-page .pg-tbl { display: table; width: 100%; border-collapse: collapse; }
   #cv-page .pg-tbl > thead { display: table-header-group; }
   #cv-page .pg-tbl > tbody { display: table-row-group; }
   #cv-page .pg-tbl > tfoot { display: table-footer-group; }
   #cv-page .pg-tbl tr { display: table-row; }
   #cv-page .pg-tbl td { display: table-cell; }
-  #cv-page .pg-sp { display: block; height: 12mm; }
+  #cv-page .pg-sp { display: block; height: var(--m-top, 12mm); }
+  #cv-page .pg-tbl > tfoot .pg-sp { height: var(--m-bot, 12mm); }
 }
 
 /* SCROLLBAR */
@@ -1061,7 +1063,7 @@ function renderSummaryEditor() {
       <div class="flabel">Zusammenfassung <span class="fhint">2–4 Sätze, Keywords aus Stellenanzeige</span></div>
       <textarea class="ftextarea" id="sf-text" rows="6" placeholder="Erfahrener Entwickler mit 5+ Jahren Expertise in Web-Technologien...">${esc(CV.summary.text)}</textarea>
     </div>
-    ${sizeCtrl('sf-size','Schriftgröße',CV.summary.fontSize,8,14)}
+    ${sizeCtrl('sf-size','Schriftgröße',CV.summary.fontSize,6,20)}
     <div class="info-box success"><i class="ti ti-check"></i> ATS-Tipp: Verwende exakte Keywords aus der Stellenausschreibung, z.B. Berufsbezeichnung, Technologien, Zertifikate.</div>
     <div class="info-box warning"><i class="ti ti-alert-triangle"></i> Kein persönliches Pronomen wie "Ich" verwenden — neutral formulieren.</div>
   `;
@@ -1074,7 +1076,7 @@ function renderHobbiesEditor() {
       <div class="flabel">Interessen <span class="fhint">Kommagetrennt oder Sätze</span></div>
       <textarea class="ftextarea" id="hf-text" rows="4" placeholder="Fotografie, Open-Source-Entwicklung, Bergwandern, Lesen...">${esc(CV.hobbies.text)}</textarea>
     </div>
-    ${sizeCtrl('hf-size','Schriftgröße',CV.hobbies.fontSize,8,13)}
+    ${sizeCtrl('hf-size','Schriftgröße',CV.hobbies.fontSize,6,20)}
     <div class="info-box accent"><i class="ti ti-info-circle"></i> Interessen zeigen Persönlichkeit und helfen beim Kulturfit – optional, aber empfohlen.</div>
   `;
 }
@@ -1379,7 +1381,7 @@ function renderSectionsEditor() {
       </div>
       ${on ? `<div class="size-row" style="margin-top:8px">
         <label>Schriftgröße</label>
-        <input type="range" min="70" max="130" value="${sz}" oninput="setSectionSize('${s.key}',this.value);document.getElementById('sz-${s.key}').textContent=this.value+'%'">
+        <input type="range" min="50" max="150" value="${sz}" oninput="setSectionSize('${s.key}',this.value);document.getElementById('sz-${s.key}').textContent=this.value+'%'">
         <span class="sval" id="sz-${s.key}">${sz}%</span>
       </div>` : ''}
     </div>`;
@@ -1492,6 +1494,7 @@ function renderCV() {
   page.style.fontFamily = `'${font}','Segoe UI',Arial,sans-serif`;
   page.style.setProperty('--cv-scale', cvScale() / 100);
   page.dataset.spacing = cvSpacing();
+  applyMargins(page);
   const hasContent = !!(p.name || CV.experience.length || CV.education.length);
   const body = hasContent ? header + parts.join('') : `<div class="cv-placeholder">✦ Fang an, Daten einzugeben —<br>dein Lebenslauf erscheint hier in Echtzeit.</div>`;
   const sp = '<tr><td><div class="pg-sp"></div></td></tr>';           // Druck: 12 mm Abstand oben/unten auf jeder Seite
@@ -1765,9 +1768,41 @@ function resetCV() {
 
 // ══ SEITE & GRÖSSE: Gesamtgröße, Abstände, Seitenzähler, Auf 1 Seite einpassen ══
 // Vorschau-Seite 620px breit = A4 (210 mm). Druck: oben 0 (Seite 1) bzw. 12 mm (Folgeseiten), unten 12 mm Rand.
-const PAGE_H = 620 * 297 / 210, PAGE_M = PAGE_H * 12 / 297;
+const PAGE_H = 620 * 297 / 210, MM = PAGE_H / 297;
 const SPACINGS = { normal: 'Normal', compact: 'Kompakt', tight: 'Eng' };
-const SCALE_MIN = 85, SCALE_MAX = 115;
+const SCALE_MIN = 50, SCALE_MAX = 150, FIT_MIN = 85;          // Regler frei, „Einpassen“ bleibt lesbar
+// Seitenränder in mm. null = Standard: oben/unten 12 mm, seitlich nach „Abstände“
+const MARGINS = { top: 'Oben', bottom: 'Unten', side: 'Links/Rechts' }, MARGIN_DEF = 12, MARGIN_MAX = 40;
+function cvMargin(k) {
+  const m = CV.design.margins || {}, v = m[k];
+  return v === null || v === undefined || v === '' || !isFinite(Number(v)) ? null : Math.min(MARGIN_MAX, Math.max(0, Number(v)));
+}
+function marginTop() { const v = cvMargin('top'); return v === null ? MARGIN_DEF : v; }
+function marginBottom() { const v = cvMargin('bottom'); return v === null ? MARGIN_DEF : v; }
+function applyMargins(page) {
+  const em = 10.93 * cvScale() / 100, mmEm = mm => (mm * MM / em) + 'em';
+  const t = cvMargin('top'), b = cvMargin('bottom'), x = cvMargin('side');
+  page.style.setProperty('--m-top', marginTop() + 'mm');
+  page.style.setProperty('--m-bot', marginBottom() + 'mm');
+  page.style[t === null ? 'removeProperty' : 'setProperty']('--pt', mmEm(t));
+  page.style[b === null ? 'removeProperty' : 'setProperty']('--pb', '0px');       // eigener Rand unten = genau dieser Rand
+  page.style[x === null ? 'removeProperty' : 'setProperty']('--px', mmEm(x));
+}
+function sideAuto() {                            // aktueller Standard-Seitenrand in mm (für die Anzeige)
+  const page = document.getElementById('cv-page');
+  return page ? Math.round((parseFloat(getComputedStyle(page).paddingLeft) || 0) / MM) : 0;
+}
+function setMargin(k, v) {
+  CV.design.margins = { ...(CV.design.margins || {}), [k]: v === null ? null : Math.min(MARGIN_MAX, Math.max(0, Math.round(Number(v) * 2) / 2)) };
+  fitMsg = null; renderCV(); updateScaleUi();
+  const o = document.getElementById('m-' + k + '-out'); if (o) o.textContent = marginLabel(k);
+}
+function resetMargins() { CV.design.margins = {}; fitMsg = null; renderCV(); renderEditor(); }
+function marginLabel(k) {
+  const v = cvMargin(k);
+  if (v !== null) return v + ' mm';
+  return k === 'side' ? `Auto (${sideAuto()} mm)` : `Standard (${MARGIN_DEF} mm)`;
+}
 let fitMsg = null;
 function cvScale() { const v = Number(CV.design.scale); return isFinite(v) && v ? Math.min(SCALE_MAX, Math.max(SCALE_MIN, v)) : 100; }
 function cvSpacing() { return SPACINGS[CV.design.spacing] ? CV.design.spacing : 'normal'; }
@@ -1782,11 +1817,11 @@ function contentHeight() {
 }
 function printShift() {
   const page = document.getElementById('cv-page');
-  return page ? Math.max(0, PAGE_M - (parseFloat(getComputedStyle(page).paddingTop) || 0)) : 0;
+  return page ? Math.max(0, marginTop() * MM - (parseFloat(getComputedStyle(page).paddingTop) || 0)) : 0;
 }
 function pageCount(h) {
   h = (h == null ? contentHeight() : h) + printShift();
-  const first = PAGE_H - PAGE_M, next = PAGE_H - 2 * PAGE_M;
+  const first = PAGE_H - marginBottom() * MM, next = PAGE_H - (marginTop() + marginBottom()) * MM;
   return h <= first ? 1 : 1 + Math.ceil((h - first) / next);
 }
 function drawPageGuides() {
@@ -1794,13 +1829,13 @@ function drawPageGuides() {
   if (!page) return 1;
   page.querySelectorAll('.pg-guide').forEach(g => g.remove());
   const n = isBlankCV(CV) ? 1 : pageCount();
-  let y = PAGE_H - PAGE_M - printShift();
+  let y = PAGE_H - marginBottom() * MM - printShift();
   for (let i = 2; i <= n; i++) {
     const g = document.createElement('div');
     g.className = 'pg-guide'; g.setAttribute('aria-hidden', 'true'); g.style.top = y + 'px';
     g.innerHTML = `<span>Seite ${i}</span>`;
     page.appendChild(g);
-    y += PAGE_H - 2 * PAGE_M;
+    y += PAGE_H - (marginTop() + marginBottom()) * MM;
   }
   const b = document.getElementById('page-count');
   if (b) {
@@ -1810,10 +1845,16 @@ function drawPageGuides() {
   }
   return n;
 }
-function setScale(v) { CV.design.scale = Math.round(Number(v) * 2) / 2; fitMsg = null; renderCV(); updateScaleUi(); }
+function setScale(v) {
+  v = Number(v); if (!isFinite(v)) return;
+  CV.design.scale = Math.min(SCALE_MAX, Math.max(SCALE_MIN, Math.round(v * 2) / 2)); fitMsg = null; renderCV(); updateScaleUi();
+  const r = document.getElementById('cv-scale-range'), n = document.getElementById('cv-scale-num');
+  if (r && document.activeElement !== r) r.value = cvScale();
+  if (n && document.activeElement !== n) n.value = cvScale();
+}
 function setSpacing(v) { CV.design.spacing = SPACINGS[v] ? v : 'normal'; fitMsg = null; renderCV(); renderEditor(); }
 function updateScaleUi() {
-  const o = document.getElementById('scale-out'); if (o) o.textContent = cvScale() + ' %';
+  const so = document.getElementById('m-side-out'); if (so) so.textContent = marginLabel('side');
   const s = document.getElementById('page-state'); if (s) s.innerHTML = pageStateHtml();
 }
 function pageStateHtml() {
@@ -1834,20 +1875,31 @@ function longestSections() {
 function fitOnePage() {
   if (isBlankCV(CV)) return;
   if (pageCount() === 1) { fitMsg = { type: 'ok', text: 'Passt bereits auf 1 Seite.' }; renderEditor(); return true; }
-  const before = { scale: CV.design.scale, spacing: CV.design.spacing };
-  for (const sp of ['normal', 'compact', 'tight']) {
-    for (let s = 100; s >= SCALE_MIN; s -= 2.5) {
-      CV.design.spacing = sp; CV.design.scale = s;
-      renderCV();
-      if (pageCount() === 1) {
-        fitMsg = { type: 'ok', text: `Eingepasst: Größe ${s} %, Abstände ${SPACINGS[sp]}.` };
-        renderEditor(); return true;
+  const before = { scale: CV.design.scale, spacing: CV.design.spacing, margins: { ...(CV.design.margins || {}) } };
+  const mb = marginBottom(), small = Math.min(mb, 8);
+  // 1) Nur den unteren Rand verkleinern (Text bleibt gleich groß), z. B. wenn wenige Pixel überstehen
+  for (let m = mb - 1; m >= small; m -= 1) {
+    CV.design.margins = { ...before.margins, bottom: m }; renderCV();
+    if (pageCount() === 1) { fitMsg = { type: 'ok', text: `Eingepasst: unterer Rand ${m} mm, Text unverändert.` }; renderEditor(); return true; }
+  }
+  // 2) Größe und Abstände, mit ursprünglichem, danach mit kleinerem Rand
+  for (const margins of [before.margins, { ...before.margins, bottom: small, top: Math.min(marginTop(), 8) }]) {
+    CV.design.margins = margins;
+    for (const sp of ['normal', 'compact', 'tight']) {
+      for (let s = 100; s >= FIT_MIN; s -= 2.5) {
+        CV.design.spacing = sp; CV.design.scale = s;
+        renderCV();
+        if (pageCount() === 1) {
+          const r = margins === before.margins ? '' : `, Ränder oben/unten ${marginTop()}/${marginBottom()} mm`;
+          fitMsg = { type: 'ok', text: `Eingepasst: Größe ${s} %, Abstände ${SPACINGS[sp]}${r}.` };
+          renderEditor(); return true;
+        }
       }
     }
   }
   const need = pageCount();
   const longest = longestSections();
-  CV.design.scale = before.scale; CV.design.spacing = before.spacing;
+  CV.design.scale = before.scale; CV.design.spacing = before.spacing; CV.design.margins = before.margins;
   renderCV();
   fitMsg = { type: 'err', text: `Passt auch bei kleinster lesbarer Größe nicht auf 1 Seite (es wären ${need} Seiten). Kürze am besten ${longest.join(' oder ')}, oder blende unter „Abschnitte verwalten“ Abschnitte aus.` };
   renderEditor(); return false;
@@ -1857,17 +1909,25 @@ function pageSizeEditorHtml() {
   return `<div class="sec-divider" style="margin-top:0">Seite &amp; Größe (alle Abschnitte)</div>
     <div id="page-state">${pageStateHtml()}</div>
     <div class="fgroup"><div class="flabel"><span>Gesamtgröße</span><span class="fhint">gilt für den ganzen Lebenslauf</span></div>
-      <div class="size-row"><label>Klein</label>
-        <input type="range" id="cv-scale-range" min="${SCALE_MIN}" max="${SCALE_MAX}" step="2.5" value="${cvScale()}" oninput="setScale(this.value)">
-        <span class="sval" id="scale-out">${cvScale()} %</span></div></div>
+      <div class="size-row">
+        <input type="range" id="cv-scale-range" min="${SCALE_MIN}" max="${SCALE_MAX}" step="0.5" value="${cvScale()}" oninput="setScale(this.value)">
+        <input class="finput num-in" type="number" id="cv-scale-num" min="${SCALE_MIN}" max="${SCALE_MAX}" step="0.5" value="${cvScale()}" oninput="setScale(this.value)" aria-label="Gesamtgröße in Prozent">
+        <span class="sval" id="scale-out" style="min-width:0">%</span></div></div>
     <div class="fgroup"><div class="flabel"><span>Abstände</span></div>
       <div class="skill-level-row">${Object.entries(SPACINGS).map(([k, v]) => `<button class="level-btn${sp === k ? ' sel' : ''}" id="sp-${k}" onclick="setSpacing('${k}')">${v}</button>`).join('')}</div></div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
       <button class="save-btn" id="fit-btn" onclick="fitOnePage()">Auf 1 Seite einpassen</button>
       <button class="add-btn" id="eq-btn" style="border-style:solid" onclick="equalizeSections()">Alle gleich groß</button>
     </div>
-    ${fitMsg ? `<div class="msg ${fitMsg.type}" id="fit-msg">${esc(fitMsg.text)}</div>` : ''}
-    <div class="jb-sub" style="margin-top:6px">„Alle gleich groß“ setzt Einzelgrößen aus „Abschnitte verwalten“ zurück.</div>`;
+    <div class="jb-sub" style="margin-top:6px">„Alle gleich groß“ setzt Einzelgrößen aus „Abschnitte verwalten“ zurück.</div>
+    <div class="sec-divider">Seitenränder</div>
+    ${Object.entries(MARGINS).map(([k, l]) => `<div class="fgroup"><div class="flabel"><span>${l}</span><span class="fhint" id="m-${k}-out">${marginLabel(k)}</span></div>
+      <div class="size-row"><label>0</label>
+        <input type="range" id="m-${k}" min="0" max="${MARGIN_MAX}" step="0.5" value="${cvMargin(k) ?? (k === 'side' ? sideAuto() : MARGIN_DEF)}" oninput="setMargin('${k}', this.value)">
+        <span class="sval">${MARGIN_MAX}</span></div></div>`).join('')}
+    <button class="add-btn" id="m-reset" style="border-style:solid" onclick="resetMargins()">Ränder auf Standard</button>
+    <div class="jb-sub" style="margin-top:6px">Gilt für Vorschau und PDF. Unter ca. 5 mm schneiden manche Drucker den Rand ab.</div>
+    ${fitMsg ? `<div class="msg ${fitMsg.type}" id="fit-msg">${esc(fitMsg.text)}</div>` : ''}`;
 }
 
 // ══ BROWSER-MODUS (ohne Server, z. B. GitHub Pages): KI direkt mit eigenem Key ══
