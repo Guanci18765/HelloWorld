@@ -321,5 +321,12 @@ Als Bewerber:in möchte ich Tippfehler finden, bevor ein Recruiter sie sieht, oh
 - Läuft nicht automatisch bei der ATS-Prüfung (spart KI-Aufrufe und Kontingent).
 - Prüfskript `tools/eval_spellcheck.py` misst mit dem eigenen Key, wie gut das gewählte Modell ist (Testsatz `tests/fixtures/eval/spelling.json` mit echten Fehlern und Fallen wie Fachbegriffen). Ziel: mindestens 80 % gefunden, höchstens 2 falsche Korrekturen.
 
+**US-58 Rückgängig und Wiederholen**
+Als Bewerber:in möchte ich eine Änderung zurücknehmen können, wenn ich mich vertan habe, z. B. einen Eintrag gelöscht oder eine KI-Korrektur übernommen.
+- Pfeile ↶ und ↷ in der Vorschau-Leiste, außerdem Strg+Z und Strg+Y (bzw. Strg+Umschalt+Z, auf dem Mac Cmd). Gilt für den ganzen Lebenslauf: Texte, Einträge, Reihenfolge, Design, KI-Übernahmen, Laden und Zurücksetzen.
+- Im Eingabefeld bleibt Strg+Z beim Browser (einzelne Buchstaben), außerhalb wirkt es auf den Lebenslauf.
+- Schnelle Folgeänderungen am selben Bereich (z. B. Regler ziehen) zählen als ein Schritt. Bis zu 50 Schritte.
+- Der Verlauf bleibt nach Neuladen erhalten (lokal im Browser, Foto nur einmal gespeichert). Funktioniert gleich im Link, in der heruntergeladenen Einzeldatei und in Docker.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.
