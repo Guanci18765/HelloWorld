@@ -157,17 +157,17 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             self._json(500, {"error": f"Fehler bei der Analyse: {type(e).__name__}", "code": "server_error"})
 
-    def _match(self, spell=False):
+    def _match(self):
         try:
             data = self._read_json(100_000)
-            if not isinstance(data.get("cv"), str) or (not spell and not isinstance(data.get("requirements"), list)):
+            if not isinstance(data.get("cv"), str) or not isinstance(data.get("requirements"), list):
                 return self._json(400, {"error": "Ungültige Anfrage.", "code": "bad_request"})
             cfg = ai.resolve(self.headers)
             if not cfg:
                 return self._json(400, {"error": "Kein API-Key hinterlegt.", "code": "no_ai"})
             if not jobs.rate_ok():
                 return self._json(429, {"error": "Zu viele Anfragen. Bitte kurz warten.", "code": "rate_limit"})
-            self._json(200, jobs.spell_cv(cfg, data["cv"]) if spell else jobs.match_cv(cfg, data["cv"], data["requirements"]))
+            self._json(200, jobs.match_cv(cfg, data["cv"], data["requirements"]))
         except ai.ConfigError as e:
             self._json(400, {"error": str(e), "code": "ai_config"})
         except ai.AiError as e:
@@ -243,8 +243,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._import()
         if route == "/api/match":
             return self._match()
-        if route == "/api/spell":
-            return self._match(spell=True)
         if self.path.split("?", 1)[0] == "/api/job":
             return self._job()
         if self.path.split("?", 1)[0] != "/api/pdf":
