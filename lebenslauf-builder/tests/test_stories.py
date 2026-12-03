@@ -553,7 +553,8 @@ class MockClaude:
         self.requests, self.mode, self.analysis, self.import_cv = [], "ok", ANALYSIS, IMPORT_CV
         self.busy_left = 0
         self.verify = {"items": []}
-        self.match, self.match_requests = {"items": []}, []          # Kontextabgleich (cv_match) wird separat aufgezeichnet                             # Antwort auf die Nachprüfung (job_verify)                                      # so viele Anfragen mit 503 beantworten (Überlastung)
+        self.match, self.match_requests = {"items": []}, []
+        self.spell = {"items": []}                                   # Antwort der Rechtschreibprüfung (spell_check)          # Kontextabgleich (cv_match) wird separat aufgezeichnet                             # Antwort auf die Nachprüfung (job_verify)                                      # so viele Anfragen mit 503 beantworten (Überlastung)
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a): pass
@@ -573,7 +574,7 @@ class MockClaude:
                     return self._r(code, {"type": "error", "error": {"type": "api_error", "message": msg}})
                 tools = body.get("tools") or [{}]
                 name = tools[0].get("name") or tools[0].get("function", {}).get("name") or (tools[0].get("functionDeclarations") or [{}])[0].get("name")
-                inp = {"cv_import": outer.import_cv, "connection_test": {"ok": True}, "job_verify": outer.verify, "cv_match": outer.match}.get(name, outer.analysis)
+                inp = {"cv_import": outer.import_cv, "connection_test": {"ok": True}, "job_verify": outer.verify, "cv_match": outer.match, "spell_check": outer.spell}.get(name, outer.analysis)
                 if outer.mode == "empty" and name == "job_analysis":
                     inp = {**outer.analysis, "requirements": []}
                 if ":generateContent" in self.path:
@@ -1829,6 +1830,54 @@ def t56(b):
             { term: 'Deutsch', variants: [], category: 'language', importance: 'must' }, { term: 'Englisch', variants: [], category: 'language', importance: 'must' }] };
             return jobMatch().buckets.find(b => b.key === 'must').weight; }""")
         assert w == 15, "Ein einzelner Muss-Begriff bekommt nur ein Drittel des Bereichsgewichts"
+        assert not errs, errs; ctx.close()
+
+
+@story("US-57", "KI-Rechtschreibprüfung: Vorschläge nur mit Beleg im Text, ohne Kontaktdaten, jede Änderung bestätigt")
+def t57(b):
+    sys.path.insert(0, str(ROOT)); import jobs
+    SP = json.loads((ROOT / "tests" / "fixtures" / "eval" / "spelling.json").read_text(encoding="utf-8"))["cases"]
+    perfect = {"items": [{"wrong": e["key"], "right": e["key"].replace(e["key"], e["fix"]) if e["fix"] not in ("oderation",) else "Moderation der Sprints",
+                          "kind": "rechtschreibung"} for c in SP for e in c["errors"]]}
+    with MockClaude() as mock:                                        # Prüfskript: misst Treffer und falsche Korrekturen
+        env = {**os.environ, "AI_KEY": UKEY, "ANTHROPIC_BASE_URL": mock.url, "AI_RETRY_DELAYS": "0"}
+        mock.spell = perfect
+        r = subprocess.run([sys.executable, "tools/eval_spellcheck.py", "--provider", "anthropic", "--pause", "0"], cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
+        assert r.returncode == 0 and "gut einsetzbar" in r.stdout, r.stdout + r.stderr
+        mock.spell = {"items": perfect["items"] + [{"wrong": "PyTorch", "right": "Pytorch", "kind": "schreibweise"}, {"wrong": "GitHub Actions", "right": "Github-Actions", "kind": "schreibweise"},
+                                                   {"wrong": "ehrenamtlich", "right": "Ehrenamtlich", "kind": "rechtschreibung"}]}
+        r = subprocess.run([sys.executable, "tools/eval_spellcheck.py", "--provider", "anthropic", "--pause", "0"], cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
+        assert r.returncode == 1 and "falsch: PyTorch → Pytorch" in r.stdout, r.stdout
+    with MockClaude() as mock, server(env=ai_env(mock)) as (base, _):   # Server-Modus
+        mock.spell = {"items": [{"wrong": "Datenstrukture", "right": "Datenstrukturen", "kind": "rechtschreibung", "reason": "Plural"},
+                                {"wrong": "Kubernets", "right": "Kubernetes", "kind": "rechtschreibung"},                 # steht nicht im Text → weg
+                                {"wrong": "Python", "right": "Python ist eine weit verbreitete Programmiersprache", "kind": "grammatik"}]}  # Umformulierung → weg
+        st, d = api(base, "/api/spell", {"cv": "Profil: Kenntnisse in Python und Datenstrukture. Kontakt: max@example.com, +49 170 0000000"})
+        assert st == 200 and [i["wrong"] for i in d["items"]] == ["Datenstrukture"], d
+        assert "max@example.com" not in mock.last_text and "0000000" not in mock.last_text, "Kontaktdaten gehen nicht an die KI"
+        st, d = api(base, "/api/spell", {"cv": "kurz"}); assert st == 400
+    with Pages() as pages, MockClaude() as mock:                     # Browser-Modus mit eigenem Key
+        ctx, pg, errs = open_web(b, pages, mock, init_script=ai_settings_script(provider="gemini", key="AQ.Ab8testKey_1234567890"))
+        pg.set_input_files("#file-input", str(SEED)); pg.wait_for_selector(".cvh-name")
+        pg.evaluate("""() => { CV.summary.text = 'Fundierte Kenntnisse in Datenstrukture und SoftwareEntwicklung.';
+            CV.skills.push({ name: 'Technisches Verständniss', level: 4 }); persist(); renderCV(); }""")
+        mock.spell = {"items": [{"wrong": "Datenstrukture", "right": "Datenstrukturen", "kind": "rechtschreibung"},
+                                {"wrong": "SoftwareEntwicklung", "right": "Softwareentwicklung", "kind": "schreibweise"},
+                                {"wrong": "Verständniss", "right": "Verständnis", "kind": "rechtschreibung"},
+                                {"wrong": "Mustermann", "right": "Musterman", "kind": "rechtschreibung"}]}   # Name wird nicht gesendet → verworfen
+        pg.click("#nb-ai"); pg.click("#sp-run"); pg.wait_for_selector("#sp-list")
+        sent = json.dumps(mock.last["body"], ensure_ascii=False)
+        assert "Mustermann" not in sent and "Datenstrukture" in sent and mock.last["body"]["generationConfig"]["temperature"] == 0
+        assert pg.locator(".sp-item").count() == 3, "Name ist kein Vorschlag"
+        pg.click("#sp-item-0 .sp-ok")                                 # Übernehmen
+        assert "Datenstrukturen" in pg.evaluate("CV.summary.text") and pg.locator(".sp-item").count() == 2
+        pg.click("#sp-item-0 .sp-no")                                 # Ignorieren: Text bleibt
+        assert "SoftwareEntwicklung" in pg.evaluate("CV.summary.text") and pg.locator(".sp-item").count() == 1
+        pg.click("#sp-item-0 .sp-ok"); pg.wait_for_selector("#sp-msg.ok")
+        assert pg.evaluate("CV.skills.some(s => s.name === 'Technisches Verständnis')") and "Verständnis" in pg.inner_text("#cv-page")
+        pg.reload(); pg.wait_for_selector(".cvh-name")
+        assert pg.evaluate("CV.skills.some(s => s.name === 'Technisches Verständnis')"), "Korrektur ist gespeichert"
+        mock.mode = "busy"; pg.click("#nb-ai"); pg.click("#sp-run"); pg.wait_for_selector("#sp-retry")
         assert not errs, errs; ctx.close()
 
 

@@ -313,5 +313,13 @@ Als Bewerber:in möchte ich, dass dieselbe Anzeige nicht 62 %, 78 % und 27 % erg
 - Ein Bereich bekommt sein volles Gewicht erst ab 3 Anforderungen. So kann ein einzelner Begriff nicht 45 % der Quote bestimmen.
 - Testfall aus dem Praxistest in der Testsammlung: Die drei KI-Antworten ergeben jetzt dieselbe Quote (Schwankung ≤ 3 Punkte).
 
+**US-57 KI-Rechtschreibprüfung**
+Als Bewerber:in möchte ich Tippfehler finden, bevor ein Recruiter sie sieht, ohne dass die KI meinen Text eigenmächtig umschreibt.
+- Button „Rechtschreibung prüfen“ unter KI & Import. Die KI bekommt den Lebenslauf ohne Name, Kontaktdaten und Foto.
+- Vorschläge zählen nur, wenn die fehlerhafte Stelle exakt im Lebenslauf steht. Umformulierungen werden verworfen.
+- Jeder Vorschlag zeigt alt → neu mit Art des Fehlers. Übernehmen, Ignorieren oder alle übernehmen. Nichts wird automatisch geändert.
+- Läuft nicht automatisch bei der ATS-Prüfung (spart KI-Aufrufe und Kontingent).
+- Prüfskript `tools/eval_spellcheck.py` misst mit dem eigenen Key, wie gut das gewählte Modell ist (Testsatz `tests/fixtures/eval/spelling.json` mit echten Fehlern und Fallen wie Fachbegriffen). Ziel: mindestens 80 % gefunden, höchstens 2 falsche Korrekturen.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.
