@@ -1313,7 +1313,7 @@ def t43(b):
         pg.click("#nb-design"); assert pg.is_visible("#cv-scale-range") and "Seite" in pg.inner_text("#ed-body")
         pg.locator("#cv-scale-range").evaluate("e => { e.value = 110; e.dispatchEvent(new Event('input')); }")
         s110 = sizes(); assert all(abs(a / b0 - 1.1) < 0.01 for a, b0 in zip(s110, s100)), (s100, s110)
-        assert pg.inner_text("#scale-out") == "110 %" and pg.evaluate("CV.design.scale") == 110
+        assert pg.input_value("#cv-scale-num") == "110" and pg.evaluate("CV.design.scale") == 110
         name0 = pg.evaluate("parseFloat(getComputedStyle(document.querySelector('.cvh-name')).fontSize)")
         assert abs(name0 / (10.93 * 1.1 * 1.95) - 1) < 0.02, "Kopfbereich skaliert mit"
         h_normal = pg.evaluate("contentHeight()")
@@ -1918,6 +1918,53 @@ def t58(b):
     pg = ctx.new_page(); pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.goto((ROOT / "Lebenslauf-Builder.html").as_uri()); pg.wait_for_selector("#undo-btn")   # heruntergeladene Einzeldatei
     check(pg); assert not errs, errs; ctx.close()
+
+
+@story("US-59", "Seitenränder frei einstellbar (oben, unten, seitlich), freie Größe, Einpassen nutzt zuerst den unteren Rand")
+def t59(b):
+    big = copy.deepcopy(SEED_CV); big["experience"] = big["experience"] * 8; big["projects"] = big["projects"] * 3
+    def bbox(body, page=1):
+        f = Path(tempfile.mkdtemp()) / "x.pdf"; f.write_bytes(body)
+        bb = subprocess.run(["pdftotext", "-bbox", "-f", str(page), "-l", str(page), str(f), "-"], capture_output=True, text=True).stdout
+        xs = [float(x) for x in re.findall(r'xMin="([\d.]+)"', bb)]; ys = [float(y) for y in re.findall(r'yMin="([\d.]+)"', bb)]
+        ye = [float(y) for y in re.findall(r'yMax="([\d.]+)"', bb)]
+        return min(xs), min(ys), max(ye)
+    pdf = lambda base, c: http("POST", base + "/api/pdf", json.dumps(c).encode(), {"Content-Type": "application/json"})[2]
+    with server() as (base, _):
+        ctx, pg, errs = open_app(b, base); import_seed(pg)
+        pg.click("#nb-design")
+        for k in ("top", "bottom", "side"): assert pg.is_visible(f"#m-{k}")
+        assert "Standard (12 mm)" in pg.inner_text("#m-bottom-out") and "Auto" in pg.inner_text("#m-side-out")
+        pg.fill("#cv-scale-num", "60"); assert pg.evaluate("CV.design.scale") == 60, "Größe frei, auch per Zahl"
+        pg.fill("#cv-scale-num", "140"); assert pg.evaluate("CV.design.scale") == 140
+        pg.fill("#cv-scale-num", "100")
+        pg.locator("#m-side").evaluate("e => { e.value = 20; e.dispatchEvent(new Event('input')); }")
+        assert pg.inner_text("#m-side-out") == "20 mm"
+        left = pg.evaluate("parseFloat(getComputedStyle(document.getElementById('cv-page')).paddingLeft) / MM")
+        assert abs(left - 20) < 0.3, left
+        x0 = bbox(pdf(base, pg.evaluate("CV")))[0]; assert abs(x0 / 2.835 - 20) < 1.5, ("PDF-Seitenrand", x0 / 2.835)
+        # Vorschau zählt bei beliebigen Rändern wie das PDF, Seite 2 hält den oberen Rand ein
+        for m in ({"bottom": 0}, {"top": 5, "bottom": 5, "side": 8}, {"top": 20, "bottom": 20}, {"top": 0, "bottom": 30, "side": 30}):
+            c = copy.deepcopy(big); c["design"] = {**c["design"], "margins": m}
+            pg.evaluate("c => { CV = normalizeCV(c); renderCV(); }", c)
+            body = pdf(base, c); n = pdf_pages(body)[0]
+            assert pg.evaluate("pageCount()") == n == pg.locator(".pg-guide").count() + 1, (m, n, pg.evaluate("pageCount()"))
+            top2 = bbox(body, 2)[1] / 2.835
+            assert top2 >= m.get("top", 12) - 0.5, ("oberer Rand Seite 2", m, top2)
+            assert bbox(body, 1)[2] / 2.835 <= 297 - m.get("bottom", 12) + 0.5, ("unterer Rand Seite 1", m)
+        # Knapp zu lang: Einpassen verkleinert erst den unteren Rand, Text bleibt gleich
+        c = copy.deepcopy(SEED_CV); c["design"] = {**c["design"], "margins": {}}
+        pg.evaluate("c => { CV = normalizeCV(c); renderCV(); }", c)
+        over = pg.evaluate("() => { for (let s = 100; s >= 60; s -= 0.5) { CV.design.scale = s; renderCV(); if (pageCount() === 1) { CV.design.scale = s + 0.5; renderCV(); return s + 0.5; } } }")
+        sc = pg.evaluate("CV.design.scale"); assert over and pg.evaluate("pageCount()") == 2
+        pg.click("#nb-design"); pg.click("#fit-btn")
+        msg = pg.inner_text("#fit-msg"); assert "unterer Rand" in msg and "Text unverändert" in msg, msg
+        assert pg.evaluate("CV.design.scale") == sc and pg.evaluate("pageCount()") == 1
+        assert pdf_pages(pdf(base, pg.evaluate("CV")))[0] == 1
+        pg.click("#m-reset"); assert pg.evaluate("JSON.stringify(CV.design.margins)") == "{}" and pg.evaluate("pageCount()") == 2
+        pg.click("#nb-sections")
+        assert pg.get_attribute("input[oninput*=\"setSectionSize('experience'\"]", "min") == "50"
+        assert not errs, errs; ctx.close()
 
 
 # ───────── Runner ─────────

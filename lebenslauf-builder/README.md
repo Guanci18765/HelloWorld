@@ -74,6 +74,9 @@ Unter **KI & Import** den Key eintragen und „Speichern & testen“ klicken.
 - Im Heimnetz den Key nur im eigenen WLAN nutzen, nicht in fremden Netzen.
 - **„KI-Anbieter überlastet“ (HTTP 503):** Das liegt am Anbieter, nicht an deinem Key. Die App versucht es automatisch erneut. Klappt es nicht, „Erneut versuchen“ tippen oder später nochmal. Bei Gemini hilft oft ein kleineres Modell (z. B. eine „flash-lite“-Variante).
 
+## Seitenränder und Größe
+Unter **Design & Layout** stellst du Gesamtgröße (50–150 %), Abstände und die **Seitenränder** (oben, unten, seitlich, 0–40 mm) frei ein. Ragt der Lebenslauf nur knapp auf Seite 2, verkleinert **Auf 1 Seite einpassen** zuerst den unteren Rand und lässt die Schrift unverändert.
+
 ## Rückgängig und Wiederholen
 Mit den Pfeilen ↶ ↷ über der Vorschau oder mit **Strg+Z** / **Strg+Y** nimmst du Änderungen zurück, z. B. einen gelöschten Eintrag. Bis zu 50 Schritte, auch nach dem Neuladen. Im Textfeld macht Strg+Z wie gewohnt nur die Eingabe rückgängig.
 
