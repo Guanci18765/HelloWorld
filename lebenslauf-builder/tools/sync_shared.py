@@ -27,7 +27,7 @@ def shared():
         "otherH": jobs._OTHER_H.pattern, "mustW": jobs._MUST_W.pattern,
         "nicePost": jobs._NICE_POST.pattern, "nicePre": jobs._NICE_PRE.pattern,
         "levelWords": [list(x) for x in jobs.LEVEL_WORDS],
-        "studyLine": jobs.STUDY_LINE.pattern, "degreeLevel": jobs.DEGREE_LEVEL, "softH": jobs.SOFT_H.pattern, "implies": jobs.IMPLIES, "maxVar": jobs.MAX_VAR, "spellSystem": jobs.SPELL_SYSTEM, "spellTool": jobs.SPELL_TOOL, "spellKinds": list(jobs.SPELL_KINDS),
+        "studyLine": jobs.STUDY_LINE.pattern, "degreeLevel": jobs.DEGREE_LEVEL, "softH": jobs.SOFT_H.pattern, "implies": jobs.IMPLIES, "maxVar": jobs.MAX_VAR,
         "stem": jobs.STEM, "matchSystem": jobs.MATCH_SYSTEM, "matchTool": jobs.MATCH_TOOL,
         "contactPats": [jobs._EMAIL, jobs._URL, jobs._PHONE],
         "jobSystem": jobs.SYSTEM, "jobTool": jobs.TOOL,

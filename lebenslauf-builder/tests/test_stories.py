@@ -554,7 +554,7 @@ class MockClaude:
         self.busy_left = 0
         self.verify = {"items": []}
         self.match, self.match_requests = {"items": []}, []
-        self.spell = {"items": []}                                   # Antwort der Rechtschreibprüfung (spell_check)          # Kontextabgleich (cv_match) wird separat aufgezeichnet                             # Antwort auf die Nachprüfung (job_verify)                                      # so viele Anfragen mit 503 beantworten (Überlastung)
+        # Kontextabgleich (cv_match) wird separat aufgezeichnet                             # Antwort auf die Nachprüfung (job_verify)                                      # so viele Anfragen mit 503 beantworten (Überlastung)
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a): pass
@@ -574,7 +574,7 @@ class MockClaude:
                     return self._r(code, {"type": "error", "error": {"type": "api_error", "message": msg}})
                 tools = body.get("tools") or [{}]
                 name = tools[0].get("name") or tools[0].get("function", {}).get("name") or (tools[0].get("functionDeclarations") or [{}])[0].get("name")
-                inp = {"cv_import": outer.import_cv, "connection_test": {"ok": True}, "job_verify": outer.verify, "cv_match": outer.match, "spell_check": outer.spell}.get(name, outer.analysis)
+                inp = {"cv_import": outer.import_cv, "connection_test": {"ok": True}, "job_verify": outer.verify, "cv_match": outer.match}.get(name, outer.analysis)
                 if outer.mode == "empty" and name == "job_analysis":
                     inp = {**outer.analysis, "requirements": []}
                 if ":generateContent" in self.path:
@@ -1833,52 +1833,62 @@ def t56(b):
         assert not errs, errs; ctx.close()
 
 
-@story("US-57", "KI-Rechtschreibprüfung: Vorschläge nur mit Beleg im Text, ohne Kontaktdaten, jede Änderung bestätigt")
+@story("US-57", "Rechtschreibung automatisch mit LanguageTool beim Speichern: ohne KI, ohne Kontaktdaten, Fachbegriffe bleiben, jede Änderung bestätigt")
 def t57(b):
-    sys.path.insert(0, str(ROOT)); import jobs
-    SP = json.loads((ROOT / "tests" / "fixtures" / "eval" / "spelling.json").read_text(encoding="utf-8"))["cases"]
-    perfect = {"items": [{"wrong": e["key"], "right": e["key"].replace(e["key"], e["fix"]) if e["fix"] not in ("oderation",) else "Moderation der Sprints",
-                          "kind": "rechtschreibung"} for c in SP for e in c["errors"]]}
-    with MockClaude() as mock:                                        # Prüfskript: misst Treffer und falsche Korrekturen
-        env = {**os.environ, "AI_KEY": UKEY, "ANTHROPIC_BASE_URL": mock.url, "AI_RETRY_DELAYS": "0"}
-        mock.spell = perfect
-        r = subprocess.run([sys.executable, "tools/eval_spellcheck.py", "--provider", "anthropic", "--pause", "0"], cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
-        assert r.returncode == 0 and "gut einsetzbar" in r.stdout, r.stdout + r.stderr
-        mock.spell = {"items": perfect["items"] + [{"wrong": "PyTorch", "right": "Pytorch", "kind": "schreibweise"}, {"wrong": "GitHub Actions", "right": "Github-Actions", "kind": "schreibweise"},
-                                                   {"wrong": "ehrenamtlich", "right": "Ehrenamtlich", "kind": "rechtschreibung"}]}
-        r = subprocess.run([sys.executable, "tools/eval_spellcheck.py", "--provider", "anthropic", "--pause", "0"], cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
-        assert r.returncode == 1 and "falsch: PyTorch → Pytorch" in r.stdout, r.stdout
-    with MockClaude() as mock, server(env=ai_env(mock)) as (base, _):   # Server-Modus
-        mock.spell = {"items": [{"wrong": "Datenstrukture", "right": "Datenstrukturen", "kind": "rechtschreibung", "reason": "Plural"},
-                                {"wrong": "Kubernets", "right": "Kubernetes", "kind": "rechtschreibung"},                 # steht nicht im Text → weg
-                                {"wrong": "Python", "right": "Python ist eine weit verbreitete Programmiersprache", "kind": "grammatik"}]}  # Umformulierung → weg
-        st, d = api(base, "/api/spell", {"cv": "Profil: Kenntnisse in Python und Datenstrukture. Kontakt: max@example.com, +49 170 0000000"})
-        assert st == 200 and [i["wrong"] for i in d["items"]] == ["Datenstrukture"], d
-        assert "max@example.com" not in mock.last_text and "0000000" not in mock.last_text, "Kontaktdaten gehen nicht an die KI"
-        st, d = api(base, "/api/spell", {"cv": "kurz"}); assert st == 400
-    with Pages() as pages, MockClaude() as mock:                     # Browser-Modus mit eigenem Key
+    from urllib.parse import parse_qs
+    ERR = {"Datenstrukture": ("Datenstrukturen", "TYPOS", "GERMAN_SPELLER_RULE"), "PyTorch": ("Pytorch", "TYPOS", "GERMAN_SPELLER_RULE"),
+           "Duve": ("Dufe", "TYPOS", "GERMAN_SPELLER_RULE"), "Teamleitng": ("Teamleitung", "TYPOS", "GERMAN_SPELLER_RULE"),
+           "software Entwicklung": ("Softwareentwicklung", "COMPOUNDING", "ZUSAMMENSCHREIBUNG"), "„": ("\"", "TYPOGRAPHY", "TYPOGRAFISCHE_ANFUEHRUNGSZEICHEN"),
+           "Kundenn": ("Kunden", "TYPOS", "GERMAN_SPELLER_RULE")}
+    sent = []
+    def lt(route):
+        text = parse_qs(route.request.post_data)["text"][0]; sent.append(text)
+        hit = lambda w: re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", text)
+        m = [{"offset": hit(w).start(), "length": len(w), "message": "Möglicher Fehler", "replacements": [{"value": r}],
+              "rule": {"id": rid, "category": {"id": cat}}} for w, (r, cat, rid) in ERR.items() if hit(w)]
+        route.fulfill(status=200, content_type="application/json", headers={"Access-Control-Allow-Origin": "*"}, body=json.dumps({"matches": m}))
+    with Pages() as pages, MockClaude() as mock:
         ctx, pg, errs = open_web(b, pages, mock, init_script=ai_settings_script(provider="gemini", key="AQ.Ab8testKey_1234567890"))
+        pg.route("https://api.languagetool.org/v2/check", lt)
+        assert pg.get_attribute("section.editor", "spellcheck") == "true" and pg.get_attribute("section.editor", "lang") == "de", "Browser-Prüfung an"
         pg.set_input_files("#file-input", str(SEED)); pg.wait_for_selector(".cvh-name")
-        pg.evaluate("""() => { CV.summary.text = 'Fundierte Kenntnisse in Datenstrukture und SoftwareEntwicklung.';
-            CV.skills.push({ name: 'Technisches Verständniss', level: 4 }); persist(); renderCV(); }""")
-        mock.spell = {"items": [{"wrong": "Datenstrukture", "right": "Datenstrukturen", "kind": "rechtschreibung"},
-                                {"wrong": "SoftwareEntwicklung", "right": "Softwareentwicklung", "kind": "schreibweise"},
-                                {"wrong": "Verständniss", "right": "Verständnis", "kind": "rechtschreibung"},
-                                {"wrong": "Mustermann", "right": "Musterman", "kind": "rechtschreibung"}]}   # Name wird nicht gesendet → verworfen
-        pg.click("#nb-ai"); pg.click("#sp-run"); pg.wait_for_selector("#sp-list")
-        sent = json.dumps(mock.last["body"], ensure_ascii=False)
-        assert "Mustermann" not in sent and "Datenstrukture" in sent and mock.last["body"]["generationConfig"]["temperature"] == 0
-        assert pg.locator(".sp-item").count() == 3, "Name ist kein Vorschlag"
-        pg.click("#sp-item-0 .sp-ok")                                 # Übernehmen
-        assert "Datenstrukturen" in pg.evaluate("CV.summary.text") and pg.locator(".sp-item").count() == 2
-        pg.click("#sp-item-0 .sp-no")                                 # Ignorieren: Text bleibt
-        assert "SoftwareEntwicklung" in pg.evaluate("CV.summary.text") and pg.locator(".sp-item").count() == 1
-        pg.click("#sp-item-0 .sp-ok"); pg.wait_for_selector("#sp-msg.ok")
-        assert pg.evaluate("CV.skills.some(s => s.name === 'Technisches Verständnis')") and "Verständnis" in pg.inner_text("#cv-page")
-        pg.reload(); pg.wait_for_selector(".cvh-name")
-        assert pg.evaluate("CV.skills.some(s => s.name === 'Technisches Verständnis')"), "Korrektur ist gespeichert"
-        mock.mode = "busy"; pg.click("#nb-ai"); pg.click("#sp-run"); pg.wait_for_selector("#sp-retry")
+        pg.click("#nb-personal"); assert pg.get_attribute("#pf-name", "spellcheck") == "false" and pg.get_attribute("#pf-email", "spellcheck") == "false"
+        pg.click("#nb-summary")
+        pg.fill("#sf-text", "Kenntnisse in Datenstrukture, PyTorch und software Entwicklung „gut“. Kontakt: max@example.com")
+        pg.click(".save-btn")
+        pg.wait_for_selector("#lt-box .lt-item", timeout=10000)
+        assert sent and "Mustermann" not in sent[-1] and "max@example.com" not in sent[-1] and "@" not in sent[-1], "kein Name, keine Kontaktdaten"
+        assert not mock.requests, "keine KI, keine Tokens"
+        txt = pg.inner_text("#lt-box")
+        assert "Datenstrukturen" in txt and "Softwareentwicklung" in txt, txt
+        assert "Pytorch" not in txt, "Fachbegriff aus dem Katalog bleibt"
+        assert pg.locator("#lt-box .lt-item").count() == 2, "Anführungszeichen sind keine Fehler"
+        pg.click("#lt-item-0 .lt-ok") if "Datenstrukture" in pg.inner_text("#lt-item-0") else pg.click("#lt-item-1 .lt-ok")
+        assert "Datenstrukturen" in pg.evaluate("CV.summary.text") and "Datenstrukturen" in pg.inner_text("#cv-page")
+        pg.click("#undo-btn"); assert "Datenstrukture," in pg.evaluate("CV.summary.text"), "Korrektur ist rückgängig machbar"
+        pg.click("#redo-btn")
+        n = len(sent); pg.wait_for_timeout(3500)
+        assert len(sent) == n + 1 and pg.locator("#lt-box .lt-item").count() == 1, ("geänderter Text wird neu geprüft", len(sent), n, pg.locator("#lt-box .lt-item").count(), sent[-1][:200])
+        pg.click("#lt-item-0 .lt-no"); assert pg.locator("#lt-box .lt-item").count() == 0 and "software Entwicklung" in pg.evaluate("CV.summary.text")
+        # Eigenes Wörterbuch, Hinweise anderer Abschnitte, Cache nach Neuladen
+        pg.evaluate("""() => { CV.experience[0].desc = '- Teamleitng im Projekt mit Duve und Kundenn'; renderCV(); }""")
+        pg.wait_for_selector("#lt-other", timeout=10000); assert "Berufserfahrung (3)" in pg.inner_text("#lt-other"), pg.inner_text("#lt-other")
+        pg.click("#lt-other a"); assert pg.locator("#lt-box .lt-item").count() == 3
+        i = [j for j in range(3) if "Duve" in pg.inner_text(f"#lt-item-{j}")][0]
+        pg.click(f"#lt-item-{i} .lt-dict"); assert pg.locator("#lt-box .lt-item").count() == 2
+        pg.click("#lt-all"); assert pg.evaluate("CV.experience[0].desc") == "- Teamleitung im Projekt mit Duve und Kunden"
+        pg.wait_for_timeout(3500); n = len(sent)
+        pg.reload(); pg.wait_for_selector(".cvh-name"); pg.wait_for_timeout(3000)
+        assert len(sent) == n, "nach Neuladen keine erneute Anfrage (Zwischenspeicher)"
+        # Ausschalten: keine Anfragen mehr; Fehler der API stört nicht
+        pg.click("#nb-ai"); assert pg.is_checked("#lt-on") and not pg.locator("#sp-run").count(), "kein Prüf-Button mehr"
+        pg.uncheck("#lt-on"); pg.evaluate("() => { CV.summary.text = 'Neuer Text mit Fehlr.'; renderCV(); }"); pg.wait_for_timeout(3500)
+        assert len(sent) == n, "ausgeschaltet: nichts wird gesendet"
+        pg.unroute("https://api.languagetool.org/v2/check"); pg.route("https://api.languagetool.org/v2/check", lambda r: r.abort())
+        pg.check("#lt-on"); pg.click("#nb-summary"); pg.wait_for_selector("#lt-err", timeout=10000)
         assert not errs, errs; ctx.close()
+    with server() as (base, _):
+        assert api(base, "/api/spell", {"cv": "Text"})[0] == 404, "KI-Rechtschreibung entfernt"
 
 
 @story("US-58", "Rückgängig und Wiederholen für den ganzen Lebenslauf: Pfeile, Strg+Z/Strg+Y, auch nach Neuladen und in der Einzeldatei")

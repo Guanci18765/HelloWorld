@@ -313,13 +313,14 @@ Als Bewerber:in möchte ich, dass dieselbe Anzeige nicht 62 %, 78 % und 27 % erg
 - Ein Bereich bekommt sein volles Gewicht erst ab 3 Anforderungen. So kann ein einzelner Begriff nicht 45 % der Quote bestimmen.
 - Testfall aus dem Praxistest in der Testsammlung: Die drei KI-Antworten ergeben jetzt dieselbe Quote (Schwankung ≤ 3 Punkte).
 
-**US-57 KI-Rechtschreibprüfung**
-Als Bewerber:in möchte ich Tippfehler finden, bevor ein Recruiter sie sieht, ohne dass die KI meinen Text eigenmächtig umschreibt.
-- Button „Rechtschreibung prüfen“ unter KI & Import. Die KI bekommt den Lebenslauf ohne Name, Kontaktdaten und Foto.
-- Vorschläge zählen nur, wenn die fehlerhafte Stelle exakt im Lebenslauf steht. Umformulierungen werden verworfen.
-- Jeder Vorschlag zeigt alt → neu mit Art des Fehlers. Übernehmen, Ignorieren oder alle übernehmen. Nichts wird automatisch geändert.
-- Läuft nicht automatisch bei der ATS-Prüfung (spart KI-Aufrufe und Kontingent).
-- Prüfskript `tools/eval_spellcheck.py` misst mit dem eigenen Key, wie gut das gewählte Modell ist (Testsatz `tests/fixtures/eval/spelling.json` mit echten Fehlern und Fallen wie Fachbegriffen). Ziel: mindestens 80 % gefunden, höchstens 2 falsche Korrekturen.
+**US-57 Rechtschreibung automatisch (LanguageTool)**
+Als Bewerber:in möchte ich Tippfehler finden, bevor ein Recruiter sie sieht, ohne dafür KI-Tokens zu verbrauchen oder einen Button suchen zu müssen.
+- Der Browser unterstreicht Tippfehler direkt beim Schreiben (`spellcheck`, `lang="de"`), nicht in Name, E-Mail, Telefon, Ort und Links.
+- Nach dem Speichern prüft LanguageTool (öffentliche API, kostenlos, kein Key) die Textfelder. Name, Kontaktdaten, Foto, Firmen und Technik-Felder werden nicht gesendet, Kontaktdaten im Text werden unkenntlich gemacht.
+- Hinweise erscheinen oben im jeweiligen Abschnitt mit Textstelle: Übernehmen, Ignorieren, Ins Wörterbuch, alle übernehmen. Hinweise in anderen Abschnitten werden verlinkt. Jede Übernahme ist rückgängig machbar.
+- Fachbegriffe aus dem Katalog, eigene Fähigkeiten, Firmen und Wörter wie PyTorch, C++ oder B.Sc. gelten nicht als Tippfehler. Stilhinweise, Anführungszeichen und Gedankenstriche werden nicht gemeldet.
+- Nur geänderte Felder werden geprüft, Ergebnisse bleiben nach Neuladen gespeichert, mindestens 3 s zwischen Anfragen. Abschaltbar unter KI & Import.
+- Die frühere KI-Rechtschreibprüfung (Button, `/api/spell`, Prüfskript) ist entfernt.
 
 **US-58 Rückgängig und Wiederholen**
 Als Bewerber:in möchte ich eine Änderung zurücknehmen können, wenn ich mich vertan habe, z. B. einen Eintrag gelöscht oder eine KI-Korrektur übernommen.

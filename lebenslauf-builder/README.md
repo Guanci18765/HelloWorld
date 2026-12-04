@@ -80,8 +80,8 @@ Unter **Design & Layout** stellst du Gesamtgröße (50–150 %), Abstände und d
 ## Rückgängig und Wiederholen
 Mit den Pfeilen ↶ ↷ über der Vorschau oder mit **Strg+Z** / **Strg+Y** nimmst du Änderungen zurück, z. B. einen gelöschten Eintrag. Bis zu 50 Schritte, auch nach dem Neuladen. Im Textfeld macht Strg+Z wie gewohnt nur die Eingabe rückgängig.
 
-## Rechtschreibung prüfen
-Unter **KI & Import → Rechtschreibung prüfen** liest die KI deinen Lebenslauf (ohne Name, Kontaktdaten und Foto) und schlägt Korrekturen vor. Du übernimmst oder ignorierst jeden Vorschlag einzeln, geändert wird nichts automatisch.
+## Rechtschreibung
+Dein Browser unterstreicht Tippfehler schon beim Schreiben. Nach dem Speichern prüft zusätzlich [LanguageTool](https://languagetool.org) Rechtschreibung, Grammatik und Zeichensetzung, kostenlos und ohne KI. Hinweise erscheinen oben im jeweiligen Abschnitt; du übernimmst, ignorierst oder nimmst ein Wort ins eigene Wörterbuch auf. Gesendet werden nur Textfelder ohne Name, Kontaktdaten und Foto. Abschalten unter **KI & Import → Rechtschreibung**.
 
 ## Stellenanzeige analysieren
 Unter **Stellenanzeige** den Link oder Text einfügen. Die KI liest die Anforderungen heraus, die App gleicht sie mit deinem Lebenslauf ab: grün = vorhanden, rot = fehlt.
