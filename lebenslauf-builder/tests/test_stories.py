@@ -1977,6 +1977,44 @@ def t59(b):
         assert not errs, errs; ctx.close()
 
 
+@story("US-60", "Niveau per Dropdown, jede Fähigkeit und Sprache bearbeitbar, aus dem ATS-Check direkt zum fehlenden Eintrag")
+def t60(b):
+    with Site() as site, MockClaude() as mock, server(env=ai_env(mock)) as (base, _):
+        ctx, pg, errs = open_app(b, base); import_seed(pg)
+        pg.click("#nb-skills")
+        assert pg.locator("#sk-level").evaluate("e => e.tagName") == "SELECT" and pg.locator(".level-btn").count() == 0, "Dropdown statt Knöpfen"
+        pg.fill("#sk-name", "Rust"); pg.select_option("#sk-level", "5"); pg.click(".inline-editor .add-btn")
+        assert pg.evaluate("CV.skills.at(-1)") == {"name": "Rust", "level": 5}
+        n = pg.evaluate("CV.skills.length")
+        assert pg.locator("#ed-body .entry-card button[title=Bearbeiten]").count() == n, "jede Fähigkeit hat einen Bearbeiten-Knopf"
+        pg.locator("#ed-body .entry-card button[title=Bearbeiten]").last.click()
+        assert pg.input_value("#ske-name") == "Rust" and pg.input_value("#ske-level") == "5"
+        pg.wait_for_timeout(1100)                                    # eigener Rückgängig-Schritt
+        pg.fill("#ske-name", "Rust (Grundlagen)"); pg.select_option("#ske-level", "2"); pg.click("#sk-edit .add-btn")
+        assert pg.evaluate("CV.skills.at(-1)") == {"name": "Rust (Grundlagen)", "level": 2} and pg.evaluate("CV.skills.length") == n
+        assert "Rust (Grundlagen)" in pg.inner_text("#cv-page")
+        pg.click("#undo-btn"); assert pg.evaluate("CV.skills.at(-1).name") == "Rust"; pg.click("#redo-btn")
+        pg.click("#nb-languages"); pg.locator("#ed-body .entry-card button[title=Bearbeiten]").first.click()
+        lang = pg.evaluate("CV.languages[0].name")
+        pg.select_option("#lfe-level", "C1 – Fließend"); pg.click("#lf-edit .add-btn")
+        assert pg.evaluate("CV.languages[0]") == {"name": lang, "level": "C1 – Fließend"}
+        # ATS: fehlender Begriff → Fähigkeiten mit Begriff vorausgefüllt
+        pg.click("#nb-job"); pg.fill("#jb-url", site.url("/job-static")); pg.click("#jb-analyze"); pg.wait_for_selector(".jb-title")
+        pg.click("text=Vollständige Analyse"); pg.wait_for_selector("#ats-modal", state="visible")
+        pg.locator("#ats-job .chip.fix", has_text="Kubernetes").click()
+        assert not pg.is_visible("#ats-modal") and pg.evaluate("currentNav") == "skills" and pg.input_value("#sk-name") == "Kubernetes"
+        pg.select_option("#sk-level", "3"); pg.click(".inline-editor .add-btn")
+        pg.click("text=Vollständige Analyse") if pg.locator("text=Vollständige Analyse").count() else pg.click("#nb-job")
+        pg.evaluate("showATS()"); assert pg.locator("#ats-job .chip.ok", has_text="Kubernetes").count() == 1
+        # Vorhandener Eintrag wird bearbeitet statt doppelt angelegt
+        pg.evaluate("fixTerm('kubernetes', 'skill')")
+        assert pg.locator("#sk-edit").count() == 1 and pg.input_value("#ske-name") == "Kubernetes"
+        # Allgemeine Prüfung: Bearbeiten springt zum Abschnitt
+        pg.evaluate("() => { CV.personal.linkedin = ''; renderCV(); showATS(); }")
+        pg.click("#fix-linkedin"); assert pg.evaluate("currentNav") == "personal" and not pg.is_visible("#ats-modal")
+        assert not errs, errs; ctx.close()
+
+
 # ───────── Runner ─────────
 if __name__ == "__main__":
     only = set(sys.argv[1:])
