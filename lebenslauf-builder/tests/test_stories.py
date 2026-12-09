@@ -1993,6 +1993,8 @@ def t60(b):
         pg.fill("#ske-name", "Rust (Grundlagen)"); pg.select_option("#ske-level", "2"); pg.click("#sk-edit .add-btn")
         assert pg.evaluate("CV.skills.at(-1)") == {"name": "Rust (Grundlagen)", "level": 2} and pg.evaluate("CV.skills.length") == n
         assert "Rust (Grundlagen)" in pg.inner_text("#cv-page")
+        w = pg.evaluate("[...document.querySelectorAll('#cv-page .cve-t')].map(e => getComputedStyle(e).fontWeight)")
+        assert set(w) == {"600"}, ("alle Eintragstitel fett, auch Projekte", w)
         pg.click("#undo-btn"); assert pg.evaluate("CV.skills.at(-1).name") == "Rust"; pg.click("#redo-btn")
         pg.click("#nb-languages"); pg.locator("#ed-body .entry-card button[title=Bearbeiten]").first.click()
         lang = pg.evaluate("CV.languages[0].name")
