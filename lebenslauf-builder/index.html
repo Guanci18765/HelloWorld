@@ -288,7 +288,6 @@ html, body { height: 100%; overflow: hidden; font-family: -apple-system, BlinkMa
 #cv-page .cvs-t { break-after: avoid; }
 #cv-page .cve-row { display: flex; justify-content: space-between; gap: 1em; }
 #cv-page .cve-t { font-size: .98em; font-weight: 600; }
-#cv-page .cve-t.grey { color: #888; font-weight: 400; }
 #cv-page .cve-d { font-size: .98em; color: #777; white-space: nowrap; }
 #cv-page .cve-s { font-size: .98em; color: #888; }
 #cv-page .cve-desc { font-size: .98em; margin-top: .3em; white-space: pre-line; }
@@ -1486,8 +1485,8 @@ function renderCV() {
   </div>`;
 
   const S = (key, title, inner) => `<div class="cvs" style="font-size:${sc(key)}em"><div class="cvs-t" style="color:${color}">${title}</div>${inner}</div>`;
-  const entry = (title, date, sub, desc, grey) => `<div class="cve">
-    <div class="cve-row"><div class="cve-t${grey ? ' grey' : ''}">${esc(title)}</div>${date ? `<div class="cve-d">${esc(date)}</div>` : ''}</div>
+  const entry = (title, date, sub, desc) => `<div class="cve">
+    <div class="cve-row"><div class="cve-t">${esc(title)}</div>${date ? `<div class="cve-d">${esc(date)}</div>` : ''}</div>
     ${sub ? `<div class="cve-s">${esc(sub)}</div>` : ''}
     ${desc ? `<div class="cve-desc">${descHtml(desc)}</div>` : ''}
   </div>`;
@@ -1505,7 +1504,7 @@ function renderCV() {
   if (sec.languages && CV.languages.length)
     parts.push(S('languages', 'Sprachen', grid(CV.languages.map(x => [x.name, x.level]))));
   if (sec.projects && CV.projects.length)
-    parts.push(S('projects', 'Projekte', CV.projects.map(x => entry(x.name, dateRange(x.start, x.end), joinDot(x.tech, x.url), x.desc, true)).join('')));
+    parts.push(S('projects', 'Projekte', CV.projects.map(x => entry(x.name, dateRange(x.start, x.end), joinDot(x.tech, x.url), x.desc)).join('')));
   if (sec.certifications && CV.certifications.length)
     parts.push(S('certifications', 'Zertifikate', CV.certifications.map(c => entry(c.name, c.date, c.org, '')).join('')));
   if (sec.references && CV.references.length)
