@@ -74,6 +74,9 @@ Unter **KI & Import** den Key eintragen und „Speichern & testen“ klicken.
 - Im Heimnetz den Key nur im eigenen WLAN nutzen, nicht in fremden Netzen.
 - **„KI-Anbieter überlastet“ (HTTP 503):** Das liegt am Anbieter, nicht an deinem Key. Die App versucht es automatisch erneut. Klappt es nicht, „Erneut versuchen“ tippen oder später nochmal. Bei Gemini hilft oft ein kleineres Modell (z. B. eine „flash-lite“-Variante).
 
+## Fehlende Begriffe ergänzen
+Im **ATS-Check** kannst du rot markierte Begriffe anklicken: Gibt es die Fähigkeit oder Sprache schon, öffnet sie sich zum Bearbeiten, sonst ist sie zum Hinzufügen vorausgefüllt. Jede Fähigkeit und Sprache lässt sich über den Stift bearbeiten, das Niveau wählst du per Dropdown.
+
 ## Seitenränder und Größe
 Unter **Design & Layout** stellst du Gesamtgröße (50–150 %), Abstände und die **Seitenränder** (oben, unten, seitlich, 0–40 mm) frei ein. Ragt der Lebenslauf nur knapp auf Seite 2, verkleinert **Auf 1 Seite einpassen** zuerst den unteren Rand und lässt die Schrift unverändert.
 

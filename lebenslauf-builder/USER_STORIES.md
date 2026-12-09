@@ -335,5 +335,11 @@ Als Bewerber:in möchte ich das Layout selbst bestimmen, z. B. den unteren Rand 
 - Gesamtgröße 50–150 % per Regler oder Zahl, Abschnittsgrößen 50–150 %, Schriftgröße von Profil und Interessen 6–20 px.
 - „Auf 1 Seite einpassen“ verkleinert zuerst nur den unteren Rand (bis 8 mm, Text bleibt gleich), dann Größe und Abstände (nicht unter 85 %), zuletzt beides mit 8 mm Rand.
 
+**US-60 Bearbeiten statt neu anlegen, Niveau als Dropdown**
+Als Bewerber:in möchte ich eine Fähigkeit oder Sprache korrigieren, wenn der ATS-Check etwas als fehlend markiert, ohne sie zu löschen und neu anzulegen.
+- Niveau von Fähigkeiten und Sprachen per Dropdown.
+- Jede Fähigkeit und Sprache hat wie alle anderen Einträge einen Bearbeiten-Knopf (Name und Niveau).
+- Im ATS-Check sind fehlende Begriffe und zu niedrige Sprachniveaus anklickbar: vorhandener Eintrag öffnet sich zum Bearbeiten, sonst ist das Hinzufügen-Feld mit dem Begriff vorausgefüllt. Nicht erfüllte allgemeine Prüfungen haben einen Knopf „Bearbeiten“, der zum passenden Abschnitt springt.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.
