@@ -1,4 +1,4 @@
-FROM python:3.12-slim-bookworm
+FROM python:3.13-slim-bookworm
 
 LABEL org.opencontainers.image.title="Lebenslauf Builder" \
       org.opencontainers.image.description="ATS-optimierter Lebenslauf-Builder mit KI-Stellenanalyse und PDF-Export" \
