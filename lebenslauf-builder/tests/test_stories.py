@@ -1882,6 +1882,9 @@ def t57(b):
         assert len(sent) == n, "nach Neuladen keine erneute Anfrage (Zwischenspeicher)"
         # Ausschalten: keine Anfragen mehr; Fehler der API stört nicht
         pg.click("#nb-ai"); assert pg.is_checked("#lt-on") and not pg.locator("#sp-run").count(), "kein Prüf-Button mehr"
+        with pg.expect_file_chooser() as fc: pg.click("#json-pick")                 # JSON auch unter KI & Import
+        fc.value.set_files(str(SEED)); pg.wait_for_timeout(300)
+        assert pg.inner_text(".cvh-name") == SEED_CV["personal"]["name"]; pg.click("#nb-ai")
         pg.uncheck("#lt-on"); pg.evaluate("() => { CV.summary.text = 'Neuer Text mit Fehlr.'; renderCV(); }"); pg.wait_for_timeout(3500)
         assert len(sent) == n, "ausgeschaltet: nichts wird gesendet"
         pg.unroute("https://api.languagetool.org/v2/check"); pg.route("https://api.languagetool.org/v2/check", lambda r: r.abort())
