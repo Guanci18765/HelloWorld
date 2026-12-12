@@ -71,6 +71,18 @@ def blank_cv():
 ICON_STUB = '.ti{font-style:normal}.ti-user::before{content:"u"}'
 
 
+# Tests schicken nie echte Anfragen an LanguageTool (dessen Regeln verbieten automatische Anfragen).
+# Jeder Browser-Kontext bekommt eine leere Antwort; einzelne Tests überschreiben das mit page.route.
+from playwright.sync_api import Browser as _Browser
+_orig_new_context = _Browser.new_context
+def _new_context(self, *a, **k):
+    ctx = _orig_new_context(self, *a, **k)
+    ctx.route("https://api.languagetool.org/**", lambda r: r.fulfill(status=200, content_type="application/json",
+              headers={"Access-Control-Allow-Origin": "*"}, body='{"matches": []}'))
+    return ctx
+_Browser.new_context = _new_context
+
+
 def open_app(b, base, w=1440, h=900, mobile=False, block_api=False, init_script=None, icons=False):
     ctx = b.new_context(viewport={"width": w, "height": h}, accept_downloads=True,
                         device_scale_factor=2 if mobile else 1, is_mobile=mobile, has_touch=mobile)
@@ -1882,6 +1894,9 @@ def t57(b):
         assert len(sent) == n, "nach Neuladen keine erneute Anfrage (Zwischenspeicher)"
         # Ausschalten: keine Anfragen mehr; Fehler der API stört nicht
         pg.click("#nb-ai"); assert pg.is_checked("#lt-on") and not pg.locator("#sp-run").count(), "kein Prüf-Button mehr"
+        with pg.expect_file_chooser() as fc: pg.click("#json-pick")                 # JSON auch unter KI & Import
+        fc.value.set_files(str(SEED)); pg.wait_for_timeout(300)
+        assert pg.inner_text(".cvh-name") == SEED_CV["personal"]["name"]; pg.click("#nb-ai")
         pg.uncheck("#lt-on"); pg.evaluate("() => { CV.summary.text = 'Neuer Text mit Fehlr.'; renderCV(); }"); pg.wait_for_timeout(3500)
         assert len(sent) == n, "ausgeschaltet: nichts wird gesendet"
         pg.unroute("https://api.languagetool.org/v2/check"); pg.route("https://api.languagetool.org/v2/check", lambda r: r.abort())
@@ -2014,6 +2029,24 @@ def t60(b):
         # Allgemeine Prüfung: Bearbeiten springt zum Abschnitt
         pg.evaluate("() => { CV.personal.linkedin = ''; renderCV(); showATS(); }")
         pg.click("#fix-linkedin"); assert pg.evaluate("currentNav") == "personal" and not pg.is_visible("#ats-modal")
+        assert not errs, errs; ctx.close()
+
+
+@story("US-61", "ATS erkennt Anforderungen an den Aufbau: eigene Projekte, Open Source, Programmier- und Praxiserfahrung")
+def t61(b):
+    with Pages() as pages:
+        ctx, pg, errs = open_web(b, pages)
+        pg.set_input_files("#file-input", str(SEED)); pg.wait_for_selector(".cvh-name")
+        req = lambda *ts: [{"term": x, "category": "skill", "importance": "nice"} for x in ts]
+        run = """r => { CV.job = { title: 'T', requirements: r }; const m = jobMatch(true); return m.items.map(i => [i.term, i.found, i.via || '']); }"""
+        pg.evaluate("() => { CV.projects = [{ name: 'Lebenslauf Builder', tech: 'Python, Docker', link: 'github.com/x/y', desc: '- Open-Source Web-App' }]; CV.experience = CV.experience.slice(0, 1); }")
+        got = pg.evaluate(run, req("Eigene Projekte", "Open-Source-Beiträge", "Programmiererfahrung", "Praxiserfahrung", "Kubernetes"))
+        found = {t: f for t, f, _ in got}
+        assert found == {"Eigene Projekte": True, "Open-Source-Beiträge": True, "Programmiererfahrung": True, "Praxiserfahrung": True, "Kubernetes": False}, got
+        assert "Projekte (1)" in got[0][2] and "python" in got[2][2].lower(), got
+        pg.evaluate("() => { CV.projects = []; CV.experience = []; CV.skills = [{ name: 'Teamfähigkeit', level: 3 }]; CV.summary.text = ''; CV.personal.website = ''; }")
+        got = pg.evaluate(run, req("Eigene Projekte", "Open-Source-Beiträge", "Programmiererfahrung", "Praxiserfahrung"))
+        assert not any(f for _, f, _ in got), ("ohne Belege nichts erfüllt", got)
         assert not errs, errs; ctx.close()
 
 
