@@ -341,5 +341,13 @@ Als Bewerber:in möchte ich eine Fähigkeit oder Sprache korrigieren, wenn der A
 - Jede Fähigkeit und Sprache hat wie alle anderen Einträge einen Bearbeiten-Knopf (Name und Niveau).
 - Im ATS-Check sind fehlende Begriffe und zu niedrige Sprachniveaus anklickbar: vorhandener Eintrag öffnet sich zum Bearbeiten, sonst ist das Hinzufügen-Feld mit dem Begriff vorausgefüllt. Nicht erfüllte allgemeine Prüfungen haben einen Knopf „Bearbeiten“, der zum passenden Abschnitt springt.
 
+**US-61 ATS erkennt Anforderungen an den Aufbau**
+Als Bewerber:in möchte ich, dass „eigene Projekte“ als erfüllt gilt, wenn mein Lebenslauf einen Projekte-Abschnitt hat, auch wenn die Worte nicht wörtlich vorkommen.
+- Eigene Projekte / Portfolio / Projekterfahrung → Abschnitt Projekte vorhanden
+- Open Source → „Open-Source“ im Text oder Link zu GitHub/GitLab/Codeberg
+- Programmiererfahrung → Programmiersprache unter Fähigkeiten oder Projekt-Technologien
+- Praxis-/Berufserfahrung → Abschnitt Berufserfahrung vorhanden
+- Der Beleg steht im Tooltip („erfüllt durch Abschnitt Projekte (4)“). Ohne Beleg bleibt die Anforderung offen.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.

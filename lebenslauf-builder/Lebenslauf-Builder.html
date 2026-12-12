@@ -2647,6 +2647,10 @@ function jobMatch(rulesOnly = false) {
       const via = SH.implies[r.term].find(x => matchForm(hay, x));
       if (via) { i.found = true; i.via = via; }
     }
+    if (!i.found && r.category !== 'language' && r.category !== 'degree') {   // Anforderungen an den Aufbau, z. B. „eigene Projekte“
+      const ev = structEvidence([r.term, ...(r.variants || [])].join(' | '), hay);
+      if (ev) { i.found = true; i.via = ev; }
+    }
     if (i.found && i.category === 'language' && i.level) {
       i.have = cvLangLevel([r.term, ...(r.variants || [])]);
       if (i.have && levelRank(i.have) < levelRank(i.level)) { i.found = false; i.low = true; }
@@ -2679,6 +2683,23 @@ function jobMatch(rulesOnly = false) {
   const present = buckets.filter(b => b.total), sumW = present.reduce((a, b) => a + b.weight, 0);
   const score = sumW ? Math.round(present.reduce((a, b) => a + b.weight * b.got / b.total, 0) / sumW * 100) : null;
   return { items, units, buckets, score, missingMust: units.filter(u => !u.found && !u.low && u.importance === 'must') };
+}
+// Anforderungen, die sich auf Abschnitte statt auf ein Wort beziehen. [Muster der Anforderung, Beleg im Lebenslauf → Text oder '']
+const PROG_LANGS = /\b(python|java|javascript|typescript|c\+\+|c#|go|rust|kotlin|swift|php|ruby|scala|matlab|r)\b|(^|[\s,(])c([\s,)]|$)/;
+const STRUCT_RULES = [
+  [/eigene\w* projekt|private\w* projekt|hobby.?projekt|side.?projekt|pers(ö|oe)nliche\w* projekt|projekterfahrung|portfolio|own projects?|side projects?/,
+    (c) => c.projects.length ? `Abschnitt Projekte (${c.projects.length})` : ''],
+  [/open.?source/, (c, h) => /open.?source/.test(h) ? 'Open-Source im Lebenslauf' : /github\.com|gitlab\.com|codeberg\.org/.test(h) ? 'öffentliches Repository (GitHub/GitLab)' : ''],
+  [/github.?profil|git(hub|lab).?(account|repo)/, (c, h) => /github\.com|gitlab\.com/.test(h) ? 'Repository-Link im Lebenslauf' : ''],
+  [/programmiererfahrung|programmierkenntnisse|programming (experience|skills)|coding.?erfahrung/,
+    (c) => { const s = c.skills.map(x => x.name).concat(c.projects.map(x => x.tech)).join(', ').toLowerCase(); const m = s.match(PROG_LANGS); return m ? `Programmiersprache: ${m[0].replace(/[\s,()]/g, '')}` : ''; }],
+  [/^(erste |praktische |relevante )?(berufs|praxis)erfahrung|^praktische erfahrung|^work experience/,
+    (c) => c.experience.length ? `Abschnitt Berufserfahrung (${c.experience.length})` : ''],
+];
+function structEvidence(term, hay) {
+  const t = String(term || '').toLowerCase();
+  for (const [re, ev] of STRUCT_RULES) if (re.test(t)) { const e = ev(CV, hay); if (e) return e; }
+  return '';
 }
 const ATS_BUCKETS = [['degree', 'Abschluss', 20], ['must', 'Muss-Skills', 45], ['language', 'Sprachen', 15], ['nice', 'Wünschenswert', 20]];
 function unitBucket(u) { return u.importance !== 'must' ? 'nice' : u.category === 'language' ? 'language' : u.category === 'degree' ? 'degree' : 'must'; }
