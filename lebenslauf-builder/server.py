@@ -88,12 +88,59 @@ def start_search() -> bool:
         try:
             pipeline.run_search(db, cfg, emb)
         except pipeline.RunBusy:
-            pass
+            return
         except Exception as e:  # noqa: BLE001  steht bereits als fehlgeschlagener Lauf in der Datenbank
             print("Suchlauf fehlgeschlagen:", type(e).__name__, flush=True)
+            return
+        start_checks()                       # neue relevante Stellen gleich verifizieren
 
     threading.Thread(target=work, daemon=True, name="auto-search").start()
     return True
+
+
+BATCH_POLL_S = float(os.environ.get("AUTO_BATCH_POLL", "60"))
+
+
+def load_cv() -> dict | None:
+    try:
+        return json.loads(CV_FILE.read_text(encoding="utf-8")) if CV_FILE.exists() else None
+    except (OSError, ValueError):
+        return None
+
+
+def start_checks() -> None:
+    """Prüflauf (Verifizierung + Extraktion) im Hintergrund. Solange Batches offen sind, wird regelmäßig
+    nachgesehen. Läuft schon einer, wird er nur geweckt."""
+    from auto import checks
+
+    with _AUTO_LOCK:
+        t = _AUTO.get("checker")
+        if t and t.is_alive():
+            _AUTO["wake"].set()
+            return
+        wake = _AUTO["wake"] = threading.Event()
+
+        def work():
+            db = auto_db()
+            try:
+                while True:
+                    wake.clear()
+                    try:
+                        checks.run_checks(db, auto_settings.load(db), auto_keystore(), load_cv())
+                    except checks.ChecksBusy:
+                        pass
+                    with _AUTO_LOCK:
+                        if not wake.is_set() and not db.one("SELECT 1 FROM batches WHERE status = 'pending'"):
+                            _AUTO.pop("checker", None)
+                            return
+                    wake.wait(BATCH_POLL_S)
+            except Exception as e:  # noqa: BLE001  steht unter checks_last
+                print("Prüflauf fehlgeschlagen:", type(e).__name__, flush=True)
+                with _AUTO_LOCK:
+                    _AUTO.pop("checker", None)
+
+        _AUTO["checker"] = threading.Thread(target=work, daemon=True, name="auto-checks")
+        _AUTO["checker"].start()
 
 
 JOB_FIELDS = ("id", "source", "url", "title", "company", "location", "remote", "salary_min", "salary_max",
@@ -102,15 +149,24 @@ JOB_FIELDS = ("id", "source", "url", "title", "company", "location", "remote", "
 
 def list_jobs(db: Database, query: str) -> dict:
     q = parse_qs(query)
-    status = (q.get("status") or ["scored"])[0]
-    if status not in ("all", "new", "filtered", "scored", "verified", "rejected", "extracted", "ready", "applied", "archived"):
+    status = (q.get("status") or ["active"])[0]
+    if status not in ("all", "active", "new", "filtered", "scored", "verified", "rejected", "extracted", "ready", "applied", "archived"):
         raise ValueError("status")
     limit = min(max(int((q.get("limit") or ["100"])[0]), 1), 500)
-    where, params = ("", ()) if status == "all" else ("WHERE j.status = ?", (status,))
-    rows = db.all(f"""SELECT j.*, f.vote FROM jobs j LEFT JOIN feedback f ON f.job_id = j.id {where}
+    if status == "all":
+        where, params = "", ()
+    elif status == "active":                 # bewertet und nicht verworfen
+        where, params = "WHERE j.status IN ('scored', 'verified', 'extracted')", ()
+    else:
+        where, params = "WHERE j.status = ?", (status,)
+    rows = db.all(f"""SELECT j.*, f.vote, cv.result AS verify, ce.result AS extract FROM jobs j
+                      LEFT JOIN feedback f ON f.job_id = j.id
+                      LEFT JOIN job_checks cv ON cv.job_id = j.id AND cv.kind = 'verify'
+                      LEFT JOIN job_checks ce ON ce.job_id = j.id AND ce.kind = 'extract' {where}
                       ORDER BY j.score IS NULL, j.score DESC, j.found_at DESC LIMIT ?""", (*params, limit))
     items = [{**{k: r[k] for k in JOB_FIELDS}, "remote": None if r["remote"] is None else bool(r["remote"]),
-              "vote": r["vote"] or 0} for r in rows]
+              "vote": r["vote"] or 0, "verify": json.loads(r["verify"]) if r["verify"] else None,
+              "extract": json.loads(r["extract"]) if r["extract"] else None} for r in rows]
     return {"items": items, "threshold": auto_settings.load(db)["relevance_threshold"]}
 
 
@@ -212,6 +268,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._auto(lambda: usage_summary(auto_db()))
         if path == "/api/auto/jobs":
             return self._auto(lambda: list_jobs(auto_db(), urlsplit(self.path).query))
+        if path == "/api/auto/checks":
+            from auto import checks
+            return self._auto(lambda: checks.status(auto_db()))
         if path == "/api/auto/runs/latest":
             return self._auto(lambda: {"run": latest_run(auto_db())})
         if path == "/api/cv":
@@ -406,6 +465,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(409, {"error": "Es läuft bereits eine Suche.", "code": "busy"})
             except (ValueError, OverflowError, json.JSONDecodeError):
                 return self._json(400, {"error": "Ungültige Anfrage.", "code": "bad_request"})
+        if route == "/api/auto/checks":
+            try:
+                self._auto_body(1000)
+            except (ValueError, OverflowError, json.JSONDecodeError):
+                return self._json(400, {"error": "Ungültige Anfrage.", "code": "bad_request"})
+            start_checks()
+            return self._json(202, {"started": True})
         if route == "/api/import":
             return self._import()
         if route == "/api/match":
@@ -423,5 +489,8 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     DATA.mkdir(parents=True, exist_ok=True)
+    if auto_available() and (DATA / "auto.db").exists() \
+            and auto_db().one("SELECT 1 FROM batches WHERE status = 'pending'"):
+        start_checks()                       # nach Neustart offene Batches weiter abholen
     print(f"Lebenslauf-Builder läuft auf Port {PORT} (Daten: {DATA})", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

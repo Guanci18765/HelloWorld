@@ -201,14 +201,18 @@ def make_provider(step: str, settings: dict, keys: Keystore, claude_client=None)
     conf = settings["providers"][step]
     provider, model = conf["provider"], conf["model"]
     if provider == "anthropic":
-        key = keys.get("anthropic") or os.environ.get("ANTHROPIC_API_KEY", "").strip()
-        if not key and claude_client is None:
-            raise ProviderError("Kein Anthropic-Key hinterlegt (Einstellungen → Anbieter).")
-        return ClaudeProvider(key, model, client=claude_client)
+        return make_claude(keys, model, claude_client)
     key = keys.get(provider)
     if not key and provider != "custom":
-        raise ProviderError(f"Kein Key für {provider} hinterlegt (Einstellungen → Anbieter).")
+        raise ProviderError(f"Kein Key für {provider} hinterlegt (Suche & Automatik → Anbieter).")
     return HttpProvider(provider, key, model, settings.get("custom_base_url", ""))
+
+
+def make_claude(keys: Keystore, model: str, claude_client=None) -> ClaudeProvider:
+    key = keys.get("anthropic") or os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    if not key and claude_client is None:
+        raise ProviderError("Kein Anthropic-Key hinterlegt (Suche & Automatik → Anthropic-Key).")
+    return ClaudeProvider(key, model, client=claude_client)
 
 
 def log_call(db: Database, step: str, provider: str, result: Result, batch: bool = False, job_id: int | None = None) -> float | None:
