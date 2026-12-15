@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT))
 import anthropic  # noqa: E402
 
 from auto import db as dbmod  # noqa: E402
-from auto import embed, filters, pipeline, providers, settings, sources  # noqa: E402
+from auto import checks, embed, filters, pipeline, providers, settings, sources  # noqa: E402
 from auto.db import Database  # noqa: E402
 from auto.keystore import Keystore, KeystoreError  # noqa: E402
 from auto.pricing import Usage, cost_usd  # noqa: E402
@@ -41,6 +41,7 @@ class MockAnthropic:
         self.raw_text: str | None = None
         self.status = 200
         self.batches: dict[str, dict] = {}
+        self.fail_ids: set[str] = set()       # diese custom_ids liefert die Batch-API als „errored“
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -56,7 +57,8 @@ class MockAnthropic:
                 self.wfile.write(b)
 
             def _message(self, body):
-                text = outer.raw_text if outer.raw_text is not None else json.dumps(outer.reply)
+                reply = outer.reply(body) if callable(outer.reply) else outer.reply
+                text = outer.raw_text if outer.raw_text is not None else json.dumps(reply)
                 return {"id": "msg_1", "type": "message", "role": "assistant", "model": body["model"],
                         "content": [{"type": "text", "text": text}] if outer.stop_reason != "refusal" else [],
                         "stop_reason": outer.stop_reason, "stop_sequence": None,
@@ -80,7 +82,7 @@ class MockAnthropic:
                     b = outer.batches[parts[3]]
                     lines = []
                     for cid, params in reversed(b["requests"]):          # absichtlich andere Reihenfolge
-                        if cid.endswith("err"):
+                        if cid.endswith("err") or cid in outer.fail_ids:
                             res = {"type": "errored", "error": {"type": "error", "error": {"type": "invalid_request_error", "message": "x"}}}
                         elif cid.endswith("exp"):
                             res = {"type": "expired"}
@@ -654,6 +656,199 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual((last["status"], last["error"]), ("failed", "RuntimeError: kaputt"))
 
 
+JOB_TEXT = """Wir sind ein Softwarehaus in Hamburg.
+Deine Aufgaben:
+• Backend-Entwicklung mit Python
+Dein Profil:
+• Studium der Informatik oder vergleichbar
+• Sehr gute Kenntnisse in Python und Docker
+• Deutsch fließend
+Wünschenswert:
+• Erfahrung mit Kubernetes
+Wir bieten:
+• Obstkorb und Homeoffice"""
+CV = {"personal": {"name": "Max Muster", "title": "Werkstudent IT", "email": "max@example.org", "phone": "+49 170 1234567"},
+      "summary": {"text": "Informatikstudent mit Fokus auf Backend."},
+      "experience": [{"jobtitle": "IT-Werkstudent", "company": "Beispiel GmbH", "start": "4/2026", "end": "jetzt",
+                      "desc": "- Support\n- Python-Tools, Kontakt: max@example.org"}],
+      "education": [{"degree": "B.Sc. Informatik", "school": "TU Hamburg", "start": "2023", "end": "Heute"}],
+      "skills": [{"name": "Python, Docker"}], "languages": [{"name": "Deutsch", "level": "Muttersprache"}],
+      "projects": [], "certifications": [], "hobbies": {"text": ""}}
+
+
+def check_reply(body: dict) -> dict:
+    """Antwort je Schritt (am Schema erkennbar). Bäcker-Stellen passen nicht."""
+    props = body["output_config"]["format"]["schema"]["properties"]
+    text = body["messages"][0]["content"]
+    if "decision" in props:
+        bad = "Bäcker" in text or "Brot" in text
+        return {"decision": "passt_nicht" if bad else "passt", "seniority": "passt", "field_match": not bad,
+                "dealbreakers": ["Fachfremd"] if bad else [], "reason": "Fachfremd." if bad else "Passt zum Profil."}
+    return {"muss": ["Studium der Informatik", "Python", "Docker", "Deutsch fließend"], "kann": ["Kubernetes"],
+            "keywords": ["Python", "Docker", "Kubernetes", "Informatik"]}
+
+
+def _job(db, title, text, score, status="scored"):
+    import hashlib
+    return db.execute("""INSERT INTO jobs(source, title, company, location, content_hash, found_at, text, status, score)
+                         VALUES('rss', ?, 'Alpha', 'Hamburg', ?, '2026-12-15', ?, ?, ?)""",
+                      (title, hashlib.sha1(title.encode()).hexdigest(), text, status, score)).lastrowid
+
+
+class ChecksTest(unittest.TestCase):
+    def setUp(self):
+        self.db = Database(":memory:")
+        self.keys = Keystore(Path(tempfile.mkdtemp()) / "secrets.json")
+        self.cfg = settings.validate({"profile": PROFILE, "relevance_threshold": 0.5}, settings.DEFAULTS)
+
+    def test_texts_and_clean(self):
+        t = checks.cv_to_text(CV)
+        self.assertIn("IT-Werkstudent, Beispiel GmbH (4/2026–jetzt)", t)
+        self.assertIn("Kenntnisse: Python, Docker", t)
+        self.assertIn("Deutsch (Muttersprache)", t)
+        self.assertNotIn("max@example.org", t)
+        self.assertNotIn("Max Muster", t)
+        self.assertNotIn("1234567", t)
+        self.assertEqual(checks.cv_to_text(None), "")
+        self.assertEqual(checks.cv_to_text({"experience": "kaputt", "personal": None, "skills": [1, None]}), "")
+        sec = checks.profile_section(JOB_TEXT)
+        self.assertIn("Sehr gute Kenntnisse in Python", sec)
+        self.assertIn("Kubernetes", sec)
+        self.assertNotIn("Obstkorb", sec)
+        self.assertNotIn("Backend-Entwicklung", sec)
+        self.assertEqual(checks.profile_section("Kurzer Text ohne Abschnitte."), "Kurzer Text ohne Abschnitte.")
+        ok = {"decision": "passt", "seniority": "zu_hoch", "field_match": True, "dealbreakers": ["a", "A", " "], "reason": " x  y "}
+        self.assertEqual(checks.clean("verify", ok)["dealbreakers"], ["a"])
+        self.assertEqual(checks.clean("verify", ok)["reason"], "x y")
+        self.assertIsNone(checks.clean("verify", {**ok, "decision": "vielleicht"}))
+        self.assertIsNone(checks.clean("verify", {**ok, "field_match": "ja"}))
+        self.assertEqual(checks.clean("verify", {**ok, "seniority": "?"})["seniority"], "unklar")
+        self.assertIsNone(checks.clean("extract", {"muss": ["a"], "kann": []}))
+        self.assertIsNone(checks.clean("extract", {"muss": [1], "kann": [], "keywords": []}))
+        self.assertEqual(len(checks.clean("extract", {"muss": [f"m{i}" for i in range(40)], "kann": [], "keywords": []})["muss"]), 25)
+
+    def test_batch_flow(self):
+        good = _job(self.db, "Python-Entwickler (m/w/d)", JOB_TEXT, 0.8)
+        baker = _job(self.db, "Bäcker (m/w/d)", "Brot backen. " * 30, 0.6)
+        low = _job(self.db, "Koch", "Kochen", 0.2)
+        with MockAnthropic() as mock:
+            mock.reply = check_reply
+            client = mock.client()
+            r = checks.run_checks(self.db, self.cfg, self.keys, CV, claude_client=client)
+            self.assertEqual((r["counts"]["submitted"], r["counts"]["pending"], r["errors"]), (2, 1, []))
+            sub = mock.requests[-1]
+            self.assertEqual(sub["path"], "/v1/messages/batches")
+            reqs = {q["custom_id"]: q["params"] for q in sub["body"]["requests"]}
+            self.assertEqual(set(reqs), {f"job-{good}", f"job-{baker}"}, "nur über der Schwelle")
+            p = reqs[f"job-{good}"]
+            self.assertEqual(p["model"], "claude-sonnet-5-5")
+            self.assertEqual(p["output_config"]["effort"], "low")
+            self.assertEqual(p["system"][-1]["cache_control"], {"type": "ephemeral"})
+            self.assertIn("Kenntnisse: Python, Docker", p["system"][-1]["text"], "Lebenslauf im gecachten Teil")
+            self.assertNotIn("max@example.org", json.dumps(p))
+            self.assertIn("<anzeige>", p["messages"][0]["content"])
+            self.assertNotIn("fallbacks", p, "keine Fallbacks in der Batch API")
+            self.assertEqual(self.db.one("SELECT status FROM batches")["status"], "pending")
+
+            n = len(mock.requests)
+            r = checks.run_checks(self.db, self.cfg, self.keys, CV, claude_client=client)
+            self.assertEqual((r["counts"]["pending"], r["counts"]["submitted"]), (1, 0))
+            self.assertEqual(len(mock.requests), n, "nichts doppelt einreichen, solange der Batch läuft")
+
+            for b in mock.batches.values():
+                b["status"] = "ended"
+            r = checks.run_checks(self.db, self.cfg, self.keys, CV, claude_client=client)
+            self.assertEqual({k: r["counts"][k] for k in ("verified", "rejected", "submitted")}, {"verified": 1, "rejected": 1, "submitted": 1})
+            st = {x["id"]: x for x in self.db.all("SELECT * FROM jobs")}
+            self.assertEqual((st[good]["status"], st[baker]["status"], st[low]["status"]), ("verified", "rejected", "scored"))
+            self.assertEqual(st[baker]["filter_reason"], "KI: Fachfremd.")
+            ext = mock.requests[-1]["body"]["requests"]
+            self.assertEqual([q["custom_id"] for q in ext], [f"job-{good}"])
+            self.assertEqual(ext[0]["params"]["model"], "claude-haiku-5-5")
+            self.assertNotIn("Obstkorb", ext[0]["params"]["messages"][0]["content"], "nur der Anforderungsteil")
+            self.assertIn("Sehr gute Kenntnisse", st[good]["profile_text"])
+
+            for b in mock.batches.values():
+                b["status"] = "ended"
+            r = checks.run_checks(self.db, self.cfg, self.keys, CV, claude_client=client)
+            self.assertEqual((r["counts"]["extracted"], r["counts"]["pending"]), (1, 0))
+            self.assertEqual(self.db.one("SELECT status FROM jobs WHERE id = ?", (good,))["status"], "extracted")
+            res = json.loads(self.db.one("SELECT result FROM job_checks WHERE job_id = ? AND kind = 'extract'", (good,))["result"])
+            self.assertEqual(res["kann"], ["Kubernetes"])
+            calls = self.db.all("SELECT * FROM llm_calls ORDER BY id")
+            self.assertEqual([(c["step"], c["batch"], c["ok"]) for c in calls], [("verify", 1, 1)] * 2 + [("extract", 1, 1)])
+            self.assertTrue(all(c["cost_usd"] > 0 for c in calls))
+            self.assertEqual(self.db.one("SELECT COUNT(*) FROM batches WHERE status = 'ended'")[0], 2)
+            self.assertEqual(checks.status(self.db)["pendingBatches"], 0)
+            self.assertEqual(checks.status(self.db)["last"]["counts"]["extracted"], 1)
+
+    def test_errors_retry_and_sync(self):
+        a = _job(self.db, "Python-Entwickler", JOB_TEXT, 0.9)
+        r = checks.run_checks(self.db, self.cfg, self.keys, CV)
+        self.assertIn("Kein Anthropic-Key", r["errors"][0])
+        self.assertEqual(self.db.get_setting("checks_last")["errors"], r["errors"])
+        with MockAnthropic() as mock:
+            mock.reply = check_reply
+            client = mock.client()
+            mock.fail_ids = {f"job-{a}"}
+            checks.run_checks(self.db, self.cfg, self.keys, CV, claude_client=client)
+            for b in mock.batches.values():
+                b["status"] = "ended"
+            r = checks.run_checks(self.db, self.cfg, self.keys, CV, claude_client=client)
+            self.assertEqual((r["counts"]["failed"], r["counts"]["submitted"]), (1, 1), "fehlgeschlagen → neu eingereicht")
+            for b in mock.batches.values():
+                b["status"] = "ended"
+            r = checks.run_checks(self.db, self.cfg, self.keys, CV, claude_client=client)
+            self.assertEqual((r["counts"]["failed"], r["counts"]["submitted"]), (1, 0), "nach 2 Versuchen Schluss")
+            self.assertEqual(self.db.one("SELECT status FROM jobs WHERE id = ?", (a,))["status"], "scored")
+
+            b2 = _job(self.db, "Backend-Entwickler", JOB_TEXT, 0.9)
+            cfg = {**self.cfg, "use_batch": False}
+            n = len(mock.requests)
+            r = checks.run_checks(self.db, cfg, self.keys, CV, claude_client=client)
+            self.assertEqual((r["counts"]["verified"], r["counts"]["extracted"]), (1, 1), "synchron: beide Schritte in einem Lauf")
+            self.assertEqual([q["path"].split("?")[0] for q in mock.requests[n:]], ["/v1/messages"] * 2)
+            self.assertEqual(mock.requests[n]["body"]["fallbacks"], "default", "Sonnet synchron mit Fallbacks")
+            self.assertIn(providers.FALLBACK_BETA, mock.requests[n]["headers"]["anthropic-beta"])
+            self.assertNotIn("fallbacks", mock.requests[n + 1]["body"], "Haiku ohne Fallbacks")
+            self.assertEqual(self.db.one("SELECT status FROM jobs WHERE id = ?", (b2,))["status"], "extracted")
+
+            c = _job(self.db, "Data Engineer", JOB_TEXT, 0.9)
+            mock.raw_text = "kein json"
+            r = checks.run_checks(self.db, cfg, self.keys, CV, claude_client=client)
+            self.assertEqual(r["counts"]["failed"], 1)
+            self.assertEqual(self.db.one("SELECT error FROM llm_calls ORDER BY id DESC LIMIT 1")["error"], "Die KI hat kein gültiges JSON geliefert.")
+            mock.raw_text, mock.status = None, 401
+            r = checks.run_checks(self.db, cfg, self.keys, CV, claude_client=client)
+            self.assertIn("Anthropic-Key wurde abgelehnt", r["errors"][0])
+            self.assertEqual(self.db.one("SELECT status FROM jobs WHERE id = ?", (c,))["status"], "scored")
+
+    def test_other_provider_schema_check(self):
+        _job(self.db, "Python-Entwickler", JOB_TEXT, 0.9)
+        with MockOpenAI({"decision": "passt"}) as mock:
+            self.keys.update({"openai": "sk-test-openai-1234"})
+            os.environ["OPENAI_BASE_URL"] = mock.url
+            try:
+                cfg = settings.validate({"providers": {"verify": {"provider": "openai", "model": "gpt-test"}}}, self.cfg)
+                r = checks.run_checks(self.db, cfg, self.keys, None)
+            finally:
+                del os.environ["OPENAI_BASE_URL"]
+            self.assertEqual(r["counts"]["failed"], 1)
+            self.assertEqual(len(mock.requests), 1, "kein Batch bei anderen Anbietern")
+            self.assertIn("kein Lebenslauf gespeichert", json.dumps(mock.requests[0]["body"], ensure_ascii=False))
+            row = self.db.one("SELECT * FROM llm_calls")
+            self.assertEqual((row["provider"], row["ok"], row["error"]), ("openai", 0, "Antwort passt nicht zum Schema."))
+
+    def test_busy(self):
+        checks.CHECK_LOCK.acquire()
+        try:
+            with self.assertRaises(checks.ChecksBusy):
+                checks.run_checks(self.db, self.cfg, self.keys, None)
+            self.assertTrue(checks.status(self.db)["running"])
+        finally:
+            checks.CHECK_LOCK.release()
+
+
 @unittest.skipUnless(os.environ.get("AUTO_REAL_EMBED") == "1", "echtes Modell nur mit AUTO_REAL_EMBED=1 (Download)")
 class RealEmbeddingTest(unittest.TestCase):
     def test_default_model_ranks_german_jobs(self):
@@ -681,7 +876,10 @@ class ServerTest(unittest.TestCase):
         port = _free_port()
         env = {k: v for k, v in os.environ.items() if not k.startswith("ANTHROPIC_")}
         cls.ba = MockBA(BA_OFFERS, BA_DETAILS).__enter__()
-        env.update(PORT=str(port), DATA_DIR=str(cls.data), BA_BASE_URL=cls.ba.url, ALLOW_PRIVATE_FETCH="1", AUTO_EMBEDDER="hash")
+        cls.claude = MockAnthropic().__enter__()
+        cls.claude.reply = check_reply
+        env.update(PORT=str(port), DATA_DIR=str(cls.data), BA_BASE_URL=cls.ba.url, ALLOW_PRIVATE_FETCH="1", AUTO_EMBEDDER="hash",
+                   ANTHROPIC_BASE_URL=cls.claude.url, AUTO_BATCH_POLL="0.2")
         cls.proc = subprocess.Popen([sys.executable, str(ROOT / "server.py")], env=env,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         cls.base = f"http://127.0.0.1:{port}"
@@ -700,6 +898,7 @@ class ServerTest(unittest.TestCase):
         cls.proc.terminate()
         cls.proc.wait(timeout=5)
         cls.ba.__exit__()
+        cls.claude.__exit__()
 
     def call(self, method, path, body=None, ctype="application/json"):
         data = json.dumps(body).encode() if body is not None else None
@@ -741,6 +940,8 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((st, d), (200, {"steps": {}, "totalUsd": 0}))
 
     def test_2_search_jobs_feedback(self):
+        urllib.request.urlopen(urllib.request.Request(self.base + "/api/cv", data=json.dumps(CV).encode(), method="PUT",
+                                                      headers={"Content-Type": "application/json"}), timeout=5)
         st, d = self.call("PUT", "/api/auto/settings", {"profile": {**PROFILE, "max_age_days": 100}, "relevance_threshold": 0.1})
         self.assertEqual(st, 200)
         self.assertEqual(self.call("POST", "/api/auto/search", {}, ctype="text/plain")[0], 400)
@@ -770,6 +971,44 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.call("PUT", f"/api/auto/jobs/{jid}/feedback", {"vote": True})[0], 400)
         self.assertEqual(self.call("PUT", "/api/auto/jobs/99999/feedback", {"vote": 1})[0], 404)
 
+    def wait(self, cond, what):
+        for _ in range(100):
+            d = self.call("GET", "/api/auto/checks")[1]
+            if cond(d):
+                return d
+            time.sleep(0.1)
+        self.fail(f"{what}: {d}")
+
+    def test_3_checks(self):
+        d = self.wait(lambda d: d["pendingBatches"] >= 1 and not d["running"], "Suche startet die Verifizierung selbst")
+        first = self.claude.requests[0]
+        self.assertEqual(first["path"], "/v1/messages/batches")
+        self.assertEqual(first["headers"]["authorization"], "Bearer sk-ant-api03-SECRETSECRET9876", "Key aus dem Keystore")
+        self.assertIn("Kenntnisse: Python, Docker", first["body"]["requests"][0]["params"]["system"][-1]["text"],
+                      "gespeicherter Lebenslauf im gecachten Kontext")
+        self.assertEqual(self.call("POST", "/api/auto/checks", {}, ctype="text/plain")[0], 400)
+
+        def drained(d):
+            for b in list(self.claude.batches.values()):
+                b["status"] = "ended"
+            return d["pendingBatches"] == 0 and not d["running"] and d["jobs"]["extracted"] == 2
+        d = self.wait(drained, "Batches abgeholt, Extraktion fertig")
+        self.assertEqual(d["last"]["errors"], [])
+        items = self.call("GET", "/api/auto/jobs?status=extracted")[1]["items"]
+        self.assertEqual(sorted(i["title"] for i in items), ["Python-Entwickler (m/w/d)", "Werkstudent IT-Support (m/w/d)"])
+        self.assertEqual(items[0]["verify"]["decision"], "passt")
+        self.assertEqual(items[0]["extract"]["kann"], ["Kubernetes"])
+        models = {r["params"]["model"] for q in self.claude.requests for r in q["body"]["requests"]}
+        self.assertEqual(models, {"claude-sonnet-5-5", "claude-haiku-5-5"})
+
+        self.assertEqual(self.call("PUT", "/api/auto/settings", {"relevance_threshold": 0})[0], 200)
+        self.assertEqual(self.call("POST", "/api/auto/checks", {}), (202, {"started": True}))
+        d = self.wait(lambda d: drained(d) and d["jobs"]["rejected"] == 1, "Bäcker unter alter Schwelle, jetzt geprüft")
+        rej = self.call("GET", "/api/auto/jobs?status=rejected")[1]["items"]
+        self.assertEqual([(i["title"], i["filter_reason"]) for i in rej], [("Bäcker (m/w/d)", "KI: Fachfremd.")])
+        usage = self.call("GET", "/api/auto/usage")[1]
+        self.assertEqual((usage["steps"]["verify"]["calls"], usage["steps"]["extract"]["calls"]), (3, 2))
+        self.assertGreater(usage["totalUsd"], 0)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -2123,6 +2123,60 @@ def t63(b):
         assert not pg.is_visible("#nb-feed") and not errs; ctx.close()
 
 
+@story("US-64", "KI-Prüfung: relevante Stellen verifizieren und Anforderungen erkennen (Batch API)")
+def t64(b):
+    sys.path.insert(0, str(ROOT / "tests")); import test_auto as ta
+    with ta.MockBA(ta.BA_OFFERS, ta.BA_DETAILS) as ba, ta.MockAnthropic() as claude, \
+            server(env={"BA_BASE_URL": ba.url, "ALLOW_PRIVATE_FETCH": "1", "AUTO_EMBEDDER": "hash",
+                        "ANTHROPIC_BASE_URL": claude.url, "AUTO_BATCH_POLL": "0.3"}) as (base, data):
+        claude.reply = ta.check_reply
+        ctx, pg, errs = open_app(b, base)
+        pg.wait_for_function("document.getElementById('ng-auto').style.display === ''")
+        pg.click("#nb-autoset"); pg.wait_for_selector("#as-key")
+        assert pg.is_checked("#as-batch") and pg.get_attribute("#as-key", "type") == "password"
+        pg.fill("#as-text", "Softwareentwicklung mit Python, Docker, Kubernetes, IT-Support")
+        pg.fill("#as-keywords", "Python"); pg.fill("#as-locations", "Hamburg"); pg.fill("#as-exclude", "Senior")
+        pg.fill("#as-age", "100"); pg.fill("#as-threshold", "0")
+        pg.fill("#as-key", "falsch"); pg.click("#as-save"); pg.wait_for_selector("#as-msg.err")
+        assert "ungültiges Format" in pg.inner_text("#as-msg")
+        assert pg.input_value("#as-text").startswith("Softwareentwicklung") and pg.input_value("#as-threshold") == "0", "Eingaben bleiben nach Fehler stehen"
+        pg.fill("#as-key", "sk-ant-api03-TESTKEY12345678"); pg.click("#as-save"); pg.wait_for_selector("#as-msg.ok")
+        assert "•••5678" in pg.get_attribute("#as-key", "placeholder") and pg.input_value("#as-key") == ""
+        assert "TESTKEY" not in http("GET", base + "/api/auto/settings")[2].decode()
+        pg.click("#nb-feed"); pg.wait_for_selector("#af-search"); pg.click("#af-search")
+        pg.wait_for_selector("#af-checks", timeout=20000)
+        pg.wait_for_function("document.getElementById('af-checks') && document.getElementById('af-checks').textContent.includes('in Bearbeitung')", timeout=20000)
+        sent = claude.requests[0]
+        assert sent["path"] == "/v1/messages/batches" and sent["headers"]["authorization"] == "Bearer sk-ant-api03-TESTKEY12345678"
+        for _ in range(120):                                          # Batches „fertig“ melden, bis alles durch ist
+            for x in list(claude.batches.values()):
+                x["status"] = "ended"
+            if pg.locator(".af-req").count() == 2:
+                break
+            time.sleep(0.25)
+        assert pg.locator(".af-req").count() == 2, pg.inner_text("#ed-body")
+        assert len(pg.locator(".af-item").all()) == 2, "Verworfene verschwinden aus „Aktuell“"
+        txt = pg.inner_text("#af-list")
+        assert "passt laut KI" in txt and "Muss: Studium der Informatik, Python, Docker, Deutsch fließend" in txt and "Kann: Kubernetes" in txt, txt
+        pg.wait_for_function("document.getElementById('af-checks').textContent.includes('2 passend mit Anforderungen') && document.getElementById('af-checks').textContent.includes('1 verworfen')")
+        pg.select_option("#af-filter", "rejected"); pg.wait_for_selector("#af-list")
+        assert "Bäcker" in pg.inner_text("#af-list") and "KI: Fachfremd." in pg.inner_text("#af-list")
+        pg.select_option("#af-filter", "active"); pg.wait_for_selector(".af-req")
+        for w in (390, 820, 1024, 1440):
+            pg.set_viewport_size({"width": w, "height": 900})
+            if w <= 900: pg.evaluate("setView('edit')")
+            assert no_hscroll(pg), f"horizontales Scrollen bei {w}px"
+        assert not errs, errs; ctx.close()
+    with server(env={"AUTO_EMBEDDER": "hash"}) as (base, data):                         # leere Datenbank: nichts zu prüfen
+        st, _, _ = http("POST", base + "/api/auto/checks", b"{}", {"Content-Type": "application/json"})
+        assert st == 202
+        for _ in range(50):
+            d = json.loads(http("GET", base + "/api/auto/checks")[2])
+            if d["last"]: break
+            time.sleep(0.1)
+        assert d["last"]["errors"] == [], d          # keine relevanten Stellen → nichts zu prüfen, kein Fehler
+
+
 # ───────── Runner ─────────
 if __name__ == "__main__":
     only = set(sys.argv[1:])

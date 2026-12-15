@@ -37,6 +37,7 @@ DEFAULTS: dict = {
     },
     "custom_base_url": "",          # OpenAI-kompatibel, z. B. Ollama: http://host.docker.internal:11434/v1
     "relevance_threshold": 0.55,    # ab diesem Embedding-Score wird verifiziert
+    "use_batch": True,              # Claude: Batch API (50 % günstiger, Ergebnis nach Minuten bis Stunden)
     "weekly_limit": 10,
     "auto_send": False,
     "cover_letter": False,
@@ -148,6 +149,7 @@ def validate(patch: dict, current: dict | None = None) -> dict:
     if isinstance(t, bool) or not isinstance(t, (int, float)) or not 0 <= t <= 1:
         raise SettingsError("Relevanz-Schwelle: Zahl von 0 bis 1 erwartet.")
     s["relevance_threshold"] = float(t)
+    s["use_batch"] = _bool(s["use_batch"], "Batch API")
     s["weekly_limit"] = _int(s["weekly_limit"], "Wochenlimit", 0, 200)
     s["auto_send"] = _bool(s["auto_send"], "Auto-Versand")
     s["cover_letter"] = _bool(s["cover_letter"], "Anschreiben")

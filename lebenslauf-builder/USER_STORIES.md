@@ -364,5 +364,12 @@ Als Bewerber:in möchte ich passende Stellen automatisch finden lassen und nach 
 - Die Relevanz entsteht lokal per Embedding (kein API-Key nötig). 👍/👎 verschiebt die Bewertung ähnlicher Stellen sofort.
 - Im Browser-Modus ohne Server sind diese Bereiche ausgeblendet.
 
+**US-64 KI-Prüfung**
+Als Bewerber:in möchte ich, dass relevante Stellen von der KI geprüft und ihre Anforderungen erkannt werden, damit ich nur Stellen sehe, die wirklich passen, und weiß, was verlangt wird.
+- Unter „Suche & Automatik“ hinterlege ich meinen Anthropic-Key (wird nur maskiert angezeigt, bleibt auf dem Server) und wähle, ob die Batch API genutzt wird (50 % günstiger, Ergebnis nach Minuten bis Stunden). Ungültige Eingaben werden mit Grund abgelehnt, meine Eingaben bleiben dabei stehen.
+- Nach jeder Suche startet die Prüfung selbst, „KI-Prüfung“ startet sie von Hand. Nur Stellen über der Relevanz-Schwelle werden verifiziert (Sonnet: Fachrichtung, Seniorität, harte Ausschlussgründe, mit meinem Lebenslauf und Wunschprofil), nur passende danach extrahiert (Haiku: nur der Anforderungsteil der Anzeige → Muss, Kann, Keywords).
+- Im Job-Feed sehe ich den Stand der Prüfung, je Stelle „passt laut KI“ mit Begründung und die erkannten Muss-/Kann-Anforderungen. Verworfene Stellen verschwinden aus „Aktuell“ und stehen mit Grund unter „Von der KI verworfen“.
+- Fehler (kein Key, Key abgelehnt, ungültige Antwort) werden angezeigt; eine Stelle wird höchstens zweimal versucht. Kosten jedes Aufrufs werden protokolliert.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.
