@@ -2301,11 +2301,13 @@ def t67(b):
         ctx, pg, errs = open_app(b, base)
         pg.on("dialog", lambda d: d.accept())
         pg.wait_for_function("document.getElementById('ng-auto').style.display === ''")
-        pg.click("#nb-autoset"); pg.wait_for_selector("#as-smtp-host")
+        pg.click("#nb-autoset"); pg.wait_for_selector("#as-text")
+        assert pg.locator("#as-smtp-host").count() == 0, "E-Mail-Versand hat einen eigenen Tab"
+        pg.click("#nb-mail"); pg.wait_for_selector("#as-smtp-host")
         assert not pg.is_checked("#as-autosend"), "Auto-Versand ist standardmäßig aus"
         pg.fill("#as-smtp-host", "127.0.0.1"); pg.fill("#as-smtp-port", str(smtp.port)); pg.fill("#as-smtp-user", "max")
         pg.fill("#as-smtp-pass", "geheim pw"); pg.fill("#as-smtp-from", "max@example.org"); pg.uncheck("#as-smtp-tls")
-        pg.click("#as-save"); pg.wait_for_selector("#as-msg.ok")
+        pg.click("#mail-save"); pg.wait_for_selector("#mail-msg.ok")
         assert "Passwort gespeichert" in pg.get_attribute("#as-smtp-pass", "placeholder")
         assert "geheim" not in http("GET", base + "/api/auto/settings")[2].decode()
         pg.click("#nb-review"); pg.wait_for_selector(".rq-job .rq-tailor")
@@ -2340,6 +2342,29 @@ def t67(b):
             pg.set_viewport_size({"width": w, "height": 900})
             if w <= 900: pg.evaluate("setView('edit')")
             assert no_hscroll(pg), f"horizontales Scrollen bei {w}px"
+        assert not errs, errs; ctx.close()
+
+
+@story("US-68", "Gleiche KI wie unter „KI & Import“ für die Automatik übernehmen")
+def t68(b):
+    with server() as (base, data):
+        ctx, pg, errs = open_app(b, base)
+        pg.wait_for_function("document.getElementById('ng-auto').style.display === ''")
+        pg.click("#nb-autoset"); pg.wait_for_selector("#as-provider")
+        assert pg.locator("#as-sameai").count() == 0, "ohne Key in „KI & Import“ kein Haken"
+        pg.evaluate("AI.provider = 'gemini'; AI.key = 'AIza-test-gemini-1234'; AI.model = 'gemini-3.8-flash'; saveAiSettings()")
+        pg.click("#nb-ai"); pg.click("#nb-autoset"); pg.wait_for_selector("#as-sameai")
+        assert "Google Gemini" in pg.inner_text("label:has(#as-sameai)")
+        pg.check("#as-sameai"); assert not pg.is_visible("#as-provider")
+        pg.click("#as-save"); pg.wait_for_selector("#as-msg.ok")
+        st = json.loads(http("GET", base + "/api/auto/settings")[2])
+        assert st["settings"]["providers"]["verify"] == {"provider": "gemini", "model": "gemini-3.8-flash"}, st["settings"]["providers"]
+        assert st["keys"].get("gemini") and st["keys"]["gemini"] != "AIza-test-gemini-1234", "Key gespeichert, nur maskiert sichtbar"
+        pg.reload(); pg.wait_for_function("document.getElementById('ng-auto').style.display === ''")
+        pg.evaluate("AI.provider = 'gemini'; AI.key = 'AIza-test-gemini-1234'")
+        pg.click("#nb-autoset"); pg.wait_for_selector("#as-sameai")
+        assert pg.is_checked("#as-sameai"), "Haken bleibt gespeichert"
+        pg.uncheck("#as-sameai"); assert pg.is_visible("#as-provider")
         assert not errs, errs; ctx.close()
 
 
