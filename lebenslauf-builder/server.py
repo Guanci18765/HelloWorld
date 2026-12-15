@@ -12,6 +12,9 @@ from pathlib import Path
 
 import ai
 import jobs
+from auto import keystore as auto_keys
+from auto import settings as auto_settings
+from auto.db import Database
 
 APP = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("DATA_DIR", APP / "data"))
@@ -26,6 +29,39 @@ STATIC = {
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
     "/icon.svg": ("icon.svg", "image/svg+xml"),
 }
+
+
+_AUTO_LOCK = threading.Lock()
+_AUTO: dict = {}
+
+
+def auto_db() -> Database:
+    """Automatisierung: eine Datenbank pro Prozess, beim ersten Zugriff angelegt."""
+    with _AUTO_LOCK:
+        if "db" not in _AUTO:
+            _AUTO["db"] = Database(DATA / "auto.db")
+        return _AUTO["db"]
+
+
+def auto_keystore() -> auto_keys.Keystore:
+    return auto_keys.Keystore(DATA / "secrets.json")
+
+
+def auto_available() -> bool:
+    try:
+        import anthropic  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def usage_summary(db: Database) -> dict:
+    rows = db.all("""SELECT step, COUNT(*) AS calls, SUM(cost_usd) AS cost, SUM(1 - ok) AS failed,
+                     SUM(input_tokens + cache_write_tokens + cache_read_tokens) AS tokens_in, SUM(output_tokens) AS tokens_out
+                     FROM llm_calls GROUP BY step ORDER BY step""")
+    steps = {r["step"]: {"calls": r["calls"], "costUsd": round(r["cost"] or 0, 6), "failed": r["failed"],
+                         "tokensIn": r["tokens_in"] or 0, "tokensOut": r["tokens_out"] or 0} for r in rows}
+    return {"steps": steps, "totalUsd": round(sum(v["costUsd"] for v in steps.values()), 6)}
 
 
 def render_pdf(cv: dict) -> bytes:
@@ -102,7 +138,11 @@ class Handler(BaseHTTPRequestHandler):
             cfg = ai.server_cfg()
             return self._json(200, {"ai": bool(cfg), "model": cfg["model"] if cfg else None, "byok": True,
                                     "providers": {k: {"label": v["label"], "model": v["model"]} for k, v in ai.PROVIDERS.items()},
-                                    "allowLocal": ai.allow_local()})
+                                    "allowLocal": ai.allow_local(), "auto": auto_available()})
+        if path == "/api/auto/settings":
+            return self._auto(lambda: {"settings": auto_settings.load(auto_db()), "keys": auto_keystore().masked()})
+        if path == "/api/auto/usage":
+            return self._auto(lambda: usage_summary(auto_db()))
         if path == "/api/cv":
             if CV_FILE.exists():
                 return self._send(200, CV_FILE.read_bytes())
@@ -122,8 +162,31 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             self._json(500, {"error": f"Fehler: {e}"})
 
+    def _auto(self, fn):
+        """Automatisierungs-Endpunkte: einheitliche Fehlerbehandlung, Keys nie im Klartext in Antworten."""
+        try:
+            self._json(200, fn())
+        except OverflowError:
+            self._json(413, {"error": "Anfrage zu groß.", "code": "too_large"})
+        except (auto_settings.SettingsError, auto_keys.KeystoreError) as e:
+            self._json(400, {"error": str(e), "code": "invalid"})
+        except (ValueError, json.JSONDecodeError):
+            self._json(400, {"error": "Ungültige Anfrage.", "code": "bad_request"})
+        except Exception as e:  # noqa: BLE001
+            self._json(500, {"error": f"Fehler: {type(e).__name__}", "code": "server_error"})
+
+    def _auto_body(self, limit=100_000):
+        if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
+            raise ValueError("JSON erwartet")
+        return self._read_json(limit)
+
     def do_PUT(self):
-        if self.path.split("?", 1)[0] != "/api/cv":
+        route = self.path.split("?", 1)[0]
+        if route == "/api/auto/settings":
+            return self._auto(lambda: {"settings": auto_settings.save(auto_db(), self._auto_body())})
+        if route == "/api/auto/keys":
+            return self._auto(lambda: {"keys": auto_keystore().update(self._auto_body(10_000))})
+        if route != "/api/cv":
             return self._json(404, {"error": "nicht gefunden"})
         def store(cv):
             save_cv(cv)

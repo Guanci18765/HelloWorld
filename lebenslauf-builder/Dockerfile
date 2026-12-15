@@ -19,6 +19,7 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY server.py jobs.py ai.py index.html manifest.webmanifest icon.svg ./
+COPY auto/ ./auto/
 
 VOLUME /data
 EXPOSE 8080

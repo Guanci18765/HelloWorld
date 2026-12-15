@@ -130,3 +130,4 @@ Fake-Embedder ohne Modell-Download), UI-Stories als neue `US-7x` in `USER_STORIE
 ## Änderungsprotokoll
 - 15.12.2026: Erstfassung.
 - 15.12.2026: Etappe 0 umgesetzt (PR 29, Story US-62).
+- 15.12.2026: Etappe 1 umgesetzt: `auto/` (db, settings, keystore, pricing, providers), Endpunkte `GET/PUT /api/auto/settings`, `PUT /api/auto/keys`, `GET /api/auto/usage`, Tests `tests/test_auto.py`. Server-seitiger Fallback bei Ablehnung (`fallbacks: "default"`) für Sonnet/Opus bei synchronen Aufrufen (nicht in Batches möglich).
