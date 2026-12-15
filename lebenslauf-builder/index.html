@@ -365,6 +365,11 @@ html, body { height: 100%; overflow: hidden; font-family: -apple-system, BlinkMa
 .af-main { flex: 1; min-width: 0; }
 .af-title { font-size: 13px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
 .af-title a { color: inherit; text-decoration: none; } .af-title a:hover { text-decoration: underline; }
+.db-row { display: flex; align-items: center; gap: 8px; font-size: 12px; margin: 4px 0; }
+.db-row .db-label { width: 130px; flex: none; color: var(--text2); }
+.db-row .db-bar { height: 10px; border-radius: 5px; background: var(--accent, #3346D3); min-width: 2px; }
+.db-row .db-n { flex: none; font-weight: 600; }
+.db-find { font-size: 12px; padding: 6px 8px; border-radius: 6px; margin: 4px 0; overflow-wrap: anywhere; }
 .af-score { width: 44px; flex: none; text-align: right; font-size: 12px; font-weight: 600; }
 .af-votes { display: flex; gap: 4px; flex: none; }
 .af-vote { border: 1px solid var(--border2); background: var(--surface); border-radius: 8px; width: 32px; height: 32px; cursor: pointer; color: var(--text2); font-size: 15px; }
@@ -784,6 +789,9 @@ body .mobile-bar button.on i { background: var(--accent-bg); }
 
       <div class="section-group" id="ng-auto" style="display:none">
         <div class="section-group-label">Bewerbungen</div>
+        <button class="nav-btn" onclick="nav('dash')" id="nb-dash">
+          <i class="ti ti-chart-funnel ni"></i><span class="nlabel">Übersicht</span>
+        </button>
         <button class="nav-btn" onclick="nav('feed')" id="nb-feed">
           <i class="ti ti-list-search ni"></i><span class="nlabel">Job-Feed</span>
         </button>
@@ -1046,6 +1054,7 @@ const NAV_META = {
   job:            { title:'Stellenanzeige',       sub:'Link analysieren, ATS-Passung zur Stelle prüfen' },
   ai:             { title:'KI & Import',          sub:'Eigener API-Key und Import alter Lebensläufe (PDF)' },
   feed:           { title:'Job-Feed',             sub:'Gefundene Stellen nach Relevanz, mit 👍/👎 lernt die Suche' },
+  dash:           { title:'Übersicht',            sub:'Funnel, Kosten, Zeitplan und Prüflauf' },
   mail:           { title:'E-Mail-Versand',       sub:'Postfach, Wochenlimit und Auto-Versand' },
   tracker:        { title:'Tracker',              sub:'Stand deiner versendeten Bewerbungen' },
   review:         { title:'Review-Queue',         sub:'Bewerbungsreife Stellen, Lücken und Fragen zu deinen Skills' },
@@ -1062,7 +1071,8 @@ function nav(key) {
   editingEntry = null; editSkill = -1; editLang = -1;
   if (key === 'review') RQ.data = null;
   if (key === 'tracker') TR.data = null;
-  if (key === 'mail') AUTO.mailMsg = null;                  // Automatik-Ansichten beim Öffnen frisch laden
+  if (key === 'mail') AUTO.mailMsg = null;
+  if (key === 'dash') DB.data = null;                  // Automatik-Ansichten beim Öffnen frisch laden
   if (key === 'feed' && !AUTO.busy) AUTO.jobs = null;
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
   const nb = document.getElementById('nb-'+key);
@@ -1097,6 +1107,7 @@ function renderEditor() {
     review:         renderReviewEditor,
     tracker:        renderTrackerEditor,
     mail:           renderMailEditor,
+    dash:           renderDashEditor,
   };
   el.innerHTML = spellBoxHtml() + (map[currentNav] || (() => '<p style="color:var(--text3);padding:20px">In Kürze verfügbar.</p>'))();
 }
@@ -3372,6 +3383,9 @@ function renderAutoSettingsEditor() {
       ${AI.key ? `<label class="jb-sub" style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><input type="checkbox" id="as-sameai" ${autoSameAi() ? 'checked' : ''} onchange="autoSameAiChanged()"> Gleiche KI wie unter „KI &amp; Import“ (${esc((AI_PROVIDERS[AI.provider] || {}).label || AI.provider)}, Key ${esc(maskKey(AI.key))})</label>` : ''}
       <div id="as-own" style="${autoSameAi() ? 'display:none' : ''}"><select class="fselect" id="as-provider" onchange="autoProviderChanged()">${AUTO_PROVIDERS.map(([v, l]) => opt(v, l, s.providers.verify.provider)).join('')}</select>
       <div id="as-prov">${autoProviderFields(s.providers.verify.provider)}</div></div></div>
+    <div class="fgroup"><div class="flabel"><span>Automatisch suchen</span><span class="fhint">solange der Server läuft</span></div>
+      <select class="fselect" id="as-schedule">${[[0, 'Aus (nur per Knopf)'], [6, 'Alle 6 Stunden'], [12, 'Alle 12 Stunden'], [24, 'Täglich'], [48, 'Alle 2 Tage'], [168, 'Wöchentlich']].map(([v, l]) => `<option value="${v}" ${s.schedule_hours === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <div class="jb-sub" style="margin-top:4px">Danach prüft die KI neue relevante Stellen. Gesendet wird nie automatisch, außer du schaltest Auto-Versand ein.</div></div>
     <div class="fgroup"><div class="flabel"><span>Embedding-Modell</span><span class="fhint">läuft lokal, einmaliger Download</span></div>
       <select class="fselect" id="as-model">${opt('jinaai/jina-embeddings-v2-base-de', 'Deutsch/Englisch (0,6 GB, empfohlen)', s.embedding_model)}${opt('sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2', 'Klein und schnell (0,2 GB)', s.embedding_model)}${opt('intfloat/multilingual-e5-large', 'Genauer (2,2 GB)', s.embedding_model)}</select></div>
     <button class="save-btn" id="as-save" onclick="autoSaveSettings()" ${AUTO.saving ? 'disabled' : ''}>${AUTO.saving ? 'Speichere …' : 'Speichern'}</button>
@@ -3413,6 +3427,7 @@ async function autoSaveSettings() {
     sources: { ba: document.getElementById('as-ba').checked, arbeitnow: document.getElementById('as-arbeitnow').checked,
       adzuna: document.getElementById('as-adzuna').checked, rss: splitList(v('as-rss').replace(/,/g, '\n')) },
     relevance_threshold: Math.min(100, Math.max(0, num('as-threshold', 55))) / 100, embedding_model: v('as-model'),
+    schedule_hours: +v('as-schedule'),
   };
   const same = autoSameAi(), prov = same ? AI.provider : v('as-provider'), key = same ? AI.key : v('as-key').trim();
   if (prov === 'anthropic') { patch.providers = SH.autoClaude; if (!same) patch.use_batch = document.getElementById('as-batch').checked; }
@@ -3436,6 +3451,47 @@ async function autoSaveSettings() {
     if (currentNav !== 'autoset') { AUTO.msg = { type: 'err', text: e.message }; return; }
     btn.disabled = false; btn.textContent = 'Speichern'; msg.className = 'msg err'; msg.textContent = e.message;
   }
+}
+
+// ── Übersicht (Etappe 7) ──
+const DB = { data: null, msg: null, busy: false };
+async function dashLoad() {
+  try { DB.data = await autoApi('GET', 'dashboard'); }
+  catch (e) { DB.data = { funnel: [], costs: {}, audit: null }; DB.msg = { type: 'err', text: e.message }; }
+  autoRerender('dash');
+}
+const fmtDate = t => t ? new Date(t).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : '–';
+const usd = v => v == null ? '–' : (v < 0.01 && v > 0 ? '< 0,01' : v.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) + ' $';
+function renderDashEditor() {
+  if (!DB.data) { dashLoad(); return '<p class="jb-sub">Lade …</p>'; }
+  const d = DB.data, max = Math.max(1, ...d.funnel.map(f => f.count)), c = d.costs || {}, a = d.audit;
+  let h = DB.msg ? `<div class="msg ${DB.msg.type}" id="db-msg">${esc(DB.msg.text)}</div>` : '';
+  h += `<div class="jb-card" id="db-funnel"><div class="jb-title">Funnel</div>` + d.funnel.map(f => `<div class="db-row" data-key="${f.key}">
+      <span class="db-label">${esc(f.label)}</span><span class="db-bar" style="width:${Math.round(f.count / max * 100) * 0.6}%"></span><span class="db-n">${f.count}</span></div>`).join('') + '</div>';
+  h += `<div class="jb-card" id="db-costs"><div class="jb-title">KI-Kosten</div>
+    <div class="jb-sub">Gesamt ${usd(c.totalUsd)} · letzte 30 Tage ${usd(c.last30Usd)} · pro Bewerbung ${usd(c.perApplicationUsd)}${c.applications ? ` (${c.applications} Bewerbung${c.applications === 1 ? '' : 'en'})` : ''}</div>
+    <div class="jb-sub">Gemini im kostenlosen Kontingent und lokale Modelle zählen mit 0 $.</div></div>`;
+  const lr = d.lastRun;
+  h += `<div class="jb-card" id="db-schedule"><div class="jb-title">Suche</div>
+    <div class="jb-sub">Letzte Suche: ${lr ? fmtDate(lr.startedAt) + (lr.status === 'failed' ? ' (fehlgeschlagen)' : lr.status === 'running' ? ' (läuft)' : '') : 'noch keine'}</div>
+    <div class="jb-sub" id="db-next">${d.scheduleHours ? `Automatisch alle ${d.scheduleHours} Stunden, nächste ab ${fmtDate(d.nextRun)}` : 'Automatische Suche ist aus.'} · <a href="#" onclick="nav('autoset');return false">ändern</a></div></div>`;
+  h += `<div class="jb-card" id="db-audit"><div class="jb-title">Prüflauf</div>
+    <div class="jb-sub">Sucht Hänger: offene Batches, nicht gesendete Freigaben, Bewerbungen ohne Antwort, Fehler. Läuft nach jeder Suche automatisch (ohne KI).</div>`;
+  if (a) {
+    h += `<div class="jb-sub">Zuletzt: ${fmtDate(a.at)}</div>`;
+    if (a.summary) h += `<div class="msg info" id="db-summary">${esc(a.summary)}</div>`;
+    if (a.error) h += `<div class="msg err">${esc(a.error)}</div>`;
+    h += a.findings.length ? a.findings.map(f => `<div class="db-find msg ${f.level === 'warn' ? 'err' : 'info'}" data-kind="${esc(f.kind)}">${esc(f.text)}</div>`).join('')
+      : '<p class="jb-sub" id="db-ok">Keine Auffälligkeiten.</p>';
+  }
+  h += `<div class="rq-actions"><button class="save-btn" id="db-audit-run" style="width:auto;flex:none;margin:0" ${DB.busy ? 'disabled' : ''} onclick="dashAudit(false)">${DB.busy ? 'Prüfe …' : 'Jetzt prüfen'}</button>
+    <button class="add-btn" id="db-audit-ai" style="width:auto;flex:none;margin:0;border-style:solid" ${DB.busy ? 'disabled' : ''} onclick="dashAudit(true)">Prüfen + KI-Zusammenfassung</button></div></div>`;
+  return h;
+}
+async function dashAudit(ai) {
+  DB.busy = true; autoRerender('dash');
+  try { await autoApi('POST', 'audit', { ai }); DB.msg = null; } catch (e) { DB.msg = { type: 'err', text: e.message }; }
+  DB.busy = false; await dashLoad();
 }
 
 // ── E-Mail-Versand (Etappe 6) ──

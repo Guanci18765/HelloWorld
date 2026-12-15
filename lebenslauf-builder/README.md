@@ -94,7 +94,7 @@ Danach im Browser **Strg+F5** (Mac: **Cmd+Shift+R**), damit die neue Oberfläche
 
 **Nicht tun:** `docker volume rm lebenslauf-data`, `docker compose down -v` oder den Ordner `data/` löschen. Das löscht deine Daten.
 
-Die Tabs „Job-Feed“, „Review-Queue“, „Tracker“ und „Suche & Automatik“ gibt es nur mit Docker bzw. `python server.py`, nicht in der Web-App oder der HTML-Datei.
+Die Tabs „Übersicht“, „Job-Feed“, „Review-Queue“, „Tracker“, „Suche & Automatik“ und „E-Mail-Versand“ gibt es nur mit Docker bzw. `python server.py`, nicht in der Web-App oder der HTML-Datei. Die automatische Suche (unter „Suche & Automatik“, Standard täglich) läuft nur, solange der Server bzw. Container läuft.
 
 ## KI mit eigenem API-Key
 Unter **KI & Import** den Key eintragen und „Speichern & testen“ klicken.

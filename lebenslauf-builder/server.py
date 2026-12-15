@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import threading
+import time
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -96,12 +97,35 @@ def start_search() -> bool:
             print("Suchlauf fehlgeschlagen:", type(e).__name__, flush=True)
             return
         start_checks()                       # neue relevante Stellen gleich verifizieren
+        try:
+            from auto import audit
+            audit.run(db, auto_settings.load(db), auto_keystore())     # Prüflauf nur per Code (kostenlos)
+        except Exception as e:  # noqa: BLE001
+            print("Prüflauf fehlgeschlagen:", type(e).__name__, flush=True)
 
     threading.Thread(target=work, daemon=True, name="auto-search").start()
     return True
 
 
 BATCH_POLL_S = float(os.environ.get("AUTO_BATCH_POLL", "60"))
+SCHEDULE_TICK_S = float(os.environ.get("AUTO_SCHEDULE_TICK", "60"))
+
+
+def start_scheduler() -> None:
+    """Zeitplan: startet die Suche, wenn die letzte länger als „schedule_hours“ her ist (0 = nur manuell)."""
+    from auto import audit
+
+    def loop():
+        while True:
+            try:
+                db = auto_db()
+                if audit.schedule_due(db, auto_settings.load(db)):
+                    start_search()
+            except Exception as e:  # noqa: BLE001  Zeitplan darf den Server nie stoppen
+                print("Zeitplan:", type(e).__name__, flush=True)
+            time.sleep(SCHEDULE_TICK_S)
+
+    threading.Thread(target=loop, daemon=True, name="auto-schedule").start()
 
 
 def load_cv() -> dict | None:
@@ -320,6 +344,12 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/auto/applications/(\d{1,12})/cv", path)
         if m:
             return self._auto(lambda: auto_tailor.version_cv(auto_db(), int(m.group(1))))
+        if path == "/api/auto/dashboard":
+            def dash():
+                from auto import audit
+                db = auto_db()
+                return audit.dashboard(db, auto_settings.load(db))
+            return self._auto(dash)
         if path == "/api/auto/applications":
             return self._auto(lambda: auto_send.tracker(auto_db(), auto_settings.load(auto_db())))
         if path == "/api/auto/skills":
@@ -575,6 +605,13 @@ class Handler(BaseHTTPRequestHandler):
                 fn = auto_tailor.tailor if m.group(2) == "tailor" else auto_tailor.letter
                 return fn(db, auto_settings.load(db), auto_keystore(), load_cv(), int(m.group(1)))
             return self._auto(run)
+        if route == "/api/auto/audit":
+            def go_audit():
+                from auto import audit
+                body = self._auto_body(1000)
+                db = auto_db()
+                return audit.run(db, auto_settings.load(db), auto_keystore(), use_ai=body.get("ai") is True)
+            return self._auto(go_audit)
         m = re.fullmatch(r"/api/auto/applications/(\d{1,12})/(send|manual)", route)
         if m:
             def go():
@@ -601,5 +638,7 @@ if __name__ == "__main__":
     if auto_available() and (DATA / "auto.db").exists() \
             and auto_db().one("SELECT 1 FROM batches WHERE status = 'pending'"):
         start_checks()                       # nach Neustart offene Batches weiter abholen
+    if auto_available():
+        start_scheduler()
     print(f"Lebenslauf-Builder läuft auf Port {PORT} (Daten: {DATA})", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

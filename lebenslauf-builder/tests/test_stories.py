@@ -30,7 +30,8 @@ def server(data_dir=None, env=None):
     tmp = Path(data_dir) if data_dir else Path(tempfile.mkdtemp())
     port = free_port()
     full = {k: v for k, v in os.environ.items() if not k.startswith("ANTHROPIC_")}
-    full.update(PORT=str(port), DATA_DIR=str(tmp), **(env or {}))
+    full.update(PORT=str(port), DATA_DIR=str(tmp), AUTO_SCHEDULE_TICK="3600")   # Zeitplan nur, wo ein Test ihn prüft
+    full.update(env or {})
     proc = subprocess.Popen([sys.executable, str(ROOT / "server.py")], env=full,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = f"http://127.0.0.1:{port}"
@@ -2449,6 +2450,49 @@ def t70(b):
         assert pg.is_checked('.as-emp[value="werkstudent"]')
         pg.uncheck('.as-emp[value="werkstudent"]'); pg.click("#as-save"); pg.wait_for_selector("#as-msg.ok")
         assert "1 Stelle wieder im Feed" in pg.inner_text("#as-msg"), pg.inner_text("#as-msg")
+        assert not errs, errs; ctx.close()
+
+
+@story("US-71", "Übersicht: Funnel, Kosten, Zeitplan und Prüflauf (mit KI-Zusammenfassung)")
+def t71(b):
+    sys.path.insert(0, str(ROOT / "tests")); import test_auto as ta
+    J = {"Content-Type": "application/json"}
+    with ta.MockBA(ta.BA_OFFERS, ta.BA_DETAILS) as ba, ta.MockGemini() as g, \
+            server(env={**ba.env, "AUTO_EMBEDDER": "hash", "GEMINI_BASE_URL": g.url}) as (base, data):
+        http("PUT", base + "/api/auto/keys", json.dumps({"gemini": "AIza-test-gemini-1234"}).encode(), J)
+        prov = {"audit": {"provider": "gemini", "model": "gemini-3.8-flash"}}
+        assert http("PUT", base + "/api/auto/settings", json.dumps({"providers": prov}).encode(), J)[0] == 200
+        ctx, pg, errs = open_app(b, base)
+        pg.wait_for_function("document.getElementById('ng-auto').style.display === ''")
+        pg.click("#nb-dash"); pg.wait_for_selector("#db-funnel")
+        assert pg.locator("#db-funnel .db-row").count() == 8
+        assert pg.inner_text('.db-row[data-key="found"] .db-n') == "0"
+        assert "noch keine" in pg.inner_text("#db-schedule")
+        pg.click("#db-audit-run"); pg.wait_for_selector('.db-find[data-kind="no_run"]')
+        assert "Noch keine Suche gelaufen" in pg.inner_text("#db-audit")
+        assert not g.requests, "ohne KI-Knopf kein KI-Aufruf"
+        pg.click("#db-audit-ai"); pg.wait_for_selector("#db-summary")
+        assert pg.inner_text("#db-summary") == "Versandfehler prüfen, dann nachfassen.", pg.inner_text("#db-summary")
+        assert len(g.requests) == 1 and "no_run" in g.requests[0]["body"]["contents"][0]["parts"][-1]["text"]
+        pg.click("#nb-autoset"); pg.wait_for_selector("#as-schedule")
+        assert pg.input_value("#as-schedule") == "24"
+        pg.fill("#as-text", "Python-Entwickler"); pg.fill("#as-keywords", "Python"); pg.fill("#as-locations", "Hamburg")
+        pg.fill("#as-threshold", "0"); pg.uncheck("#as-arbeitnow")
+        pg.select_option("#as-schedule", "6"); pg.click("#as-save"); pg.wait_for_selector("#as-msg.ok")
+        assert json.loads(http("GET", base + "/api/auto/settings")[2])["settings"]["schedule_hours"] == 6
+        pg.click("#nb-feed"); pg.click("#af-search")
+        pg.wait_for_function("document.querySelectorAll('#af-list .af-item').length > 0", timeout=20000)
+        for _ in range(100):                                    # Prüflauf läuft nach der Suche im Hintergrund
+            if (json.loads(http("GET", base + "/api/auto/dashboard")[2])["audit"] or {}).get("summary") is None: break
+            time.sleep(0.1)
+        pg.click("#nb-dash"); pg.wait_for_selector("#db-funnel")
+        assert int(pg.inner_text('.db-row[data-key="found"] .db-n')) > 0
+        assert "alle 6 Stunden" in pg.inner_text("#db-next"), pg.inner_text("#db-next")
+        assert "noch keine" not in pg.inner_text("#db-schedule")
+        assert not pg.locator('.db-find[data-kind="no_run"]').count(), "Prüflauf nach der Suche aktualisiert"
+        assert "Gesamt" in pg.inner_text("#db-costs")
+        pg.set_viewport_size({"width": 390, "height": 800}); pg.evaluate("setView('edit')")
+        assert no_hscroll(pg), "horizontales Scrollen auf dem Handy"
         assert not errs, errs; ctx.close()
 
 

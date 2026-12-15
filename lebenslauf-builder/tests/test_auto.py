@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT))
 import anthropic  # noqa: E402
 
 from auto import db as dbmod  # noqa: E402
-from auto import checks, embed, gaps, send, tailor, filters, pipeline, providers, settings, sources  # noqa: E402
+from auto import audit, checks, embed, gaps, send, tailor, filters, pipeline, providers, settings, sources  # noqa: E402
 from auto.db import Database  # noqa: E402
 from auto.keystore import Keystore, KeystoreError  # noqa: E402
 from auto.pricing import Usage, cost_usd  # noqa: E402
@@ -848,6 +848,8 @@ def check_reply(body: dict) -> dict:
 
 def reply_for(props: dict, text: str) -> dict:
     """Antwort je Schritt (am Schema erkennbar). Bäcker-Stellen passen nicht."""
+    if "summary" in props:
+        return {"summary": "Versandfehler prüfen, dann nachfassen."}
     if "patches" in props:
         return {"patches": TAILOR_PATCHES}
     if "letter" in props:
@@ -1404,6 +1406,121 @@ class SendTest(unittest.TestCase):
                 tailor.update(self.db, a, bad)
 
 
+class AuditTest(unittest.TestCase):
+    def setUp(self):
+        self.db = Database(":memory:")
+        self.keys = Keystore(Path(tempfile.mkdtemp()) / "secrets.json")
+        self.cfg = settings.validate({"profile": PROFILE, "schedule_hours": 24}, settings.DEFAULTS)
+
+    def _app(self, title, status, days, error=None):
+        jid = _job(self.db, title, JOB_TEXT, 0.9, status="applied")
+        t = audit._ago(days)
+        self.db.execute("""INSERT INTO applications(job_id, status, created_at, approved_at, sent_at, updated_at, error)
+                           VALUES(?, ?, ?, ?, ?, ?, ?)""", (jid, status, t, t, t, t, error))
+        return jid
+
+    def kinds(self):
+        return {f["kind"]: f for f in audit.findings(self.db, self.cfg)}
+
+    def test_findings(self):
+        self.assertEqual(set(self.kinds()), {"no_run"})
+        self.db.execute("INSERT INTO runs(started_at, status, error) VALUES(?, 'failed', 'BA nicht erreichbar')", (audit._ago(3),))
+        self.db.execute("INSERT INTO batches(id, step, provider, model, item_count, created_at) VALUES('b1', 'verify', 'anthropic', 'm', 2, ?)",
+                        (audit._ago(2),))
+        self.db.execute("INSERT INTO batches(id, step, provider, model, item_count, created_at) VALUES('b2', 'verify', 'anthropic', 'm', 2, ?)",
+                        (audit._ago(hours=1),))
+        self._app("Alt freigegeben", "approved", 5)
+        self._app("Frisch freigegeben", "approved", 1)
+        self._app("Kaputt", "approved", 0, error="SMTP: Anmeldung fehlgeschlagen")
+        self._app("Lange gesendet", "sent", 30)
+        self._app("Frisch gesendet", "sent", 2)
+        self._app("Alter Entwurf", "draft", 20)
+        old = _job(self.db, "Liegt rum", JOB_TEXT, 0.9, status="ready")
+        self.db.execute("UPDATE jobs SET found_at = ? WHERE id = ?", (audit._ago(20), old))
+        self.db.execute("INSERT INTO questions(term, kind, created_at) VALUES('Kubernetes', 'similar', ?)", (audit._ago(1),))
+        self.db.execute("INSERT INTO llm_calls(at, step, provider, model, ok, error) VALUES(?, 'verify', 'gemini', 'g', 0, 'x')", (audit._ago(hours=2),))
+        k = self.kinds()
+        self.assertEqual(set(k), {"batch_stale", "send_failed", "approved_stale", "no_reply", "draft_stale", "ready_stale",
+                                  "questions", "run_failed", "schedule_late", "llm_errors"})
+        self.assertEqual(k["batch_stale"]["count"], 1, "nur der alte Batch")
+        self.assertIn("Alt freigegeben", k["approved_stale"]["text"])
+        self.assertNotIn("Frisch", k["approved_stale"]["text"] + k["no_reply"]["text"])
+        self.assertIn("Kaputt", k["send_failed"]["text"])
+        self.assertIn("BA nicht erreichbar", k["run_failed"]["text"])
+        self.assertEqual((k["send_failed"]["level"], k["no_reply"]["level"]), ("warn", "info"))
+        self.db.execute("UPDATE runs SET status = 'running', started_at = ?", (audit._ago(hours=3),))
+        self.assertIn("run_stuck", self.kinds())
+        self.db.execute("UPDATE runs SET status = 'done', started_at = ?, error = 'Adzuna: Schlüssel falsch'", (audit._ago(hours=1),))
+        k = self.kinds()
+        self.assertIn("Adzuna", k["run_errors"]["text"])
+        self.assertNotIn("schedule_late", k)
+        for i in range(7):
+            self._app(f"Viele {i}", "sent", 40)
+        self.assertIn("und 3 weitere", self.kinds()["no_reply"]["text"])
+
+    def test_run_with_ai(self):
+        r = audit.run(self.db, self.cfg, self.keys, use_ai=True)
+        self.assertIn("KI-Zusammenfassung fehlgeschlagen", r["error"])
+        self.assertEqual(self.db.get_setting("audit_last")["findings"][0]["kind"], "no_run")
+        self.assertEqual(self.db.one("SELECT COUNT(*) FROM llm_calls")[0], 0, "ohne Schlüssel kein Aufruf, Fehler statt Absturz")
+        self.assertIsNone(r["summary"])
+        self.keys.update({"gemini": "AIza-test-gemini-1234"})
+        cfg = settings.validate({"providers": {"audit": {"provider": "gemini", "model": "gemini-3.8-flash"}}}, self.cfg)
+        self._app("Kaputt", "approved", 0, error="SMTP-Fehler 535")
+        with MockGemini() as g:
+            os.environ["GEMINI_BASE_URL"] = g.url
+            try:
+                r = audit.run(self.db, cfg, self.keys, use_ai=True)
+            finally:
+                del os.environ["GEMINI_BASE_URL"]
+        self.assertEqual(r["summary"], "Versandfehler prüfen, dann nachfassen.")
+        sent = g.requests[0]["body"]["contents"][0]["parts"][-1]["text"]
+        self.assertIn("send_failed", sent)
+        self.assertNotIn("Muster", sent, "kein Lebenslauf an die KI")
+        self.assertEqual(self.db.one("SELECT step, provider FROM llm_calls")[:], ("audit", "gemini"))
+        self.assertEqual(self.db.get_setting("audit_last")["summary"], r["summary"])
+        r = audit.run(self.db, cfg, self.keys)
+        self.assertIsNone(r["summary"], "ohne KI nur Code")
+
+    def test_run_without_findings(self):
+        self.db.execute("INSERT INTO runs(started_at, finished_at, status) VALUES(?, ?, 'done')", (audit._ago(hours=1), audit._ago(hours=1)))
+        r = audit.run(self.db, self.cfg, self.keys, use_ai=True)
+        self.assertEqual((r["findings"], r["summary"]), ([], "Alles in Ordnung, nichts zu tun."))
+        self.assertEqual(self.db.one("SELECT COUNT(*) FROM llm_calls")[0], 0)
+
+    def test_dashboard_and_schedule(self):
+        d = audit.dashboard(self.db, self.cfg)
+        self.assertEqual([f["count"] for f in d["funnel"]], [0] * 8)
+        self.assertEqual((d["lastRun"], d["costs"]["perApplicationUsd"], d["scheduleHours"]), (None, None, 24))
+        self.assertIsNotNone(d["nextRun"])
+        _job(self.db, "Gefiltert", "x", None, status="filtered")
+        _job(self.db, "Niedrig", "x", 0.1)
+        _job(self.db, "Hoch", "x", 0.9)
+        _job(self.db, "Abgelehnt", "x", 0.9, status="rejected")
+        a = self._app("Gesendet", "interview", 1)
+        self._app("Entwurf", "draft", 1)
+        self.db.execute("INSERT INTO llm_calls(at, step, provider, model, job_id, cost_usd) VALUES(?, 'tailor', 'gemini', 'g', ?, 0.02)",
+                        (audit._ago(1), a))
+        self.db.execute("INSERT INTO llm_calls(at, step, provider, model, cost_usd) VALUES(?, 'verify', 'gemini', 'g', 0.5)", (audit._ago(60),))
+        self.db.execute("INSERT INTO runs(started_at, status, counts) VALUES(?, 'done', '{\"new\": 3}')", (audit._ago(hours=5),))
+        d = audit.dashboard(self.db, self.cfg)
+        f = {x["key"]: x["count"] for x in d["funnel"]}
+        self.assertEqual(f, {"found": 6, "passed": 5, "relevant": 4, "verified": 2, "ready": 2, "sent": 1, "reply": 1, "interview": 1})
+        self.assertEqual(d["costs"], {"totalUsd": 0.52, "last30Usd": 0.02, "perApplicationUsd": 0.02, "applications": 1})
+        self.assertEqual(d["lastRun"]["counts"], {"new": 3})
+        self.assertGreater(d["nextRun"], d["lastRun"]["startedAt"])
+        self.assertFalse(audit.schedule_due(self.db, self.cfg), "letzter Lauf vor 5 von 24 Stunden")
+        self.db.execute("UPDATE runs SET started_at = ?", (audit._ago(hours=25),))
+        self.assertTrue(audit.schedule_due(self.db, self.cfg))
+        self.db.execute("UPDATE runs SET status = 'running'")
+        self.assertFalse(audit.schedule_due(self.db, self.cfg), "läuft schon")
+        self.db.execute("UPDATE runs SET status = 'done'")
+        self.assertFalse(audit.schedule_due(self.db, settings.validate({"schedule_hours": 0}, self.cfg)), "0 = nur manuell")
+        self.assertFalse(audit.schedule_due(self.db, settings.validate({"profile": {"text": "", "keywords": []}}, self.cfg)),
+                         "ohne Wunschprofil keine Automatik")
+        self.assertIsNone(audit.dashboard(self.db, settings.validate({"schedule_hours": 0}, self.cfg))["nextRun"])
+
+
 @unittest.skipUnless(os.environ.get("AUTO_REAL_EMBED") == "1", "echtes Modell nur mit AUTO_REAL_EMBED=1 (Download)")
 class RealEmbeddingTest(unittest.TestCase):
     def test_default_model_ranks_german_jobs(self):
@@ -1435,7 +1552,7 @@ class ServerTest(unittest.TestCase):
         cls.claude.reply = check_reply
         cls.smtp = MockSMTP().__enter__()
         env.update(cls.ba.env)
-        env.update(PORT=str(port), DATA_DIR=str(cls.data), AUTO_EMBEDDER="hash",
+        env.update(PORT=str(port), DATA_DIR=str(cls.data), AUTO_EMBEDDER="hash", AUTO_SCHEDULE_TICK="3600",
                    ANTHROPIC_BASE_URL=cls.claude.url, AUTO_BATCH_POLL="0.2")
         cls.proc = subprocess.Popen([sys.executable, str(ROOT / "server.py")], env=env,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -1661,6 +1778,61 @@ class ServerTest(unittest.TestCase):
         st, t = self.call("GET", "/api/auto/applications")
         self.assertEqual(([(i["status"], i["channel"]) for i in t["items"]], t["sentThisWeek"]), ([("interview", "email")], 1))
         self.assertNotIn(aid, [j["application"]["id"] for j in self.call("GET", "/api/auto/review")[1]["jobs"] if j["application"]])
+
+    def test_7_dashboard_audit(self):
+        st, d = self.call("GET", "/api/auto/dashboard")
+        self.assertEqual(st, 200)
+        f = {x["key"]: x["count"] for x in d["funnel"]}
+        self.assertGreater(f["found"], 0)
+        self.assertGreaterEqual(f["found"], f["passed"])
+        self.assertGreaterEqual(f["sent"], 1)
+        self.assertEqual(d["lastRun"]["status"], "done")
+        self.assertIsNotNone(d["audit"], "nach der Suche lief der Prüflauf per Code")
+        st, r = self.call("POST", "/api/auto/audit", {"ai": False})
+        self.assertEqual((st, r["summary"], r["error"]), (200, None, None))
+        self.assertIsInstance(r["findings"], list)
+        self.assertEqual(self.call("GET", "/api/auto/dashboard")[1]["audit"]["at"], r["at"])
+        self.assertEqual(self.call("POST", "/api/auto/audit", [1])[0], 400)
+
+
+class ScheduleTest(unittest.TestCase):
+    def test_scheduler_starts_search(self):
+        data = Path(tempfile.mkdtemp())
+        port = _free_port()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("ANTHROPIC_")}
+        with MockBA(BA_OFFERS, BA_DETAILS) as ba:
+            env.update(ba.env)
+            env.update(PORT=str(port), DATA_DIR=str(data), AUTO_EMBEDDER="hash", AUTO_SCHEDULE_TICK="0.2")
+            proc = subprocess.Popen([sys.executable, str(ROOT / "server.py")], env=env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            base = f"http://127.0.0.1:{port}"
+            try:
+                for _ in range(100):
+                    try:
+                        urllib.request.urlopen(base + "/healthz", timeout=1)
+                        break
+                    except Exception:
+                        time.sleep(0.1)
+                time.sleep(0.6)
+                self.assertEqual(json.loads(urllib.request.urlopen(base + "/api/auto/dashboard").read())["lastRun"], None,
+                                 "ohne Wunschprofil sucht der Zeitplan nicht")
+                req = urllib.request.Request(base + "/api/auto/settings", method="PUT", headers={"Content-Type": "application/json"},
+                                             data=json.dumps({"profile": PROFILE, "schedule_hours": 24}).encode())
+                urllib.request.urlopen(req).read()
+                run = None
+                for _ in range(100):
+                    run = json.loads(urllib.request.urlopen(base + "/api/auto/dashboard").read())["lastRun"]
+                    if run and run["status"] != "running":
+                        break
+                    time.sleep(0.1)
+                self.assertEqual(run["status"], "done")
+                time.sleep(0.6)
+                runs = json.loads(urllib.request.urlopen(base + "/api/auto/dashboard").read())
+                self.assertEqual(runs["lastRun"]["startedAt"], run["startedAt"], "erst nach 24 Stunden wieder")
+                self.assertIsNotNone(runs["nextRun"])
+            finally:
+                proc.terminate()
+                proc.wait(timeout=5)
 
 
 if __name__ == "__main__":

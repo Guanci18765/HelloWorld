@@ -409,5 +409,11 @@ Als Werkstudent möchte ich keine Vollzeitstellen im Feed haben, damit ich nicht
 - Erkannt wird sie am Titel (hat Vorrang), an den Angaben der Jobbörse (Bundesagentur: Arbeitszeit, Adzuna: Vertragsart, Arbeitnow: Job-Typ) und am Text. Bei der Bundesagentur sucht die App zusätzlich direkt nach „Werkstudent“ und filtert die übrigen Abfragen nach Teilzeit/Minijob.
 - Unpassende Stellen landen gar nicht erst im Feed, sondern unter „Aussortiert“ mit Grund. Schon gefundene Stellen werden beim Speichern nachsortiert; nehme ich den Haken weg, kommen sie zurück. Der Job-Feed zeigt, wie viele wegen der Anstellungsart aussortiert wurden.
 
+**US-71 Übersicht und Prüflauf**
+Als Nutzer möchte ich auf einen Blick sehen, wie viele Stellen gefunden und wie viele Bewerbungen raus sind, was es gekostet hat und ob irgendwo etwas hängt.
+- Tab „Übersicht“: Funnel (Gefunden → Nach Filter → Relevant → Von der KI bestätigt → Bewerbungsreif → Gesendet → Antwort → Interview), KI-Kosten (gesamt, 30 Tage, pro Bewerbung), letzte und nächste automatische Suche.
+- Prüflauf nach jeder Suche (nur Code, kostenlos) und per Knopf: offene KI-Batches, Versandfehler, Freigaben ohne Versand, Bewerbungen lange ohne Antwort, liegengebliebene Entwürfe/Stellen, offene Fragen, fehlgeschlagene Suche, überfälliger Zeitplan. Auf Wunsch fasst die KI (Schritt „Prüflauf“) die Befunde zusammen; sie bekommt nur die Befunde.
+- Unter „Suche & Automatik“ wähle ich, wie oft automatisch gesucht wird (aus, 6/12 Stunden, täglich, 2 Tage, wöchentlich). Ohne Wunschprofil sucht der Zeitplan nicht.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.
