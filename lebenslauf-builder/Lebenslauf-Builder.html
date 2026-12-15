@@ -3242,7 +3242,9 @@ function runText(r) {
   const when = new Date(r.finishedAt || r.startedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
   if (r.status === 'failed') return `Letzte Suche (${when}) fehlgeschlagen: ${r.error || 'unbekannter Fehler'}`;
   const c = r.counts || {};
-  return `Letzte Suche ${when}: ${c.found || 0} gefunden, ${c.new || 0} neu, ${c.duplicates || 0} doppelt, ${c.filtered || 0} aussortiert, ${c.relevant || 0} relevant.`;
+  const errs = String(r.error || '').split('\n').filter(Boolean);
+  return `Letzte Suche ${when}: ${c.found || 0} gefunden, ${c.new || 0} neu, ${c.duplicates || 0} doppelt, ${c.filtered || 0} aussortiert, ${c.relevant || 0} relevant.`
+    + (errs.length ? ` Probleme (${errs.length}): ${errs.slice(0, 3).join(' · ')}${errs.length > 3 ? ' …' : ''}` : '');
 }
 function renderFeedEditor() {
   if (AUTO.jobs === null) { feedLoad(); return '<p class="jb-sub">Lade …</p>'; }
@@ -3255,7 +3257,7 @@ function renderFeedEditor() {
       <select class="fselect" id="af-filter" onchange="AUTO.filter=this.value;AUTO.jobs=null;renderEditor()">
         ${[['active', 'Aktuell'], ['ready', 'Bewerbungsreif'], ['rejected', 'Von der KI verworfen'], ['new', 'Ohne Bewertung'], ['filtered', 'Aussortiert'], ['all', 'Alle']].map(([v, l]) => `<option value="${v}" ${AUTO.filter === v ? 'selected' : ''}>${l}</option>`).join('')}
       </select></div>
-    <div class="msg ${AUTO.run && AUTO.run.status === 'failed' ? 'err' : 'info'}" id="af-run">${esc(runText(AUTO.run))}</div>
+    <div class="msg ${AUTO.run && (AUTO.run.status === 'failed' || AUTO.run.error) ? 'err' : 'info'}" id="af-run">${esc(runText(AUTO.run))}</div>
     ${ct ? `<div class="msg ${ct.type}" id="af-checks">${esc(ct.text)}</div>` : ''}
     ${noProfile ? `<div class="msg info">Lege zuerst unter <a href="#" onclick="nav('autoset');return false">Suche & Automatik</a> dein Wunschprofil und Suchbegriffe fest.</div>` : ''}
     ${AUTO.msg ? `<div class="msg ${AUTO.msg.type}" id="af-msg">${esc(AUTO.msg.text)}</div>` : ''}`;
@@ -3302,6 +3304,7 @@ function renderAutoSettingsEditor() {
     <div class="fgroup"><div class="flabel"><span>Wunschprofil</span><span class="fhint">in eigenen Worten, Basis für die Relevanz</span></div>
       <textarea class="ftextarea" id="as-text" rows="4" placeholder="z. B. Werkstudent oder Junior in Softwareentwicklung, Python, Docker, gerne DevOps …">${esc(p.text)}</textarea></div>
     <div class="fgroup"><div class="flabel"><span>Suchbegriffe</span><span class="fhint">je Zeile oder mit Komma</span></div>
+      <div class="jb-sub" style="margin-bottom:4px">Jeder Begriff ist eine eigene Suche bei der Bundesagentur (höchstens 20). Kurze Begriffe wie „DevOps“, „Python“ oder „Werkstudent Informatik“ finden mehr als lange Kombinationen; was passt, entscheidet danach dein Wunschprofil.</div>
       <textarea class="ftextarea" id="as-keywords" rows="2" placeholder="Python, Werkstudent IT">${esc(p.keywords.join(', '))}</textarea></div>
     <div class="fgroup"><div class="flabel"><span>Orte</span><span class="fhint">leer = ganz Deutschland</span></div>
       <input class="finput" id="as-locations" value="${esc(p.locations.join(', '))}" placeholder="Hamburg"></div>
@@ -3320,6 +3323,7 @@ function renderAutoSettingsEditor() {
     <div class="fgroup"><div class="flabel"><span>Quellen</span></div>
       <label class="jb-sub" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="as-ba" ${s.sources.ba ? 'checked' : ''}> Jobbörse der Bundesagentur für Arbeit</label>
       <div class="flabel" style="margin-top:8px"><span>RSS-Feeds</span><span class="fhint">je Zeile eine Adresse</span></div>
+      <div class="jb-sub" style="margin-bottom:4px">Nur echte RSS-/Atom-Feeds. Normale Seiten von LinkedIn, StepStone, Indeed oder Google gehen nicht.</div>
       <textarea class="ftextarea" id="as-rss" rows="2" spellcheck="false" placeholder="https://…">${esc(s.sources.rss.join('\n'))}</textarea></div>
     <div class="fgroup"><div class="flabel"><span>Relevanz-Schwelle</span><span class="fhint">ab hier gilt eine Stelle als relevant</span></div>
       <input class="finput" id="as-threshold" type="number" min="0" max="100" step="1" value="${Math.round(s.relevance_threshold * 100)}"></div>
