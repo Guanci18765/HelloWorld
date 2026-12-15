@@ -5,7 +5,7 @@ import os
 import re
 from pathlib import Path
 
-NAMES = ("anthropic", "gemini", "openai", "custom", "smtp_password")
+NAMES = ("anthropic", "gemini", "openai", "custom", "smtp_password", "adzuna_id", "adzuna_key")
 _KEY_RE = re.compile(r"^[\x21-\x7e]{8,300}$")
 _PASSWORD_MAX = 300
 
@@ -48,6 +48,9 @@ class Keystore:
             if name == "smtp_password":
                 if len(value) > _PASSWORD_MAX or any(c in value for c in "\r\n\0"):
                     raise KeystoreError("SMTP-Passwort ist ungültig.")
+            elif name == "adzuna_id":
+                if not re.fullmatch(r"[A-Za-z0-9]{4,64}", value):
+                    raise KeystoreError("Die Adzuna App-ID hat ein ungültiges Format.")
             elif not _KEY_RE.match(value):
                 raise KeystoreError(f"Der Key für {name} hat ein ungültiges Format.")
             data[name] = value

@@ -397,5 +397,11 @@ Als Bewerber:in möchte ich freigegebene Bewerbungen aus der App verschicken und
 Als Bewerber:in möchte ich für die Automatik nicht noch einmal Anbieter und Key eintragen.
 - Habe ich unter „KI & Import“ einen Key, zeigt „Suche & Automatik“ einen Haken „Gleiche KI wie unter KI & Import“. Mit Haken werden Anbieter, Modell und Key beim Speichern übernommen; die eigenen Felder sind ausgeblendet. Der Haken bleibt gespeichert.
 
+**US-69 Weitere Jobbörsen**
+Als Bewerber:in möchte ich mehr Stellen als nur die der Bundesagentur sehen, ohne gegen Regeln anderer Seiten zu verstoßen.
+- Unter „Suche & Automatik“ schalte ich Arbeitnow (ohne Key, standardmäßig an) und Adzuna (sammelt Anzeigen vieler Jobbörsen; kostenlose App-ID und Key, nur maskiert angezeigt) ein.
+- Im Job-Feed steht bei jeder Stelle die Quelle.
+- StepStone, LinkedIn, Indeed, XING und Stellenwerk erlauben kein automatisches Auslesen. Im Job-Feed öffnen Knöpfe dort meine Suche (Suchbegriff änderbar, Ort und Umkreis aus dem Profil).
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.

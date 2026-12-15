@@ -89,7 +89,7 @@ def start_search() -> bool:
                        (auto_now(), auto_now(), "failed", f"Embedding-Modell: {type(e).__name__}: {e}"[:500]))
             return
         try:
-            pipeline.run_search(db, cfg, emb)
+            pipeline.run_search(db, cfg, emb, keys=auto_keystore())
         except pipeline.RunBusy:
             return
         except Exception as e:  # noqa: BLE001  steht bereits als fehlgeschlagener Lauf in der Datenbank
