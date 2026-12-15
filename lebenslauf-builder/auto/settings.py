@@ -22,7 +22,8 @@ DEFAULTS: dict = {
         "remote": "any",            # any | only | no
         "salary_min": None,         # Jahresbrutto in Euro; nur gefiltert, wenn die Anzeige ein Gehalt nennt
         "exclude": [],              # Ausschlusswörter (Titel/Firma)
-        "offer_types": [1],         # Bundesagentur: 1 Arbeit, 4 Ausbildung/Duales Studium, 34 Praktikum/Trainee
+        "offer_types": [1],
+        "employment": [],           # leer = egal; sonst werkstudent | teilzeit | minijob | praktikum | vollzeit         # Bundesagentur: 1 Arbeit, 4 Ausbildung/Duales Studium, 34 Praktikum/Trainee
         "max_age_days": 14,
     },
     "sources": {"ba": True, "adzuna": False, "arbeitnow": True, "rss": [], "web_search": False},
@@ -124,6 +125,10 @@ def validate(patch: dict, current: dict | None = None) -> dict:
         raise SettingsError("Angebotsart: 1, 2, 4 oder 34 erwartet.")
     p["offer_types"] = sorted(set(p["offer_types"]))
     p["max_age_days"] = _int(p["max_age_days"], "Alter der Anzeige", 1, 100)
+    emp = p["employment"]
+    if not isinstance(emp, list) or any(e not in ("werkstudent", "teilzeit", "minijob", "praktikum", "vollzeit") for e in emp):
+        raise SettingsError("Anstellungsart: werkstudent, teilzeit, minijob, praktikum oder vollzeit erwartet.")
+    p["employment"] = [e for e in ("werkstudent", "teilzeit", "minijob", "praktikum", "vollzeit") if e in emp]
 
     src = _known(s["sources"], set(DEFAULTS["sources"]), "Quellen")
     src["ba"] = _bool(src["ba"], "Bundesagentur")

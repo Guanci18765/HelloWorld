@@ -16,6 +16,50 @@ _MONEY = re.compile(rf"{_NUM}{_CUR}", re.I)
 _GENDER = re.compile(r"\((?:m|w|d|f|x|div|gn|all)(?:\s*[/|,]\s*(?:m|w|d|f|x|div|gn|all))*\)|\*", re.I)
 
 
+EMPLOYMENT = ("werkstudent", "teilzeit", "minijob", "praktikum", "vollzeit")
+EMPLOYMENT_LABEL = {"werkstudent": "Werkstudent", "teilzeit": "Teilzeit", "minijob": "Minijob", "praktikum": "Praktikum", "vollzeit": "Vollzeit"}
+_HOURS = r"(?:std\.?|stunden|h)\s*(?:/|pro|je|in der|per|a|/\s*)\s*(?:woche|wo\.?|week)"
+_EMPLOYMENT_RE = {
+    "werkstudent": re.compile(r"werk[\s-]?student|working[\s-]student|studentische[rn]?\s+(?:aushilfe|hilfskraft|mitarbeit)|"
+                              r"student(?:ische)?\s+(?:assistant|job|worker)|studentenjob|\bhiwi\b", re.I),
+    "praktikum": re.compile(r"praktik(?:um|ant)|internship|\bintern\b|trainee", re.I),
+    "minijob": re.compile(r"minijob|mini-job|geringfügig|\b(?:520|538|556|603)\s?(?:€|eur)", re.I),
+    "teilzeit": re.compile(rf"teilzeit|part[\s-]time|\b(?:[5-9]|[12]\d|30)\s*(?:-\s*\d{{1,2}}\s*)?{_HOURS}", re.I),
+    "vollzeit": re.compile(rf"vollzeit|full[\s-]time|\b(?:3[5-9]|40)\s*(?:-\s*\d{{1,2}}\s*)?{_HOURS}", re.I),
+}
+_STRUCT = {"vz": "vollzeit", "tz": "teilzeit", "mj": "minijob", "full_time": "vollzeit", "part_time": "teilzeit",
+           "full-time": "vollzeit", "part-time": "teilzeit", "working student": "werkstudent", "werkstudent": "werkstudent",
+           "internship": "praktikum", "praktikum": "praktikum", "minijob": "minijob"}
+
+
+def _found(text: str) -> set[str]:
+    return {k for k, rx in _EMPLOYMENT_RE.items() if rx.search(text or "")}
+
+
+def detect_employment(job: RawJob, title_only: bool = False) -> set[str]:
+    """Anstellungsart aus Titel (hat Vorrang), Angaben der Quelle und Anzeigentext. Leere Menge = unbekannt."""
+    t = _found(job.title)
+    if t:
+        return t
+    tags = job.raw.get("arbeitszeit") or job.raw.get("job_types") or []
+    tags = ([job.raw["contract_time"]] if job.raw.get("contract_time") else []) + (tags if isinstance(tags, list) else [])
+    out = {_STRUCT[str(x).strip().lower()] for x in tags if str(x).strip().lower() in _STRUCT}
+    if title_only:
+        return out
+    return out | _found(job.text)
+
+
+def employment_reason(job: RawJob, wanted: list[str], partial: bool = False) -> str | None:
+    if not wanted:
+        return None
+    types = detect_employment(job, title_only=partial)
+    if not types:
+        return None if partial or "vollzeit" in wanted else "Anstellungsart nicht erkennbar"
+    if types & set(wanted):
+        return None
+    return "Anstellungsart: " + ", ".join(EMPLOYMENT_LABEL[t] for t in EMPLOYMENT if t in types)
+
+
 def url_key(job: RawJob) -> str:
     """Gleiche Stelle = gleicher Schlüssel (Bundesagentur: Referenznummer; sonst normalisierte URL)."""
     if job.source == "ba":
@@ -73,6 +117,9 @@ def hard_filter(job: RawJob, profile: dict, today: date | None = None, partial: 
             age = 0
         if age > profile["max_age_days"]:
             return f"älter als {profile['max_age_days']} Tage"
+    reason = employment_reason(job, profile.get("employment") or [], partial)
+    if reason:
+        return reason
     if partial:
         return None
     remote = detect_remote(job)

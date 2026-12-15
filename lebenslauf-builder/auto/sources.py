@@ -63,21 +63,56 @@ def _ba_get(path: str) -> dict:
     return data
 
 
+def ba_arbeitszeit(profile: dict) -> str | None:
+    """Arbeitszeit-Filter der Bundesagentur (Semikolon = oder). Werkstudentenstellen stehen dort als Teilzeit."""
+    emp = set(profile.get("employment") or [])
+    if not emp or "vollzeit" in emp:
+        return "ho" if profile["remote"] == "only" else None
+    codes = (["tz"] if emp & {"werkstudent", "teilzeit", "praktikum"} else []) + (["mj"] if "minijob" in emp else [])
+    return ";".join(codes) or None
+
+
 def ba_queries(profile: dict) -> list[dict]:
     words = profile["keywords"] or [""]
     places = profile["locations"] or [""]
+    arts = list(profile["offer_types"])
+    emp = set(profile.get("employment") or [])
+    if "praktikum" in emp and 34 not in arts:
+        arts.append(34)
+    if emp and emp <= {"praktikum"}:
+        arts = [34]
+    az = ba_arbeitszeit(profile)
     out = []
-    for was, wo, art in itertools.product(words, places, profile["offer_types"]):
+    if "werkstudent" in emp and "vollzeit" not in emp and 1 in arts:
+        # Werkstudentenstellen sind bei der BA oft falsch als Vollzeit markiert: eigene Suche ohne Arbeitszeit-Filter;
+        # was nicht passt, sortiert danach der Titel-/Textfilter bzw. die Relevanz aus
+        for wo in places:
+            q = {"angebotsart": 1, "size": BA_PAGE_SIZE, "page": 1, "veroeffentlichtseit": profile["max_age_days"], "was": "Werkstudent"}
+            if wo:
+                q.update(wo=wo, umkreis=profile["radius_km"])
+            out.append(q)
+    for was, wo, art in itertools.product(words, places, arts):
         q = {"angebotsart": art, "size": BA_PAGE_SIZE, "page": 1, "veroeffentlichtseit": profile["max_age_days"]}
         if was:
             q["was"] = was
         if wo:
             q["wo"] = wo
             q["umkreis"] = profile["radius_km"]
-        if profile["remote"] == "only":
-            q["arbeitszeit"] = "ho"
+        if az and art != 34:
+            q["arbeitszeit"] = az
         out.append(q)
     return out[:MAX_BA_QUERIES]
+
+
+_BA_AZ = {"arbeitszeitVollzeit": "vz", "arbeitszeitTeilzeitAbend": "tz", "arbeitszeitTeilzeitNachmittag": "tz",
+          "arbeitszeitTeilzeitVormittag": "tz", "arbeitszeitTeilzeitFlexibel": "tz", "istGeringfuegigeBeschaeftigung": "mj"}
+
+
+def _ba_arbeitszeit_codes(o: dict) -> list[str]:
+    codes = sorted({c for k, c in _BA_AZ.items() if o.get(k) is True})
+    if "PRAKTIKUM" in str(o.get("stellenangebotsart") or "").upper():
+        codes.append("praktikum")
+    return codes
 
 
 def ba_parse_offer(o: dict) -> RawJob | None:
@@ -99,6 +134,8 @@ def ba_parse_offer(o: dict) -> RawJob | None:
                  raw={"externeUrl": ext} if ext.startswith(("http://", "https://")) else {})
     if o.get("homeofficemoeglich") is True:
         job.remote = True
+    if _ba_arbeitszeit_codes(o):
+        job.raw["arbeitszeit"] = _ba_arbeitszeit_codes(o)
     if o.get("verguetungsangabe") == "JAHRESGEHALT":
         lo, hi = o.get("gehaltsspanneVon"), o.get("gehaltsspanneBis")
         job.salary_min = int(lo) if isinstance(lo, (int, float)) and not isinstance(lo, bool) and lo > 0 else None
@@ -131,6 +168,8 @@ def ba_enrich(job: RawJob) -> RawJob:
     job.text = jobs.html_to_text(job.text)[0] if "<" in job.text else job.text.strip()
     if d.get("verguetung"):
         job.raw["verguetung"] = _s(d["verguetung"], 200)
+    if _ba_arbeitszeit_codes(d) and not job.raw.get("arbeitszeit"):
+        job.raw["arbeitszeit"] = _ba_arbeitszeit_codes(d)
     if d.get("arbeitszeitHeimarbeit") is True or "HEIM_TELEARBEIT" in json.dumps(d.get("arbeitszeitmodelle") or ""):
         job.remote = True
     return job
@@ -167,6 +206,8 @@ def adzuna_parse(r: dict) -> RawJob | None:
     job = RawJob(source="adzuna", external_id=rid, url=url, title=title, company=_s(comp.get("display_name"), 200),
                  location=_s(loc.get("display_name"), 200), posted_at=_s(r.get("created"), 10) or None,
                  text=_s(r.get("description"), MAX_TEXT))                # Adzuna liefert nur einen Ausschnitt
+    if r.get("contract_time") in ("full_time", "part_time"):
+        job.raw["contract_time"] = r["contract_time"]
     if not r.get("salary_is_predicted") or str(r.get("salary_is_predicted")) == "0":
         for attr in ("salary_min", "salary_max"):
             v = r.get(attr)
@@ -234,9 +275,10 @@ def arbeitnow_parse(d: dict) -> tuple[RawJob, list] | None:
     ts = d.get("created_at")
     posted = datetime.fromtimestamp(ts, timezone.utc).date().isoformat() if isinstance(ts, (int, float)) and not isinstance(ts, bool) else None
     tags = d.get("tags") if isinstance(d.get("tags"), list) else []
+    types = [_s(t, 40) for t in d.get("job_types") or [] if isinstance(t, str)][:5] if isinstance(d.get("job_types"), list) else []
     return RawJob(source="arbeitnow", external_id=slug, url=url, title=title, company=_s(d.get("company_name"), 200),
                   location=_s(d.get("location"), 200), remote=True if d.get("remote") is True else None,
-                  posted_at=posted, text=text[:MAX_TEXT]), tags
+                  posted_at=posted, text=text[:MAX_TEXT], raw={"job_types": types} if types else {}), tags
 
 
 def arbeitnow_search(profile: dict) -> tuple[list[RawJob], list[str]]:

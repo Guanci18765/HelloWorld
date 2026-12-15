@@ -2407,6 +2407,46 @@ def t69(b):
         assert not errs, errs; ctx.close()
 
 
+@story("US-70", "Anstellungsart: nur Werkstudentenstellen im Feed, Vollzeit wird aussortiert (auch nachträglich)")
+def t70(b):
+    sys.path.insert(0, str(ROOT / "tests")); import test_auto as ta
+    today = time.strftime("%Y-%m-%d")
+    offers = [{"referenznummer": "10001-1", "stellenangebotsTitel": "Python-Entwickler (m/w/d)", "firma": "Alpha GmbH",
+               "arbeitszeitVollzeit": True, "stellenlokationen": [{"adresse": {"ort": "Hamburg"}}], "veroeffentlichungszeitraum": {"von": today}},
+              {"referenznummer": "10001-2", "stellenangebotsTitel": "Werkstudent Python (m/w/d)", "firma": "Beta AG",
+               "arbeitszeitVollzeit": True, "stellenlokationen": [{"adresse": {"ort": "Hamburg"}}], "veroeffentlichungszeitraum": {"von": today}}]
+    details = {"10001-1": {"stellenangebotsBeschreibung": "Python und Docker in Vollzeit"},
+               "10001-2": {"stellenangebotsBeschreibung": "Python, 20 Stunden pro Woche neben dem Studium"}}
+    with ta.MockBA(offers, details) as ba, server(env={**ba.env, "AUTO_EMBEDDER": "hash"}) as (base, data):
+        ctx, pg, errs = open_app(b, base)
+        pg.wait_for_function("document.getElementById('ng-auto').style.display === ''")
+        pg.click("#nb-autoset"); pg.wait_for_selector("#as-emp")
+        pg.fill("#as-text", "Werkstudent Python"); pg.fill("#as-keywords", "Python"); pg.fill("#as-locations", "Hamburg")
+        pg.fill("#as-threshold", "0"); pg.uncheck("#as-arbeitnow")
+        pg.click("#as-save"); pg.wait_for_selector("#as-msg.ok")
+        pg.click("#nb-feed"); pg.click("#af-search")
+        pg.wait_for_function("document.querySelectorAll('#af-list .af-item').length === 2", timeout=20000)
+        pg.click("#nb-autoset"); pg.wait_for_selector("#as-emp")
+        pg.check('.as-emp[value="werkstudent"]'); pg.click("#as-save"); pg.wait_for_selector("#as-msg.ok")
+        assert "1 gefundene Stelle wegen Anstellungsart aussortiert" in pg.inner_text("#as-msg"), pg.inner_text("#as-msg")
+        pg.click("#nb-feed"); pg.wait_for_function("document.querySelectorAll('#af-list .af-item').length === 1")
+        assert "Werkstudent Python" in pg.inner_text("#af-list")
+        pg.select_option("#af-filter", "filtered"); pg.wait_for_selector("#af-list")
+        assert "Aussortiert: Anstellungsart: Vollzeit" in pg.inner_text("#af-list"), pg.inner_text("#af-list")
+        q = [r["path"] for r in ba.requests if r["path"].startswith("/pc/v6/jobs?")]
+        assert not any("arbeitszeit" in x for x in q), "erste Suche ohne Anstellungsart"
+        pg.select_option("#af-filter", "active"); pg.click("#af-search")
+        pg.wait_for_function("document.getElementById('af-run').innerText.includes('relevant')", timeout=20000)
+        q = [r["path"] for r in ba.requests if r["path"].startswith("/pc/v6/jobs?")]
+        assert any("was=Werkstudent" in x for x in q) and any("arbeitszeit=tz" in x for x in q), q
+        assert "Werkstudent Python" in pg.inner_text("#af-list") and "Python-Entwickler" not in pg.inner_text("#af-list")
+        pg.click("#nb-autoset"); pg.wait_for_selector("#as-emp")
+        assert pg.is_checked('.as-emp[value="werkstudent"]')
+        pg.uncheck('.as-emp[value="werkstudent"]'); pg.click("#as-save"); pg.wait_for_selector("#as-msg.ok")
+        assert "1 Stelle wieder im Feed" in pg.inner_text("#as-msg"), pg.inner_text("#as-msg")
+        assert not errs, errs; ctx.close()
+
+
 # ───────── Runner ─────────
 if __name__ == "__main__":
     only = set(sys.argv[1:])

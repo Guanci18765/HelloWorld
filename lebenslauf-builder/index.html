@@ -3275,7 +3275,7 @@ function runText(r) {
   if (r.status === 'failed') return `Letzte Suche (${when}) fehlgeschlagen: ${r.error || 'unbekannter Fehler'}`;
   const c = r.counts || {};
   const errs = String(r.error || '').split('\n').filter(Boolean);
-  return `Letzte Suche ${when}: ${c.found || 0} gefunden, ${c.new || 0} neu, ${c.duplicates || 0} doppelt, ${c.filtered || 0} aussortiert, ${c.relevant || 0} relevant.`
+  return `Letzte Suche ${when}: ${c.found || 0} gefunden, ${c.new || 0} neu, ${c.duplicates || 0} doppelt, ${c.filtered || 0} aussortiert${c.employment ? ` (davon ${c.employment} wegen Anstellungsart)` : ''}, ${c.relevant || 0} relevant.`
     + (errs.length ? ` Probleme (${errs.length}): ${errs.slice(0, 3).join(' · ')}${errs.length > 3 ? ' …' : ''}` : '');
 }
 function renderFeedEditor() {
@@ -3351,6 +3351,9 @@ function renderAutoSettingsEditor() {
       <input class="finput" id="as-exclude" value="${esc(p.exclude.join(', '))}" placeholder="Senior, Vertrieb"></div>
     <div class="fgroup"><div class="flabel"><span>Art der Stelle</span></div>
       <select class="fselect" id="as-offer">${[['1', 'Arbeit'], ['34', 'Praktikum/Trainee'], ['4', 'Ausbildung/Duales Studium'], ['1,34', 'Arbeit + Praktikum']].map(([v, l]) => opt(v, l, p.offer_types.join(','))).join('')}</select></div>
+    <div class="fgroup" id="as-emp"><div class="flabel"><span>Anstellungsart</span><span class="fhint">nichts angehakt = egal</span></div>
+      <div class="rq-chips">${AUTO_EMPLOYMENT.map(([v, l]) => `<label class="jb-sub" style="display:inline-flex;gap:6px;align-items:center;margin-right:10px"><input type="checkbox" class="as-emp" value="${v}" ${(p.employment || []).includes(v) ? 'checked' : ''}> ${l}</label>`).join('')}</div>
+      <div class="jb-sub" style="margin-top:4px">Andere Stellen werden schon bei der Suche aussortiert (erkannt an Titel, Angaben der Jobbörse und Text). Für mehr Treffer zusätzlich „Teilzeit“ anhaken.</div></div>
     <div class="fgroup"><div class="flabel"><span>Höchstalter der Anzeige (Tage)</span></div>
       <input class="finput" id="as-age" type="number" min="1" max="100" value="${p.max_age_days}"></div>
     <div class="fgroup"><div class="flabel"><span>Quellen</span></div>
@@ -3374,6 +3377,7 @@ function renderAutoSettingsEditor() {
     <button class="save-btn" id="as-save" onclick="autoSaveSettings()" ${AUTO.saving ? 'disabled' : ''}>${AUTO.saving ? 'Speichere …' : 'Speichern'}</button>
     ${AUTO.msg ? `<div class="msg ${AUTO.msg.type}" id="as-msg">${esc(AUTO.msg.text)}</div>` : '<div id="as-msg"></div>'}`;
 }
+const AUTO_EMPLOYMENT = [['werkstudent', 'Werkstudent'], ['teilzeit', 'Teilzeit'], ['minijob', 'Minijob'], ['praktikum', 'Praktikum'], ['vollzeit', 'Vollzeit']];
 const AUTO_PROVIDERS = [['anthropic', 'Anthropic Claude (Haiku + Sonnet)'], ['gemini', 'Google Gemini (kostenloses Kontingent)'],
   ['openai', 'OpenAI'], ['custom', 'Ollama / OpenAI-kompatibel (lokal, ohne Key)']];
 function autoProviderFields(prov) {
@@ -3404,7 +3408,8 @@ async function autoSaveSettings() {
   const patch = {
     profile: { text: v('as-text').trim(), keywords: splitList(v('as-keywords')), locations: splitList(v('as-locations')),
       radius_km: num('as-radius', 30), remote: v('as-remote'), salary_min: num('as-salary', null), exclude: splitList(v('as-exclude')),
-      offer_types: v('as-offer').split(',').map(Number), max_age_days: num('as-age', 14) },
+      offer_types: v('as-offer').split(',').map(Number), max_age_days: num('as-age', 14),
+      employment: [...document.querySelectorAll('.as-emp:checked')].map(x => x.value) },
     sources: { ba: document.getElementById('as-ba').checked, arbeitnow: document.getElementById('as-arbeitnow').checked,
       adzuna: document.getElementById('as-adzuna').checked, rss: splitList(v('as-rss').replace(/,/g, '\n')) },
     relevance_threshold: Math.min(100, Math.max(0, num('as-threshold', 55))) / 100, embedding_model: v('as-model'),
@@ -3421,7 +3426,10 @@ async function autoSaveSettings() {
   try {
     const adz = { ...(v('as-adz-id').trim() ? { adzuna_id: v('as-adz-id').trim() } : {}), ...(v('as-adz-key').trim() ? { adzuna_key: v('as-adz-key').trim() } : {}) };
     if (key || Object.keys(adz).length) AUTO.keys = (await autoApi('PUT', 'keys', { ...(key ? { [prov]: key } : {}), ...adz })).keys;
-    AUTO.settings = (await autoApi('PUT', 'settings', patch)).settings; AUTO.msg = { type: 'ok', text: 'Gespeichert.' }; AUTO.jobs = null;
+    const res = await autoApi('PUT', 'settings', patch), rf = res.refilter || {};
+    AUTO.settings = res.settings; AUTO.jobs = null;
+    AUTO.msg = { type: 'ok', text: 'Gespeichert.' + (rf.filtered ? ` ${rf.filtered} gefundene Stelle${rf.filtered === 1 ? '' : 'n'} wegen Anstellungsart aussortiert.` : '')
+      + (rf.restored ? ` ${rf.restored} Stelle${rf.restored === 1 ? '' : 'n'} wieder im Feed.` : '') };
     AUTO.saving = false; autoRerender('autoset');
   } catch (e) {                          // Eingaben bleiben stehen, nur Knopf und Meldung ändern sich
     AUTO.saving = false;

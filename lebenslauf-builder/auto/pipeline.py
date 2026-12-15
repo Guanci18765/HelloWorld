@@ -30,6 +30,37 @@ def _insert(db: Database, job: RawJob, key: str, chash: str, reason: str | None)
     return cur.lastrowid if cur.rowcount else None
 
 
+def refilter(db: Database, profile: dict) -> dict:
+    """Anstellungsart auf schon gefundene Stellen anwenden (nach Änderung der Einstellung): passende zurückholen,
+    unpassende aussortieren. Stellen mit Bewerbung bleiben unberührt."""
+    wanted = profile.get("employment") or []
+    out = {"filtered": 0, "restored": 0}
+    def raw_job(r) -> RawJob:
+        try:
+            raw = json.loads(r["raw"] or "{}")
+        except ValueError:
+            raw = {}
+        return RawJob(source=r["source"], external_id=r["external_id"] or "", url=r["url"] or "", title=r["title"],
+                      text=r["text"], raw=raw if isinstance(raw, dict) else {})
+    rows = db.all("""SELECT * FROM jobs WHERE status IN ('new', 'scored', 'verified', 'extracted', 'ready')
+                     AND id NOT IN (SELECT job_id FROM applications)""")
+    back = db.all("SELECT * FROM jobs WHERE status = 'filtered' AND filter_reason LIKE 'Anstellungsart%'")
+    with db.transaction() as c:
+        for r in rows:
+            reason = filters.employment_reason(raw_job(r), wanted, partial=not r["text"])
+            if reason:
+                c.execute("UPDATE jobs SET status = 'filtered', filter_reason = ? WHERE id = ?", (reason, r["id"]))
+                out["filtered"] += 1
+        for r in back:
+            if not filters.employment_reason(raw_job(r), wanted, partial=not r["text"]):
+                c.execute("UPDATE jobs SET status = CASE WHEN score IS NULL THEN 'new' ELSE 'scored' END, filter_reason = NULL "
+                          "WHERE id = ?", (r["id"],))
+                out["restored"] += 1
+    if out["filtered"] or out["restored"]:
+        db.log_event("refilter", **out)
+    return out
+
+
 def run_search(db: Database, settings: dict, emb: embed.Embedder, today: date | None = None,
                search: Callable[[dict, dict], tuple[list[RawJob], list[str]]] | None = None, keys=None) -> dict:
     """Ein Suchlauf. Gibt die Zähler zurück; Ergebnis steht auch in der Tabelle runs."""
@@ -37,10 +68,11 @@ def run_search(db: Database, settings: dict, emb: embed.Embedder, today: date | 
         raise RunBusy("Es läuft bereits eine Suche.")
     try:
         run_id = db.execute("INSERT INTO runs(started_at) VALUES(?)", (now(),)).lastrowid
-        counts = {"found": 0, "duplicates": 0, "filtered": 0, "new": 0, "enrichFailed": 0, "scored": 0, "relevant": 0}
+        counts = {"found": 0, "duplicates": 0, "filtered": 0, "employment": 0, "new": 0, "enrichFailed": 0, "scored": 0, "relevant": 0}
         errors: list[str] = []
         try:
             profile = settings["profile"]
+            refilter(db, profile)
             found, errors = (search or (lambda p, src: default_search(p, src, keys)))(profile, settings["sources"])
             counts["found"] = len(found)
             new_ids: list[int] = []
@@ -68,9 +100,12 @@ def run_search(db: Database, settings: dict, emb: embed.Embedder, today: date | 
                     counts["duplicates"] += 1
                 elif reason:
                     counts["filtered"] += 1
+                    counts["employment"] += reason.startswith("Anstellungsart")
                 else:
                     counts["new"] += 1
                     new_ids.append(job_id)
+            new_ids += [r["id"] for r in db.all("SELECT id FROM jobs WHERE status = 'new' AND score IS NULL")
+                        if r["id"] not in new_ids]                     # z. B. durch geänderte Anstellungsart zurückgeholt
             embed.store_vectors(db, emb, new_ids)
             counts["scored"] = embed.rescore(db, emb, profile)
             db.execute("UPDATE jobs SET status = 'scored' WHERE status = 'new' AND score IS NOT NULL")
