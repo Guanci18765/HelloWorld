@@ -149,6 +149,11 @@ MIGRATIONS: list[str] = [
         detail TEXT NOT NULL DEFAULT '{}'
     );
     """,
+    # 2: Versand (Etappe 6): Empfänger und Betreff je Bewerbung
+    """
+    ALTER TABLE applications ADD COLUMN recipient TEXT NOT NULL DEFAULT '';
+    ALTER TABLE applications ADD COLUMN subject TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 

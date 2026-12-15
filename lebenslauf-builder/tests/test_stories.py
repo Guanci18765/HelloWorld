@@ -2282,6 +2282,67 @@ def t66(b):
         assert not errs, errs; ctx.close()
 
 
+@story("US-67", "Bewerbung per E-Mail über das eigene Postfach senden, Portal manuell, Tracker mit Status")
+def t67(b):
+    sys.path.insert(0, str(ROOT / "tests")); import test_auto as ta
+    with ta.MockBA(ta.BA_OFFERS, ta.BA_DETAILS) as ba, ta.MockGemini() as gem, ta.MockSMTP() as smtp, \
+            server(env={"BA_BASE_URL": ba.url, "ALLOW_PRIVATE_FETCH": "1", "AUTO_EMBEDDER": "hash", "GEMINI_BASE_URL": gem.url}) as (base, data):
+        H = {"Content-Type": "application/json"}
+        full = json.loads((ROOT / "tests/fixtures/beispiel-lebenslauf.json").read_text(encoding="utf-8"))
+        full.update({k: v for k, v in ta.CV.items() if k not in ("personal", "hobbies")})
+        http("PUT", base + "/api/cv", json.dumps(full).encode(), H)
+        http("PUT", base + "/api/auto/keys", json.dumps({"gemini": "AIza-test-gemini-1234"}).encode(), H)
+        prov = {st: {"provider": "gemini", "model": "gemini-3.8-flash"} for st in ("search", "verify", "extract", "gaps", "tailor", "letter", "audit")}
+        http("PUT", base + "/api/auto/settings", json.dumps({"profile": {**ta.PROFILE, "max_age_days": 100}, "relevance_threshold": 0.1, "providers": prov}).encode(), H)
+        http("POST", base + "/api/auto/search", b"{}", H)
+        for _ in range(100):
+            if len(json.loads(http("GET", base + "/api/auto/review")[2])["jobs"]) == 2: break
+            time.sleep(0.1)
+        ctx, pg, errs = open_app(b, base)
+        pg.on("dialog", lambda d: d.accept())
+        pg.wait_for_function("document.getElementById('ng-auto').style.display === ''")
+        pg.click("#nb-autoset"); pg.wait_for_selector("#as-smtp-host")
+        assert not pg.is_checked("#as-autosend"), "Auto-Versand ist standardmäßig aus"
+        pg.fill("#as-smtp-host", "127.0.0.1"); pg.fill("#as-smtp-port", str(smtp.port)); pg.fill("#as-smtp-user", "max")
+        pg.fill("#as-smtp-pass", "geheim pw"); pg.fill("#as-smtp-from", "max@example.org"); pg.uncheck("#as-smtp-tls")
+        pg.click("#as-save"); pg.wait_for_selector("#as-msg.ok")
+        assert "Passwort gespeichert" in pg.get_attribute("#as-smtp-pass", "placeholder")
+        assert "geheim" not in http("GET", base + "/api/auto/settings")[2].decode()
+        pg.click("#nb-review"); pg.wait_for_selector(".rq-job .rq-tailor")
+        job = pg.locator(".rq-job").first
+        job.locator(".rq-tailor").click(); job.locator(".rq-app").wait_for()
+        assert job.locator(".rq-subject").input_value().startswith("Bewerbung als ")
+        assert job.locator(".rq-send").count() == 0, "Senden erst nach Freigabe"
+        job.locator(".rq-approve").click(); job.locator(".rq-approved").wait_for()
+        assert job.locator(".rq-send").count() == 0 and job.locator(".rq-manual").count() == 1, "ohne Empfänger nur manuell"
+        job.locator(".rq-to").fill("kein mail"); job.locator(".rq-mail-save").click()
+        pg.wait_for_selector("#rq-msg.err")
+        job = pg.locator(".rq-job").first
+        job.locator(".rq-to").fill("jobs@alpha.example"); job.locator(".rq-mail-save").click()
+        job.locator(".rq-send").wait_for(); assert job.locator(".rq-approved").count() == 1, "Empfänger ändert die Freigabe nicht"
+        title = job.locator(".af-title").first.inner_text()
+        job.locator(".rq-send").click()
+        pg.wait_for_function("document.querySelectorAll('.rq-job').length === 1")
+        assert len(smtp.messages) == 1 and smtp.parsed()["To"] == "jobs@alpha.example"
+        assert next(smtp.parsed().iter_attachments()).get_content()[:5] == b"%PDF-"
+        job = pg.locator(".rq-job").first
+        job.locator(".rq-tailor").click(); job.locator(".rq-app").wait_for()
+        job.locator(".rq-approve").click(); job.locator(".rq-manual").wait_for()
+        job.locator(".rq-manual").click(); pg.wait_for_selector("#rq-nojobs")
+        pg.click("#nb-tracker"); pg.wait_for_selector(".tr-col")
+        sent = pg.locator('.tr-col[data-status="sent"]')
+        assert sent.locator(".tr-card").count() == 2 and title in sent.inner_text(), sent.inner_text()
+        assert "per E-Mail" in sent.inner_text() and "manuell" in sent.inner_text()
+        assert "1 von 10 E-Mails" in pg.inner_text("#tr-week")
+        sent.locator(".tr-card .tr-stage").first.select_option("interview")
+        pg.wait_for_function("document.querySelectorAll('.tr-col[data-status=\"interview\"] .tr-card').length === 1")
+        for w in (390, 820, 1024, 1440):
+            pg.set_viewport_size({"width": w, "height": 900})
+            if w <= 900: pg.evaluate("setView('edit')")
+            assert no_hscroll(pg), f"horizontales Scrollen bei {w}px"
+        assert not errs, errs; ctx.close()
+
+
 # ───────── Runner ─────────
 if __name__ == "__main__":
     only = set(sys.argv[1:])

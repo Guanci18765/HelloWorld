@@ -7,6 +7,8 @@
 Läuft im Browser, auch auf dem Handy. Keine Installation, kein Konto. Dein Lebenslauf bleibt auf deinem Gerät.
 Alternativ: [`Lebenslauf-Builder.html`](Lebenslauf-Builder.html) herunterladen und doppelklicken.
 
+**Neue Version einspielen:** siehe [Updates installieren](#updates-installieren).
+
 ATS-optimierter Lebenslauf-Builder: Abschnitte auswählen und ausfüllen, ATS-Prüfung passend zur Stellenanzeige, Import alter Lebensläufe per KI, PDF-Export.
 
 ## So geht’s (Handy oder PC)
@@ -44,7 +46,7 @@ Unter **Design & Layout → Seite & Größe** (oder Klick auf den Seitenzähler 
 Der Lebenslauf liegt dann auf deinem PC und ist von jedem Gerät im selben WLAN aufrufbar und bearbeitbar.
 
 ```bash
-docker run -d -p 8080:8080 -v lebenslauf-data:/data --restart unless-stopped ghcr.io/guanci18765/lebenslauf-builder:latest
+docker run -d --name lebenslauf -p 8080:8080 -v lebenslauf-data:/data --restart unless-stopped ghcr.io/guanci18765/lebenslauf-builder:latest
 ```
 Oder selbst bauen: Repo herunterladen, dann `cd lebenslauf-builder` und `docker compose up -d --build`.
 
@@ -59,6 +61,40 @@ Ohne Docker, mit Python:
 pip install -r requirements.txt && playwright install chromium
 python server.py          # http://localhost:8080
 ```
+
+## Updates installieren
+Neue Versionen erscheinen automatisch, sobald eine Änderung in `main` landet (Docker-Image und Web-App). Dein Lebenslauf, Einstellungen, Keys und die Bewerbungsdatenbank liegen im Datenordner bzw. Docker-Volume und bleiben bei jedem Update erhalten.
+
+**Web-App (Link oben):** Seite neu laden. Zeigt sie noch die alte Version: **Strg+F5** (Mac: **Cmd+Shift+R**). Als App auf dem Handy: App einmal ganz schließen und neu öffnen.
+
+**HTML-Datei:** [`Lebenslauf-Builder.html`](Lebenslauf-Builder.html) neu herunterladen und die alte Datei ersetzen. Die Daten liegen im Browser und bleiben.
+
+**Docker (`docker run`):**
+```bash
+docker pull ghcr.io/guanci18765/lebenslauf-builder:latest
+docker rm -f lebenslauf
+docker run -d --name lebenslauf -p 8080:8080 -v lebenslauf-data:/data --restart unless-stopped ghcr.io/guanci18765/lebenslauf-builder:latest
+```
+Läuft der alte Container ohne Namen: `docker ps` zeigt seine ID, dann `docker rm -f <ID>` statt `docker rm -f lebenslauf`. Wichtig ist nur dasselbe Volume (`-v lebenslauf-data:/data`), dann sind alle Daten wieder da.
+
+**Docker Compose (selbst gebaut):** im Ordner `lebenslauf-builder`
+```bash
+git pull
+docker compose up -d --build
+```
+
+**Ohne Docker (Python):** im Ordner `lebenslauf-builder` den laufenden Server mit Strg+C beenden, dann
+```bash
+git pull
+pip install -r requirements.txt && playwright install chromium
+python server.py
+```
+
+Danach im Browser **Strg+F5** (Mac: **Cmd+Shift+R**), damit die neue Oberfläche geladen wird.
+
+**Nicht tun:** `docker volume rm lebenslauf-data`, `docker compose down -v` oder den Ordner `data/` löschen. Das löscht deine Daten.
+
+Die Tabs „Job-Feed“, „Review-Queue“, „Tracker“ und „Suche & Automatik“ gibt es nur mit Docker bzw. `python server.py`, nicht in der Web-App oder der HTML-Datei.
 
 ## KI mit eigenem API-Key
 Unter **KI & Import** den Key eintragen und „Speichern & testen“ klicken.
