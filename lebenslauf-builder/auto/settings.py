@@ -25,7 +25,7 @@ DEFAULTS: dict = {
         "offer_types": [1],         # Bundesagentur: 1 Arbeit, 4 Ausbildung/Duales Studium, 34 Praktikum/Trainee
         "max_age_days": 14,
     },
-    "sources": {"ba": True, "rss": [], "web_search": False},
+    "sources": {"ba": True, "adzuna": False, "arbeitnow": True, "rss": [], "web_search": False},
     "providers": {
         "search": {"provider": "anthropic", "model": HAIKU},
         "verify": {"provider": "anthropic", "model": SONNET},
@@ -128,6 +128,8 @@ def validate(patch: dict, current: dict | None = None) -> dict:
     src = _known(s["sources"], set(DEFAULTS["sources"]), "Quellen")
     src["ba"] = _bool(src["ba"], "Bundesagentur")
     src["web_search"] = _bool(src["web_search"], "Websuche")
+    src["adzuna"] = _bool(src["adzuna"], "Adzuna")
+    src["arbeitnow"] = _bool(src["arbeitnow"], "Arbeitnow")
     src["rss"] = _str_list(src["rss"], "RSS-Feeds", 20, 500)
     for u in src["rss"]:
         if not re.match(r"^https?://\S+$", u):

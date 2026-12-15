@@ -136,6 +136,129 @@ def ba_enrich(job: RawJob) -> RawJob:
     return job
 
 
+# ───────── Adzuna (sammelt Anzeigen vieler Jobbörsen; kostenloser Key: developer.adzuna.com) ─────────
+MAX_ADZUNA_QUERIES = 10                # kostenloses Kontingent schonen
+ADZUNA_PAGE_SIZE = 50
+
+
+def adzuna_base() -> str:
+    return (os.environ.get("ADZUNA_BASE_URL") or "https://api.adzuna.com/v1/api/jobs/de").rstrip("/")
+
+
+def adzuna_queries(profile: dict) -> list[dict]:
+    out = []
+    for was, wo in itertools.product(profile["keywords"] or [""], profile["locations"] or [""]):
+        q = {"results_per_page": ADZUNA_PAGE_SIZE, "max_days_old": profile["max_age_days"], "content-type": "application/json"}
+        if was:
+            q["what"] = was
+        if wo:
+            q["where"] = wo
+            q["distance"] = profile["radius_km"]
+        out.append(q)
+    return out[:MAX_ADZUNA_QUERIES]
+
+
+def adzuna_parse(r: dict) -> RawJob | None:
+    rid, title, url = _s(r.get("id"), 100), _s(r.get("title")), _s(r.get("redirect_url"), 1000)
+    if not rid or not title or not url.startswith(("http://", "https://")):
+        return None
+    comp = r.get("company") if isinstance(r.get("company"), dict) else {}
+    loc = r.get("location") if isinstance(r.get("location"), dict) else {}
+    job = RawJob(source="adzuna", external_id=rid, url=url, title=title, company=_s(comp.get("display_name"), 200),
+                 location=_s(loc.get("display_name"), 200), posted_at=_s(r.get("created"), 10) or None,
+                 text=_s(r.get("description"), MAX_TEXT))                # Adzuna liefert nur einen Ausschnitt
+    if not r.get("salary_is_predicted") or str(r.get("salary_is_predicted")) == "0":
+        for attr in ("salary_min", "salary_max"):
+            v = r.get(attr)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 10_000:
+                setattr(job, attr, int(v))
+    return job
+
+
+def adzuna_search(profile: dict, app_id: str, app_key: str) -> tuple[list[RawJob], list[str]]:
+    if not app_id or not app_key:
+        return [], ["Adzuna: App-ID und Key fehlen (Suche & Automatik)."]
+    found: dict[str, RawJob] = {}
+    errors: list[str] = []
+    for q in adzuna_queries(profile):
+        url = adzuna_base() + "/search/1?" + urlencode({"app_id": app_id, "app_key": app_key, **q})
+        try:
+            body, _ = fetch.get(url, {"Accept": "application/json"})
+            data = json.loads(body)
+        except fetch.FetchError as e:
+            msg = str(e).replace(app_key, "***").replace(app_id, "***")       # Keys nie in Fehlermeldungen
+            errors.append(f"Adzuna: {msg}")
+            if "401" in msg or "403" in msg:
+                break
+            continue
+        except ValueError:
+            errors.append("Adzuna: ungültige Antwort.")
+            continue
+        results = data.get("results") if isinstance(data, dict) else None
+        for r in results if isinstance(results, list) else []:
+            job = adzuna_parse(r) if isinstance(r, dict) else None
+            if job and job.external_id not in found:
+                found[job.external_id] = job
+    return list(found.values()), errors
+
+
+# ───────── Arbeitnow (kostenlos, ohne Key; Filter nach Suchbegriffen und Ort hier) ─────────
+ARBEITNOW_PAGES = 3                    # je bis zu 100 Anzeigen, neueste zuerst
+
+
+def arbeitnow_url() -> str:
+    return os.environ.get("ARBEITNOW_URL") or "https://www.arbeitnow.com/api/job-board-api"
+
+
+def _words(s: str) -> list[str]:
+    return [w for w in re.split(r"[^\wäöüß+#.-]+", s.lower()) if w]
+
+
+def arbeitnow_match(job: RawJob, tags: list, profile: dict) -> bool:
+    hay = " ".join([job.title, " ".join(map(str, tags)), job.text[:3000]]).lower()
+    kw = profile["keywords"]
+    if kw and not any(all(w in hay for w in _words(k)) for k in kw):
+        return False
+    places = profile["locations"]
+    if places and not job.remote and not any(p.lower() in job.location.lower() for p in places):
+        return False
+    return True
+
+
+def arbeitnow_parse(d: dict) -> tuple[RawJob, list] | None:
+    slug, title, url = _s(d.get("slug"), 300), _s(d.get("title")), _s(d.get("url"), 1000)
+    if not slug or not title or not url.startswith(("http://", "https://")):
+        return None
+    desc = str(d.get("description") or "")
+    text = jobs.html_to_text(desc)[0] if "<" in desc else desc
+    ts = d.get("created_at")
+    posted = datetime.fromtimestamp(ts, timezone.utc).date().isoformat() if isinstance(ts, (int, float)) and not isinstance(ts, bool) else None
+    tags = d.get("tags") if isinstance(d.get("tags"), list) else []
+    return RawJob(source="arbeitnow", external_id=slug, url=url, title=title, company=_s(d.get("company_name"), 200),
+                  location=_s(d.get("location"), 200), remote=True if d.get("remote") is True else None,
+                  posted_at=posted, text=text[:MAX_TEXT]), tags
+
+
+def arbeitnow_search(profile: dict) -> tuple[list[RawJob], list[str]]:
+    found: dict[str, RawJob] = {}
+    for page in range(1, ARBEITNOW_PAGES + 1):
+        try:
+            body, _ = fetch.get(f"{arbeitnow_url()}?page={page}", {"Accept": "application/json"})
+            data = json.loads(body)
+        except fetch.FetchError as e:
+            return list(found.values()), [f"Arbeitnow: {e}"]
+        except ValueError:
+            return list(found.values()), ["Arbeitnow: ungültige Antwort."]
+        items = data.get("data") if isinstance(data, dict) else None
+        for d in items if isinstance(items, list) else []:
+            parsed = arbeitnow_parse(d) if isinstance(d, dict) else None
+            if parsed and arbeitnow_match(parsed[0], parsed[1], profile):
+                found.setdefault(parsed[0].external_id, parsed[0])
+        if not isinstance(data, dict) or not (data.get("links") or {}).get("next"):
+            break
+    return list(found.values()), []
+
+
 # ───────── RSS / Atom ─────────
 _ATOM = "{http://www.w3.org/2005/Atom}"
 

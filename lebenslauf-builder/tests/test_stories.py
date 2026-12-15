@@ -2087,7 +2087,7 @@ def t62(b):
 @story("US-63", "Job-Feed: Suchprofil speichern, Stellen suchen, nach Relevanz sehen und mit 👍/👎 bewerten")
 def t63(b):
     sys.path.insert(0, str(ROOT / "tests")); import test_auto as ta
-    with ta.MockBA(ta.BA_OFFERS, ta.BA_DETAILS) as ba, server(env={"BA_BASE_URL": ba.url, "ALLOW_PRIVATE_FETCH": "1", "AUTO_EMBEDDER": "hash"}) as (base, data):
+    with ta.MockBA(ta.BA_OFFERS, ta.BA_DETAILS) as ba, server(env={**ba.env, "AUTO_EMBEDDER": "hash"}) as (base, data):
         ctx, pg, errs = open_app(b, base)
         pg.wait_for_function("document.getElementById('ng-auto').style.display === ''")
         pg.click("#nb-feed"); pg.wait_for_selector("#af-run")
@@ -2127,7 +2127,7 @@ def t63(b):
 def t64(b):
     sys.path.insert(0, str(ROOT / "tests")); import test_auto as ta
     with ta.MockBA(ta.BA_OFFERS, ta.BA_DETAILS) as ba, ta.MockAnthropic() as claude, \
-            server(env={"BA_BASE_URL": ba.url, "ALLOW_PRIVATE_FETCH": "1", "AUTO_EMBEDDER": "hash",
+            server(env={**ba.env, "AUTO_EMBEDDER": "hash",
                         "ANTHROPIC_BASE_URL": claude.url, "AUTO_BATCH_POLL": "0.3"}) as (base, data):
         claude.reply = ta.check_reply
         ctx, pg, errs = open_app(b, base)
@@ -2181,7 +2181,7 @@ def t64(b):
 def t65(b):
     sys.path.insert(0, str(ROOT / "tests")); import test_auto as ta
     with ta.MockBA(ta.BA_OFFERS, ta.BA_DETAILS) as ba, ta.MockGemini() as gem, \
-            server(env={"BA_BASE_URL": ba.url, "ALLOW_PRIVATE_FETCH": "1", "AUTO_EMBEDDER": "hash", "GEMINI_BASE_URL": gem.url}) as (base, data):
+            server(env={**ba.env, "AUTO_EMBEDDER": "hash", "GEMINI_BASE_URL": gem.url}) as (base, data):
         full = json.loads((ROOT / "tests/fixtures/beispiel-lebenslauf.json").read_text(encoding="utf-8"))
         full.update({k: v for k, v in ta.CV.items() if k not in ("personal", "hobbies")})
         full["personal"].update(title=ta.CV["personal"]["title"])
@@ -2235,7 +2235,7 @@ def t65(b):
 def t66(b):
     sys.path.insert(0, str(ROOT / "tests")); import test_auto as ta
     with ta.MockBA(ta.BA_OFFERS, ta.BA_DETAILS) as ba, ta.MockGemini() as gem, \
-            server(env={"BA_BASE_URL": ba.url, "ALLOW_PRIVATE_FETCH": "1", "AUTO_EMBEDDER": "hash", "GEMINI_BASE_URL": gem.url}) as (base, data):
+            server(env={**ba.env, "AUTO_EMBEDDER": "hash", "GEMINI_BASE_URL": gem.url}) as (base, data):
         H = {"Content-Type": "application/json"}
         full = json.loads((ROOT / "tests/fixtures/beispiel-lebenslauf.json").read_text(encoding="utf-8"))
         full.update({k: v for k, v in ta.CV.items() if k not in ("personal", "hobbies")})
@@ -2286,7 +2286,7 @@ def t66(b):
 def t67(b):
     sys.path.insert(0, str(ROOT / "tests")); import test_auto as ta
     with ta.MockBA(ta.BA_OFFERS, ta.BA_DETAILS) as ba, ta.MockGemini() as gem, ta.MockSMTP() as smtp, \
-            server(env={"BA_BASE_URL": ba.url, "ALLOW_PRIVATE_FETCH": "1", "AUTO_EMBEDDER": "hash", "GEMINI_BASE_URL": gem.url}) as (base, data):
+            server(env={**ba.env, "AUTO_EMBEDDER": "hash", "GEMINI_BASE_URL": gem.url}) as (base, data):
         H = {"Content-Type": "application/json"}
         full = json.loads((ROOT / "tests/fixtures/beispiel-lebenslauf.json").read_text(encoding="utf-8"))
         full.update({k: v for k, v in ta.CV.items() if k not in ("personal", "hobbies")})
@@ -2365,6 +2365,45 @@ def t68(b):
         pg.click("#nb-autoset"); pg.wait_for_selector("#as-sameai")
         assert pg.is_checked("#as-sameai"), "Haken bleibt gespeichert"
         pg.uncheck("#as-sameai"); assert pg.is_visible("#as-provider")
+        assert not errs, errs; ctx.close()
+
+
+@story("US-69", "Weitere Jobbörsen: Adzuna (eigener Key), Arbeitnow, Such-Knöpfe für StepStone, LinkedIn, Indeed & Co.")
+def t69(b):
+    sys.path.insert(0, str(ROOT / "tests")); import test_auto as ta
+    with ta.MockBA([], {}) as ba, server(env={**ba.env, "AUTO_EMBEDDER": "hash"}) as (base, data):
+        ba.adzuna = [{"id": "4711", "title": "Werkstudent DevOps (m/w/d)", "company": {"display_name": "Delta GmbH"},
+                      "location": {"display_name": "Hamburg"}, "redirect_url": "https://www.adzuna.de/land/ad/4711",
+                      "created": "2026-12-14T08:00:00Z", "description": "Python, Docker und Linux im DevOps-Team"}]
+        ba.arbeitnow = [{"slug": "python-dev-hh", "title": "Python Developer", "company_name": "Epsilon", "location": "Hamburg",
+                         "remote": False, "url": "https://www.arbeitnow.com/jobs/python-dev-hh", "tags": ["Python"],
+                         "description": "<p>Backend mit Python</p>", "created_at": int(time.time())}]
+        ctx, pg, errs = open_app(b, base)
+        pg.wait_for_function("document.getElementById('ng-auto').style.display === ''")
+        pg.click("#nb-autoset"); pg.wait_for_selector("#as-adzuna")
+        assert pg.is_checked("#as-arbeitnow") and not pg.is_checked("#as-adzuna"), "Arbeitnow an, Adzuna aus (braucht Key)"
+        pg.fill("#as-text", "Werkstudent DevOps, Python, Docker, Linux"); pg.fill("#as-keywords", "Python")
+        pg.fill("#as-locations", "Hamburg"); pg.fill("#as-threshold", "0")
+        pg.check("#as-adzuna"); pg.fill("#as-adz-id", "adzid1"); pg.fill("#as-adz-key", "adz-key-123456")
+        pg.click("#as-save"); pg.wait_for_selector("#as-msg.ok")
+        assert "gespeichert" in pg.get_attribute("#as-adz-key", "placeholder")
+        assert "adz-key-123456" not in http("GET", base + "/api/auto/settings")[2].decode()
+        pg.click("#nb-feed"); pg.wait_for_selector("#af-search"); pg.click("#af-search")
+        pg.wait_for_function("document.querySelectorAll('#af-list .af-item').length === 2", timeout=20000)
+        txt = pg.inner_text("#af-list")
+        assert "Adzuna" in txt and "Arbeitnow" in txt and "Delta GmbH" in txt, txt
+        pg.click("#af-links summary")
+        assert pg.locator("#af-links .af-board").count() == 5
+        pg.fill("#af-linkq", "Werkstudent Informatik")
+        hrefs = pg.eval_on_selector_all("#af-links .af-board", "els => els.map(a => a.href)")
+        assert hrefs[0].startswith("https://www.stepstone.de/jobs/werkstudent-informatik/in-hamburg"), hrefs[0]
+        assert "keywords=Werkstudent%20Informatik&location=Hamburg" in hrefs[1] and "de.indeed.com/jobs?q=Werkstudent%20Informatik&l=Hamburg" in hrefs[2], hrefs
+        assert hrefs[4] == "https://www.stellenwerk.de/hamburg"
+        assert all(pg.get_attribute(f"#af-links .af-board >> nth={i}", "rel") == "noopener noreferrer" for i in range(5))
+        for w in (390, 820, 1024, 1440):
+            pg.set_viewport_size({"width": w, "height": 900})
+            if w <= 900: pg.evaluate("setView('edit')")
+            assert no_hscroll(pg), f"horizontales Scrollen bei {w}px"
         assert not errs, errs; ctx.close()
 
 

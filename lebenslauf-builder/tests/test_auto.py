@@ -2,6 +2,7 @@
 """Backend-Tests der Automatisierung (docs/AUTOMATION_SPEC.md). Ohne Netz, ohne echte Keys.
 Start:  python tests/test_auto.py"""
 import base64
+from datetime import date, datetime, timezone
 import json
 import os
 import socket
@@ -167,13 +168,15 @@ class MockBA:
     def __init__(self, offers: list[dict], details: dict[str, dict]):
         outer = self
         self.offers, self.details, self.requests = offers, details, []
+        self.arbeitnow, self.adzuna = [], []                          # weitere Quellen (Standard: leer)
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
                 pass
 
             def do_GET(self):
-                outer.requests.append({"path": self.path, "key": self.headers.get("X-API-Key")})
+                if self.path.startswith("/pc/"):                       # nur Bundesagentur-Anfragen zählen
+                    outer.requests.append({"path": self.path, "key": self.headers.get("X-API-Key")})
                 if self.path.startswith("/pc/v6/jobs?"):
                     obj, code = {"ergebnisliste": outer.offers, "maxErgebnisse": len(outer.offers), "page": 1}, 200
                 elif self.path.startswith("/pc/v4/jobdetails/"):
@@ -181,6 +184,11 @@ class MockBA:
                     ref = base64.b64decode(unquote(self.path.rsplit("/", 1)[1])).decode()
                     obj = outer.details.get(ref)
                     code = 200 if obj is not None else 404
+                elif self.path.startswith("/arbeitnow?page="):
+                    first = self.path.endswith("=1")
+                    obj, code = {"data": outer.arbeitnow if first else [], "links": {"next": None}}, 200
+                elif self.path.startswith("/adzuna/search/1?"):
+                    obj, code = ({"results": outer.adzuna}, 200) if "app_key=adz-key" in self.path else ({"error": "auth"}, 401)
                 else:
                     obj, code = {}, 404
                 b = json.dumps(obj or {}).encode()
@@ -192,6 +200,8 @@ class MockBA:
 
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
         self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        self.env = {"BA_BASE_URL": self.url, "ARBEITNOW_URL": self.url + "/arbeitnow", "ADZUNA_BASE_URL": self.url + "/adzuna",
+                    "ALLOW_PRIVATE_FETCH": "1"}
 
     def __enter__(self):
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
@@ -495,7 +505,7 @@ class FactoryTest(unittest.TestCase):
 class SourcesTest(unittest.TestCase):
     def test_ba_search_and_enrich(self):
         with MockBA(BA_OFFERS, BA_DETAILS) as ba:
-            os.environ.update(BA_BASE_URL=ba.url, ALLOW_PRIVATE_FETCH="1")
+            os.environ.update(ba.env)
             try:
                 prof = {**PROFILE, "keywords": ["Python", "IT-Support"], "offer_types": [1, 34], "remote": "only"}
                 qs = sources.ba_queries(prof)
@@ -519,7 +529,57 @@ class SourcesTest(unittest.TestCase):
                 found, errors = sources.ba_search(PROFILE)
                 self.assertEqual(found, [])
             finally:
-                del os.environ["BA_BASE_URL"], os.environ["ALLOW_PRIVATE_FETCH"]
+                [os.environ.pop(k) for k in ba.env]
+
+    def test_adzuna_arbeitnow(self):
+        with MockBA([], {}) as ba:
+            ba.adzuna = [
+                {"id": "4711", "title": "Werkstudent DevOps (m/w/d)", "company": {"display_name": "Delta GmbH"},
+                 "location": {"display_name": "Norderstedt, Kreis Segeberg"}, "redirect_url": "https://www.adzuna.de/land/ad/4711?utm_source=x",
+                 "created": "2026-12-14T08:00:00Z", "description": "Docker, Linux und CI/CD …", "salary_min": 30000, "salary_max": 36000,
+                 "salary_is_predicted": "0"},
+                {"id": "4712", "title": "Geschätzt", "redirect_url": "https://www.adzuna.de/land/ad/4712", "salary_min": 50000, "salary_is_predicted": "1"},
+                {"id": "4713", "title": "ohne Link"}, "kaputt"]
+            now = int(datetime(2026, 12, 14, tzinfo=timezone.utc).timestamp())
+            ba.arbeitnow = [
+                {"slug": "python-dev-hh", "title": "Python Developer", "company_name": "Epsilon", "location": "Hamburg", "remote": False,
+                 "url": "https://www.arbeitnow.com/jobs/python-dev-hh", "tags": ["Python"], "description": "<p>Backend mit Python</p>", "created_at": now},
+                {"slug": "python-remote", "title": "Senior Python Engineer", "company_name": "Zeta", "location": "Berlin", "remote": True,
+                 "url": "https://www.arbeitnow.com/jobs/python-remote", "tags": [], "description": "Python", "created_at": now},
+                {"slug": "python-berlin", "title": "Python Dev", "company_name": "Eta", "location": "Berlin", "remote": False,
+                 "url": "https://www.arbeitnow.com/jobs/python-berlin", "tags": [], "description": "", "created_at": now},
+                {"slug": "baecker", "title": "Bäcker", "company_name": "Brot", "location": "Hamburg", "remote": False,
+                 "url": "https://www.arbeitnow.com/jobs/baecker", "tags": [], "description": "Brötchen", "created_at": now}]
+            os.environ.update(ba.env)
+            try:
+                prof = {**PROFILE, "keywords": ["Python", "Werkstudent DevOps"]}
+                self.assertEqual(sources.adzuna_queries(prof)[0], {"results_per_page": 50, "max_days_old": 14, "content-type": "application/json",
+                                                                  "what": "Python", "where": "Hamburg", "distance": 30})
+                found, errors = sources.adzuna_search(prof, "", "")
+                self.assertEqual((found, len(errors)), ([], 1))
+                found, errors = sources.adzuna_search(prof, "adzid1", "falscher-key")
+                self.assertEqual(found, [])
+                self.assertEqual(len(errors), 1, "bei 401 keine weiteren Anfragen")
+                self.assertNotIn("falscher-key", errors[0])
+                found, errors = sources.adzuna_search(prof, "adzid1", "adz-key-123456")
+                self.assertEqual((errors, [j.external_id for j in found]), ([], ["4711", "4712"]))
+                j = found[0]
+                self.assertEqual((j.source, j.company, j.location, j.posted_at, j.salary_min, j.salary_max),
+                                 ("adzuna", "Delta GmbH", "Norderstedt, Kreis Segeberg", "2026-12-14", 30000, 36000))
+                self.assertIsNone(found[1].salary_min, "geschätztes Gehalt wird nicht übernommen")
+                self.assertIsNone(filters.hard_filter(j, prof, date(2026, 12, 15)), "Umkreis-Treffer von Adzuna nicht als anderer Ort aussortieren")
+                found, errors = sources.arbeitnow_search(prof)
+                self.assertEqual((errors, [j.external_id for j in found]), ([], ["python-dev-hh", "python-remote"]))
+                self.assertEqual((found[0].text, found[0].posted_at, found[1].remote), ("Backend mit Python", "2026-12-14", True))
+                keys = Keystore(Path(tempfile.mkdtemp()) / "s.json")
+                keys.update({"adzuna_id": "adzid1", "adzuna_key": "adz-key-123456"})
+                with self.assertRaises(KeystoreError):
+                    keys.update({"adzuna_id": "a b"})
+                srcs = {**settings.DEFAULTS["sources"], "ba": False, "adzuna": True}
+                found, errors = pipeline.default_search(prof, srcs, keys)
+                self.assertEqual((errors, sorted(j.source for j in found)), ([], ["adzuna", "adzuna", "arbeitnow", "arbeitnow"]))
+            finally:
+                [os.environ.pop(k) for k in ba.env]
 
     def test_ba_parse_formats(self):
         new = sources.ba_parse_offer({            # gekürzt aus einer echten Antwort (15.12.2026)
@@ -642,7 +702,7 @@ class PipelineTest(unittest.TestCase):
         db, emb = Database(":memory:"), embed.HashEmbedder()
         cfg = settings.validate({"profile": PROFILE, "relevance_threshold": 0.1}, settings.DEFAULTS)
         with MockBA(BA_OFFERS, BA_DETAILS) as ba:
-            os.environ.update(BA_BASE_URL=ba.url, ALLOW_PRIVATE_FETCH="1")
+            os.environ.update(ba.env)
             try:
                 r = pipeline.run_search(db, cfg, emb, today=date(2026, 12, 15))
                 details = [q for q in ba.requests if "jobdetails" in q["path"]]
@@ -668,7 +728,7 @@ class PipelineTest(unittest.TestCase):
                 self.assertEqual((r3["enrichFailed"], r3["new"]), (1, 0))
                 self.assertIsNone(db.one("SELECT 1 FROM jobs WHERE external_id='10001-9'"), "beim nächsten Lauf erneut versuchen")
             finally:
-                del os.environ["BA_BASE_URL"], os.environ["ALLOW_PRIVATE_FETCH"]
+                [os.environ.pop(k) for k in ba.env]
 
     def test_cross_source_dedupe_and_busy(self):
         db, emb = Database(":memory:"), embed.HashEmbedder()
@@ -1314,7 +1374,8 @@ class ServerTest(unittest.TestCase):
         cls.claude = MockAnthropic().__enter__()
         cls.claude.reply = check_reply
         cls.smtp = MockSMTP().__enter__()
-        env.update(PORT=str(port), DATA_DIR=str(cls.data), BA_BASE_URL=cls.ba.url, ALLOW_PRIVATE_FETCH="1", AUTO_EMBEDDER="hash",
+        env.update(cls.ba.env)
+        env.update(PORT=str(port), DATA_DIR=str(cls.data), AUTO_EMBEDDER="hash",
                    ANTHROPIC_BASE_URL=cls.claude.url, AUTO_BATCH_POLL="0.2")
         cls.proc = subprocess.Popen([sys.executable, str(ROOT / "server.py")], env=env,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

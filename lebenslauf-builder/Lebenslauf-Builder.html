@@ -3242,6 +3242,32 @@ async function feedCheck() {
   catch (e) { AUTO.msg = { type: 'err', text: e.message }; }
   autoRerender('feed'); checksPoll();
 }
+const FEED_SOURCES = { ba: 'Bundesagentur', adzuna: 'Adzuna', arbeitnow: 'Arbeitnow', rss: 'RSS' };
+const slugDe = t => String(t || '').toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+function jobBoardLinks(q, place, radius) {               // Suchseiten der großen Jobbörsen (ohne automatisches Auslesen)
+  const e = encodeURIComponent, r = radius || 30;
+  return [
+    ['StepStone', `https://www.stepstone.de/jobs/${e(slugDe(q) || 'werkstudent')}${place ? '/in-' + e(slugDe(place)) : ''}?radius=${r}`],
+    ['LinkedIn', `https://www.linkedin.com/jobs/search/?keywords=${e(q)}&location=${e(place || 'Deutschland')}`],
+    ['Indeed', `https://de.indeed.com/jobs?q=${e(q)}&l=${e(place)}&radius=${r}`],
+    ['XING', `https://www.xing.com/jobs/search?keywords=${e(q)}&location=${e(place)}&radius=${r}`],
+    ['Stellenwerk', `https://www.stellenwerk.de/${place ? e(slugDe(place)) : ''}`],
+  ];
+}
+function feedLinks() {
+  const p = (AUTO.settings || {}).profile;
+  if (!p) return '';
+  const q = AUTO.linkQuery ?? (p.keywords[0] || ''), place = p.locations[0] || '';
+  return `<details class="jb-sub" id="af-links"><summary>Auf StepStone, LinkedIn, Indeed &amp; Co. suchen</summary>
+    <div class="jb-sub" style="margin:4px 0">Diese Seiten erlauben kein automatisches Auslesen. Die Knöpfe öffnen dort deine Suche; eine passende Anzeige kannst du unter „Stellenanzeige“ per Link analysieren.</div>
+    <input class="finput" id="af-linkq" value="${esc(q)}" data-place="${esc(place)}" data-radius="${+p.radius_km || 30}" oninput="feedLinkInput(this)">
+    <div class="rq-actions">${jobBoardLinks(q, place, p.radius_km).map(([l, u]) => `<a class="add-btn af-board" style="width:auto;flex:none;margin:0;border-style:solid;text-decoration:none" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${l}</a>`).join('')}</div></details>`;
+}
+function feedLinkInput(el) {
+  AUTO.linkQuery = el.value;
+  const links = jobBoardLinks(el.value, el.dataset.place, +el.dataset.radius);
+  document.querySelectorAll('#af-links .af-board').forEach((a, i) => { a.href = links[i][1]; });
+}
 function runText(r) {
   if (!r) return 'Noch keine Suche gelaufen.';
   if (r.status === 'running') return 'Suche läuft …';
@@ -3265,12 +3291,13 @@ function renderFeedEditor() {
       </select></div>
     <div class="msg ${AUTO.run && (AUTO.run.status === 'failed' || AUTO.run.error) ? 'err' : 'info'}" id="af-run">${esc(runText(AUTO.run))}</div>
     ${ct ? `<div class="msg ${ct.type}" id="af-checks">${esc(ct.text)}</div>` : ''}
+    ${feedLinks()}
     ${noProfile ? `<div class="msg info">Lege zuerst unter <a href="#" onclick="nav('autoset');return false">Suche & Automatik</a> dein Wunschprofil und Suchbegriffe fest.</div>` : ''}
     ${AUTO.msg ? `<div class="msg ${AUTO.msg.type}" id="af-msg">${esc(AUTO.msg.text)}</div>` : ''}`;
   if (!AUTO.jobs.length) return h + '<p class="jb-sub" id="af-empty">Keine Stellen in dieser Ansicht.</p>';
   h += '<div class="jb-card" id="af-list">' + AUTO.jobs.map(j => {
     const sc = j.score == null ? null : Math.round(Math.max(0, j.score) * 100);
-    const meta = [j.company, j.location, j.remote ? 'Remote möglich' : '', j.salary_min ? `${j.salary_min.toLocaleString('de-DE')}${j.salary_max && j.salary_max !== j.salary_min ? '–' + j.salary_max.toLocaleString('de-DE') : ''} €` : '',
+    const meta = [FEED_SOURCES[j.source] || '', j.company, j.location, j.remote ? 'Remote möglich' : '', j.salary_min ? `${j.salary_min.toLocaleString('de-DE')}${j.salary_max && j.salary_max !== j.salary_min ? '–' + j.salary_max.toLocaleString('de-DE') : ''} €` : '',
       j.posted_at ? new Date(j.posted_at).toLocaleDateString('de-DE') : ''].filter(Boolean).join(' · ');
     const link = /^https?:\/\//i.test(j.url || '') ? `<a href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">${esc(j.title)}</a>` : esc(j.title);
     const rel = j.score != null && j.score >= AUTO.threshold;
@@ -3328,6 +3355,11 @@ function renderAutoSettingsEditor() {
       <input class="finput" id="as-age" type="number" min="1" max="100" value="${p.max_age_days}"></div>
     <div class="fgroup"><div class="flabel"><span>Quellen</span></div>
       <label class="jb-sub" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="as-ba" ${s.sources.ba ? 'checked' : ''}> Jobbörse der Bundesagentur für Arbeit</label>
+      <label class="jb-sub" style="display:flex;gap:8px;align-items:center;margin-top:4px"><input type="checkbox" id="as-arbeitnow" ${s.sources.arbeitnow ? 'checked' : ''}> Arbeitnow (ohne Key, viele englischsprachige Stellen)</label>
+      <label class="jb-sub" style="display:flex;gap:8px;align-items:center;margin-top:4px"><input type="checkbox" id="as-adzuna" ${s.sources.adzuna ? 'checked' : ''}> Adzuna (sammelt Anzeigen vieler Jobbörsen, kostenloser Key)</label>
+      <div class="jb-sub" style="margin:2px 0 4px 24px">Key unter <a href="https://developer.adzuna.com/signup" target="_blank" rel="noopener noreferrer">developer.adzuna.com</a> anlegen, dann App-ID und Key eintragen.</div>
+      <input class="finput" id="as-adz-id" spellcheck="false" autocomplete="off" placeholder="${AUTO.keys.adzuna_id ? 'App-ID gespeichert, leer lassen = behalten' : 'Adzuna App-ID'}">
+      <input class="finput" id="as-adz-key" type="password" spellcheck="false" autocomplete="off" style="margin-top:6px" placeholder="${AUTO.keys.adzuna_key ? 'Key gespeichert (' + esc(AUTO.keys.adzuna_key) + '), leer lassen = behalten' : 'Adzuna App-Key'}">
       <div class="flabel" style="margin-top:8px"><span>RSS-Feeds</span><span class="fhint">je Zeile eine Adresse</span></div>
       <div class="jb-sub" style="margin-bottom:4px">Nur echte RSS-/Atom-Feeds. Normale Seiten von LinkedIn, StepStone, Indeed oder Google gehen nicht.</div>
       <textarea class="ftextarea" id="as-rss" rows="2" spellcheck="false" placeholder="https://…">${esc(s.sources.rss.join('\n'))}</textarea></div>
@@ -3373,7 +3405,8 @@ async function autoSaveSettings() {
     profile: { text: v('as-text').trim(), keywords: splitList(v('as-keywords')), locations: splitList(v('as-locations')),
       radius_km: num('as-radius', 30), remote: v('as-remote'), salary_min: num('as-salary', null), exclude: splitList(v('as-exclude')),
       offer_types: v('as-offer').split(',').map(Number), max_age_days: num('as-age', 14) },
-    sources: { ba: document.getElementById('as-ba').checked, rss: splitList(v('as-rss').replace(/,/g, '\n')) },
+    sources: { ba: document.getElementById('as-ba').checked, arbeitnow: document.getElementById('as-arbeitnow').checked,
+      adzuna: document.getElementById('as-adzuna').checked, rss: splitList(v('as-rss').replace(/,/g, '\n')) },
     relevance_threshold: Math.min(100, Math.max(0, num('as-threshold', 55))) / 100, embedding_model: v('as-model'),
   };
   const same = autoSameAi(), prov = same ? AI.provider : v('as-provider'), key = same ? AI.key : v('as-key').trim();
@@ -3386,7 +3419,8 @@ async function autoSaveSettings() {
   const btn = document.getElementById('as-save'), msg = document.getElementById('as-msg');
   AUTO.saving = true; AUTO.msg = null; btn.disabled = true; btn.textContent = 'Speichere …'; msg.className = ''; msg.textContent = '';
   try {
-    if (key) AUTO.keys = (await autoApi('PUT', 'keys', { [prov]: key })).keys;
+    const adz = { ...(v('as-adz-id').trim() ? { adzuna_id: v('as-adz-id').trim() } : {}), ...(v('as-adz-key').trim() ? { adzuna_key: v('as-adz-key').trim() } : {}) };
+    if (key || Object.keys(adz).length) AUTO.keys = (await autoApi('PUT', 'keys', { ...(key ? { [prov]: key } : {}), ...adz })).keys;
     AUTO.settings = (await autoApi('PUT', 'settings', patch)).settings; AUTO.msg = { type: 'ok', text: 'Gespeichert.' }; AUTO.jobs = null;
     AUTO.saving = false; autoRerender('autoset');
   } catch (e) {                          // Eingaben bleiben stehen, nur Knopf und Meldung ändern sich

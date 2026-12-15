@@ -31,7 +31,7 @@ def _insert(db: Database, job: RawJob, key: str, chash: str, reason: str | None)
 
 
 def run_search(db: Database, settings: dict, emb: embed.Embedder, today: date | None = None,
-               search: Callable[[dict, dict], tuple[list[RawJob], list[str]]] | None = None) -> dict:
+               search: Callable[[dict, dict], tuple[list[RawJob], list[str]]] | None = None, keys=None) -> dict:
     """Ein Suchlauf. Gibt die Zähler zurück; Ergebnis steht auch in der Tabelle runs."""
     if not RUN_LOCK.acquire(blocking=False):
         raise RunBusy("Es läuft bereits eine Suche.")
@@ -41,7 +41,7 @@ def run_search(db: Database, settings: dict, emb: embed.Embedder, today: date | 
         errors: list[str] = []
         try:
             profile = settings["profile"]
-            found, errors = (search or default_search)(profile, settings["sources"])
+            found, errors = (search or (lambda p, src: default_search(p, src, keys)))(profile, settings["sources"])
             counts["found"] = len(found)
             new_ids: list[int] = []
             enriched = 0
@@ -88,10 +88,19 @@ def run_search(db: Database, settings: dict, emb: embed.Embedder, today: date | 
         RUN_LOCK.release()
 
 
-def default_search(profile: dict, srcs: dict) -> tuple[list[RawJob], list[str]]:
+def default_search(profile: dict, srcs: dict, keys=None) -> tuple[list[RawJob], list[str]]:
+    """Alle eingeschalteten Quellen; ein Fehler in einer Quelle stoppt die anderen nicht."""
     found, errors = [], []
     if srcs["ba"]:
         f, e = sources.ba_search(profile)
+        found += f
+        errors += e
+    if srcs["adzuna"]:
+        f, e = sources.adzuna_search(profile, keys.get("adzuna_id") if keys else "", keys.get("adzuna_key") if keys else "")
+        found += f
+        errors += e
+    if srcs["arbeitnow"]:
+        f, e = sources.arbeitnow_search(profile)
         found += f
         errors += e
     if srcs["rss"]:

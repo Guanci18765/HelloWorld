@@ -83,7 +83,7 @@ def hard_filter(job: RawJob, profile: dict, today: date | None = None, partial: 
     lo, hi = detect_salary(job)
     if profile["salary_min"] and hi is not None and hi < profile["salary_min"]:
         return f"Gehalt unter {profile['salary_min']} €"
-    if job.source != "ba" and profile["locations"] and job.location and not remote:
+    if job.source not in ("ba", "adzuna") and profile["locations"] and job.location and not remote:   # BA/Adzuna filtern mit Umkreis selbst
         loc = job.location.lower()
         if not any(p.lower() in loc for p in profile["locations"]):
             return "anderer Ort"
