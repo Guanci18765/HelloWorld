@@ -581,6 +581,24 @@ class SourcesTest(unittest.TestCase):
             finally:
                 [os.environ.pop(k) for k in ba.env]
 
+    def test_ba_employment_queries(self):
+        base = {**PROFILE, "keywords": ["Python", "Linux"]}
+        self.assertNotIn("arbeitszeit", sources.ba_queries(base)[0])
+        q = sources.ba_queries({**base, "employment": ["werkstudent"]})
+        self.assertEqual([(x.get("was"), x.get("arbeitszeit"), x["angebotsart"]) for x in q],
+                         [("Werkstudent", None, 1), ("Python", "tz", 1), ("Linux", "tz", 1)])
+        q = sources.ba_queries({**base, "employment": ["minijob", "teilzeit"]})
+        self.assertEqual({x.get("arbeitszeit") for x in q}, {"tz;mj"})
+        self.assertEqual({x.get("arbeitszeit") for x in sources.ba_queries({**base, "employment": ["werkstudent", "vollzeit"]})}, {None})
+        q = sources.ba_queries({**base, "employment": ["praktikum"]})
+        self.assertEqual({(x["angebotsart"], x.get("arbeitszeit")) for x in q}, {(34, None)})
+        o = {"referenznummer": "1-2-S", "stellenangebotsTitel": "Dev", "arbeitszeitVollzeit": True, "arbeitszeitTeilzeitFlexibel": False}
+        self.assertEqual(sources.ba_parse_offer(o).raw, {"arbeitszeit": ["vz"]})
+        self.assertEqual(settings.validate({"profile": {"employment": ["vollzeit", "werkstudent", "werkstudent"]}}, settings.DEFAULTS)["profile"]["employment"],
+                         ["werkstudent", "vollzeit"])
+        with self.assertRaises(settings.SettingsError):
+            settings.validate({"profile": {"employment": ["festanstellung"]}}, settings.DEFAULTS)
+
     def test_ba_parse_formats(self):
         new = sources.ba_parse_offer({            # gekürzt aus einer echten Antwort (15.12.2026)
             "stellenangebotsTitel": "Python-Entwickler (w/m/d) - Hybrid", "verguetungsangabe": "JAHRESGEHALT",
@@ -636,6 +654,30 @@ class FiltersTest(unittest.TestCase):
                     company="Alpha", location="20095, Hamburg", text="")
         base.update(kw)
         return sources.RawJob(**base)
+
+    def test_employment(self):
+        det = lambda **kw: filters.detect_employment(self.job(**kw))
+        self.assertEqual(det(title="Werkstudent DevOps (m/w/d)", raw={"arbeitszeit": ["vz"]}), {"werkstudent"}, "Titel hat Vorrang")
+        self.assertEqual(det(title="Working Student Platform"), {"werkstudent"})
+        self.assertEqual(det(title="Python Dev", raw={"arbeitszeit": ["vz"]}), {"vollzeit"})
+        self.assertEqual(det(title="Python Dev", text="Teilzeit, 20 Std./Woche, flexible Zeiten"), {"teilzeit"})
+        self.assertEqual(det(title="Python Dev", text="40 Stunden pro Woche"), {"vollzeit"})
+        self.assertEqual(det(title="Dev", raw={"contract_time": "part_time"}), {"teilzeit"})
+        self.assertEqual(det(title="Dev", raw={"job_types": ["Full-Time"]}), {"vollzeit"})
+        self.assertEqual(det(title="Aushilfe", text="Minijob auf 556 € Basis"), {"minijob"})
+        self.assertEqual(det(title="Praktikum IT (m/w/d)"), {"praktikum"})
+        self.assertEqual(det(title="Dev", text=""), set())
+        reason = filters.employment_reason
+        ws = ["werkstudent"]
+        self.assertIsNone(reason(self.job(title="Python Dev"), []))
+        self.assertEqual(reason(self.job(title="Python Dev", raw={"arbeitszeit": ["vz"]}), ws, partial=True), "Anstellungsart: Vollzeit")
+        self.assertIsNone(reason(self.job(title="Python Dev"), ws, partial=True), "ohne Angaben erst nach dem Detailabruf entscheiden")
+        self.assertEqual(reason(self.job(title="Python Dev", text="spannende Aufgaben"), ws), "Anstellungsart nicht erkennbar")
+        self.assertIsNone(reason(self.job(title="Python Dev", text="spannende Aufgaben"), ["werkstudent", "vollzeit"]))
+        self.assertIsNone(reason(self.job(title="Python Dev", text="Wir suchen Werkstudenten (20 h/Woche), später Übernahme in Vollzeit"), ws))
+        self.assertIsNone(reason(self.job(title="Python Dev", text="Vollzeit oder Teilzeit"), ["teilzeit"]))
+        prof = {**PROFILE, "employment": ["werkstudent"]}
+        self.assertEqual(filters.hard_filter(self.job(title="Senior Python Dev", text="Vollzeit"), {**prof, "exclude": []}), "Anstellungsart: Vollzeit")
 
     def test_keys(self):
         self.assertEqual(filters.url_key(self.job()), "jobs.example/a?id=5")
@@ -729,6 +771,24 @@ class PipelineTest(unittest.TestCase):
                 self.assertIsNone(db.one("SELECT 1 FROM jobs WHERE external_id='10001-9'"), "beim nächsten Lauf erneut versuchen")
             finally:
                 [os.environ.pop(k) for k in ba.env]
+
+    def test_refilter_employment(self):
+        db = Database(":memory:")
+        full = _job(db, "Python Developer", "Vollzeit, 40 Stunden pro Woche", 0.8)
+        ws = _job(db, "Werkstudent Python", "", 0.7)
+        unknown = _job(db, "DevOps Engineer", "Spannende Aufgaben", 0.6)
+        applied = _job(db, "Backend Developer", "Vollzeit", 0.5, status="ready")
+        db.execute("INSERT INTO applications(job_id, created_at, updated_at) VALUES(?, '2026-12-15', '2026-12-15')", (applied,))
+        r = pipeline.refilter(db, {**PROFILE, "employment": ["werkstudent"]})
+        self.assertEqual(r, {"filtered": 2, "restored": 0})
+        st = {row["id"]: (row["status"], row["filter_reason"]) for row in db.all("SELECT id, status, filter_reason FROM jobs")}
+        self.assertEqual(st[full], ("filtered", "Anstellungsart: Vollzeit"))
+        self.assertEqual(st[unknown], ("filtered", "Anstellungsart nicht erkennbar"))
+        self.assertEqual(st[ws][0], "scored")
+        self.assertEqual(st[applied][0], "ready", "Stellen mit Bewerbung bleiben")
+        r = pipeline.refilter(db, {**PROFILE, "employment": []})
+        self.assertEqual(r, {"filtered": 0, "restored": 2})
+        self.assertEqual({row["status"] for row in db.all("SELECT status FROM jobs WHERE id IN (?, ?)", (full, unknown))}, {"scored"})
 
     def test_cross_source_dedupe_and_busy(self):
         db, emb = Database(":memory:"), embed.HashEmbedder()

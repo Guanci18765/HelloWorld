@@ -387,7 +387,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         route = self.path.split("?", 1)[0]
         if route == "/api/auto/settings":
-            return self._auto(lambda: {"settings": auto_settings.save(auto_db(), self._auto_body())})
+            def save():
+                from auto import pipeline
+                db = auto_db()
+                cfg = auto_settings.save(db, self._auto_body())
+                return {"settings": cfg, "refilter": pipeline.refilter(db, cfg["profile"])}
+            return self._auto(save)
         if route == "/api/auto/keys":
             return self._auto(lambda: {"keys": auto_keystore().update(self._auto_body(10_000))})
         m = re.fullmatch(r"/api/auto/jobs/(\d{1,12})/feedback", route)
