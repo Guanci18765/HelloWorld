@@ -15,3 +15,7 @@ updates:
     directory: /lebenslauf-builder
     schedule:
       interval: weekly
+    ignore:
+      # onnxruntime (fastembed, lokale Embeddings) gibt es noch nicht für Python 3.15
+      - dependency-name: python
+        versions: ['>=3.15']

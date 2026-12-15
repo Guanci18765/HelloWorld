@@ -34,7 +34,7 @@ def shared():
         "verifySystem": jobs.VERIFY_SYSTEM, "verifyTool": jobs.VERIFY_TOOL, "reconcileMin": jobs.RECONCILE_MIN,
         "importSystem": ai.IMPORT_SYSTEM, "importTool": ai.IMPORT_TOOL, "pingTool": ai.PING_TOOL,
         "providers": {k: {"label": v["label"], "model": v["model"]} for k, v in ai.PROVIDERS.items()},
-        "maxPdf": ai.MAX_PDF,
+        "maxPdf": ai.MAX_PDF, "toolHint": ai.TOOL_HINT, "thinkReserve": ai.THINK_RESERVE,
     }
 
 

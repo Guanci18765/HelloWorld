@@ -202,17 +202,36 @@ def _json_from_text(text):
     return None
 
 
+TOOL_HINT = "\n\nGib dein Ergebnis ausschließlich über das Werkzeug „{name}“ zurück, ohne weiteren Text."
+THINK_RESERVE = 2048
+_CLAUDE_GEN = re.compile(r"^claude-(?:opus|sonnet|haiku|fable|mythos)-(\d+)")
+
+
+def anthropic_body(model, system, content, tool, max_tokens):
+    """Anfrage für Claude. Aktuelle Modelle (z. B. claude-sonnet-5-5) lehnen temperature ≠ Standard und ein
+    erzwungenes tool_choice mit HTTP 400 ab: daher tool_choice auto + Anweisung im Systemprompt, keine temperature.
+    Ab Generation 5 denkt Claude immer mit: effort low und Reserve im Ausgabelimit für die Denk-Tokens (identisch im Browser: anthropicBody)."""
+    body = {"model": model, "max_tokens": max_tokens, "system": system + TOOL_HINT.format(name=tool["name"]),
+            "tools": [tool], "tool_choice": {"type": "auto"}, "messages": [{"role": "user", "content": content}]}
+    m = _CLAUDE_GEN.match(model)
+    if m and int(m.group(1)) >= 5:
+        body["output_config"] = {"effort": "low"}
+        body["max_tokens"] = max_tokens + THINK_RESERVE
+    return body
+
+
 def call_tool(cfg, system, text, tool, max_tokens=3000, pdf_bytes=None):
-    """Ruft das Modell mit erzwungenem Werkzeug auf und gibt dessen Eingabe (dict) zurück."""
+    """Ruft das Modell mit genau einem Werkzeug auf und gibt dessen Eingabe (dict) zurück."""
     if cfg["provider"] == "anthropic":
         content = []
         if pdf_bytes is not None:
             content.append({"type": "document", "source": {"type": "base64", "media_type": "application/pdf",
                                                            "data": base64.b64encode(pdf_bytes).decode("ascii")}})
         content.append({"type": "text", "text": text})
-        body = {"model": cfg["model"], "max_tokens": max_tokens, "temperature": 0, "system": system, "tools": [tool],
-                "tool_choice": {"type": "tool", "name": tool["name"]}, "messages": [{"role": "user", "content": content}]}
+        body = anthropic_body(cfg["model"], system, content, tool, max_tokens)
         data = _post(cfg, cfg["base"] + "/v1/messages", {"x-api-key": cfg["key"], "anthropic-version": "2023-06-01"}, body)
+        if isinstance(data, dict) and data.get("stop_reason") == "refusal":
+            raise AiError("Die KI hat die Anfrage abgelehnt. Versuche es mit einem anderen Text oder Modell.")
         blocks = data.get("content") if isinstance(data, dict) else None
         for b in blocks or []:
             if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == tool["name"] and isinstance(b.get("input"), dict):

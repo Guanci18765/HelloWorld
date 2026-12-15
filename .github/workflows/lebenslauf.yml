@@ -35,7 +35,7 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: Python-Syntax
-        run: python -m py_compile server.py jobs.py ai.py tools/*.py tests/test_stories.py
+        run: python -m py_compile server.py jobs.py ai.py auto/*.py tools/*.py tests/test_stories.py tests/test_auto.py
       - name: JavaScript-Syntax
         run: |
           python - <<'PY'
@@ -73,6 +73,18 @@ jobs:
           pip install -r requirements-dev.txt
           python -m playwright install --with-deps chromium
           sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
+      - name: Automatisierung (Backend, siehe docs/AUTOMATION_SPEC.md)
+        run: python tests/test_auto.py
+      - name: Embedding-Modell zwischenspeichern
+        uses: actions/cache@v6
+        with:
+          path: lebenslauf-builder/.models
+          key: embed-jina-v2-base-de
+      - name: Echtes Embedding-Modell (Download beim ersten Mal)
+        env:
+          AUTO_REAL_EMBED: '1'
+          AUTO_MODEL_DIR: .models
+        run: python tests/test_auto.py RealEmbeddingTest
       - name: Alle User Stories (siehe USER_STORIES.md)
         run: python tests/test_stories.py
 

@@ -264,7 +264,7 @@ Als Nutzer:in möchte ich bei einer Überlastung des KI-Anbieters (z. B. Gemini 
 
 **US-49 Stabile Stellenanalyse**
 Als Bewerber:in möchte ich bei mehrmaliger Analyse derselben Anzeige verlässliche Ergebnisse statt starker Schwankungen.
-- Die KI arbeitet mit Temperatur 0 (Claude, Gemini) und klaren Regeln: „must“ nur bei ausdrücklich verlangten Punkten, „is a plus“ und Ähnliches immer „nice“, keine erfundenen Begriffe.
+- Die KI arbeitet mit klaren Regeln (bei Gemini zusätzlich Temperatur 0; aktuelle Claude-Modelle erlauben keine Temperatur): „must“ nur bei ausdrücklich verlangten Punkten, „is a plus“ und Ähnliches immer „nice“, keine erfundenen Begriffe.
 - Wird dieselbe Anzeige erneut analysiert (gleicher Fingerabdruck des Texts) und weichen mindestens 20 % der Punkte ab, prüft die KI in einem zweiten Aufruf nur diese strittigen Punkte direkt am Anzeigentext nach.
 - Bestätigte Punkte bleiben, erfundene fallen weg, die Gewichtung wird korrigiert. Eine Fehlanalyse lässt sich so durch erneutes Analysieren ausbessern.
 - Die Meldung nennt, wie viele Punkte nachgeprüft, bestätigt und entfernt wurden. Browser und Server arbeiten identisch.
@@ -348,6 +348,21 @@ Als Bewerber:in möchte ich, dass „eigene Projekte“ als erfüllt gilt, wenn 
 - Programmiererfahrung → Programmiersprache unter Fähigkeiten oder Projekt-Technologien
 - Praxis-/Berufserfahrung → Abschnitt Berufserfahrung vorhanden
 - Der Beleg steht im Tooltip („erfüllt durch Abschnitt Projekte (4)“). Ohne Beleg bleibt die Anforderung offen.
+
+**US-62 Aktuelle Claude-Modelle**
+Als Bewerber:in mit Claude-Key möchte ich, dass Analyse, Import und Kontextabgleich auch mit aktuellen Modellen (z. B. claude-sonnet-5-5) funktionieren.
+- Anfragen an Claude enthalten keine Temperatur und erzwingen kein Werkzeug (beides lehnen aktuelle Modelle mit HTTP 400 ab). Das Werkzeug wird per Anweisung verlangt.
+- Ab Generation 5 mit effort „low“ und 2048 Tokens Reserve für das Mitdenken, ältere Modelle unverändert.
+- Lehnt die KI ab (stop_reason „refusal“), erscheint eine verständliche Meldung. Browser und Server bauen identische Anfragen.
+
+## K. Automatische Jobsuche (nur Docker/Python-Server, siehe docs/AUTOMATION_SPEC.md)
+
+**US-63 Job-Feed**
+Als Bewerber:in möchte ich passende Stellen automatisch finden lassen und nach Relevanz sortiert sehen, damit ich nicht selbst alle Portale durchsuchen muss.
+- Unter „Suche & Automatik“ lege ich Wunschprofil, Suchbegriffe, Orte, Umkreis, Remote, Mindestgehalt, Ausschlusswörter, Art und Alter der Anzeige, Quellen (Bundesagentur, RSS) und die Relevanz-Schwelle fest. Ungültige Werte werden mit Grund abgelehnt.
+- „Jetzt suchen“ läuft im Hintergrund. Doppelte Anzeigen (gleiche URL oder gleiche Stelle auf anderem Portal) werden nur einmal gespeichert; Hard-Filter sortieren per Code aus und nennen den Grund.
+- Die Relevanz entsteht lokal per Embedding (kein API-Key nötig). 👍/👎 verschiebt die Bewertung ähnlicher Stellen sofort.
+- Im Browser-Modus ohne Server sind diese Bereiche ausgeblendet.
 
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.

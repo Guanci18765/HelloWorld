@@ -1,0 +1,775 @@
+#!/usr/bin/env python3
+"""Backend-Tests der Automatisierung (docs/AUTOMATION_SPEC.md). Ohne Netz, ohne echte Keys.
+Start:  python tests/test_auto.py"""
+import json
+import os
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import anthropic  # noqa: E402
+
+from auto import db as dbmod  # noqa: E402
+from auto import embed, filters, pipeline, providers, settings, sources  # noqa: E402
+from auto.db import Database  # noqa: E402
+from auto.keystore import Keystore, KeystoreError  # noqa: E402
+from auto.pricing import Usage, cost_usd  # noqa: E402
+
+SCHEMA = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"], "additionalProperties": False}
+
+
+class MockAnthropic:
+    """Fake der Messages- und Batch-API. Lehnt wie die echte API temperature und erzwungenes tool_choice ab."""
+
+    def __init__(self):
+        outer = self
+        self.requests: list[dict] = []
+        self.reply: dict = {"ok": True}
+        self.stop_reason = "end_turn"
+        self.raw_text: str | None = None
+        self.status = 200
+        self.batches: dict[str, dict] = {}
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _r(self, code, obj, ctype="application/json"):
+                b = obj if isinstance(obj, bytes) else json.dumps(obj).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(b)))
+                self.send_header("request-id", "req_test")
+                self.end_headers()
+                self.wfile.write(b)
+
+            def _message(self, body):
+                text = outer.raw_text if outer.raw_text is not None else json.dumps(outer.reply)
+                return {"id": "msg_1", "type": "message", "role": "assistant", "model": body["model"],
+                        "content": [{"type": "text", "text": text}] if outer.stop_reason != "refusal" else [],
+                        "stop_reason": outer.stop_reason, "stop_sequence": None,
+                        "usage": {"input_tokens": 100, "output_tokens": 20, "cache_creation_input_tokens": 1000,
+                                  "cache_read_input_tokens": 0}}
+
+            def _batch(self, bid):
+                b = outer.batches[bid]
+                return {"id": bid, "type": "message_batch", "processing_status": b["status"],
+                        "request_counts": {"processing": 0, "succeeded": 0, "errored": 0, "canceled": 0, "expired": 0},
+                        "created_at": "2026-12-15T00:00:00Z", "expires_at": "2026-12-16T00:00:00Z", "ended_at": None,
+                        "archived_at": None, "cancel_initiated_at": None,
+                        "results_url": f"{outer.url}/v1/messages/batches/{bid}/results" if b["status"] == "ended" else None}
+
+            def do_GET(self):
+                path = self.path.split("?")[0]
+                parts = path.strip("/").split("/")
+                if len(parts) == 4 and parts[:3] == ["v1", "messages", "batches"]:
+                    return self._r(200, self._batch(parts[3]))
+                if len(parts) == 5 and parts[4] == "results":
+                    b = outer.batches[parts[3]]
+                    lines = []
+                    for cid, params in reversed(b["requests"]):          # absichtlich andere Reihenfolge
+                        if cid.endswith("err"):
+                            res = {"type": "errored", "error": {"type": "error", "error": {"type": "invalid_request_error", "message": "x"}}}
+                        elif cid.endswith("exp"):
+                            res = {"type": "expired"}
+                        else:
+                            res = {"type": "succeeded", "message": self._message(params)}
+                        lines.append(json.dumps({"custom_id": cid, "result": res}))
+                    return self._r(200, ("\n".join(lines) + "\n").encode(), "application/binary")
+                self._r(404, {"type": "error", "error": {"type": "not_found_error", "message": path}})
+
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n))
+                path = self.path.split("?")[0]
+                outer.requests.append({"path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body})
+                if outer.status != 200:
+                    return self._r(outer.status, {"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}})
+                if path == "/v1/messages/batches":
+                    bid = f"msgbatch_{len(outer.batches) + 1}"
+                    outer.batches[bid] = {"status": "in_progress", "requests": [(r["custom_id"], r["params"]) for r in body["requests"]]}
+                    return self._r(200, self._batch(bid))
+                if path == "/v1/messages":
+                    if "temperature" in body or (body.get("tool_choice") or {}).get("type") in ("tool", "any"):
+                        return self._r(400, {"type": "error", "error": {"type": "invalid_request_error", "message": "not supported"}})
+                    return self._r(200, self._message(body))
+                self._r(404, {"type": "error", "error": {"type": "not_found_error", "message": path}})
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+
+    def client(self) -> anthropic.Anthropic:
+        return anthropic.Anthropic(api_key="sk-ant-test-123456", base_url=self.url, max_retries=0)
+
+    def __enter__(self):
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *a):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+class MockOpenAI:
+    """OpenAI-kompatibel (z. B. Ollama): /v1/chat/completions mit Werkzeugaufruf."""
+
+    def __init__(self, reply: dict):
+        outer = self
+        self.requests: list[dict] = []
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+                outer.requests.append({"path": self.path, "body": body, "headers": dict(self.headers)})
+                out = {"choices": [{"message": {"role": "assistant", "content": None, "tool_calls": [
+                    {"id": "c1", "type": "function", "function": {"name": "result", "arguments": json.dumps(reply)}}]}}]}
+                b = json.dumps(out).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}/v1"
+
+    def __enter__(self):
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *a):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+class MockBA:
+    """Bundesagentur-Jobsuche: /pc/v6/jobs (Liste) und /pc/v4/jobdetails/{base64(refnr)} (Text)."""
+
+    def __init__(self, offers: list[dict], details: dict[str, dict]):
+        outer = self
+        self.offers, self.details, self.requests = offers, details, []
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                outer.requests.append({"path": self.path, "key": self.headers.get("X-API-Key")})
+                if self.path.startswith("/pc/v6/jobs?"):
+                    obj, code = {"stellenangebote": outer.offers, "maxErgebnisse": str(len(outer.offers))}, 200
+                elif self.path.startswith("/pc/v4/jobdetails/"):
+                    import base64
+                    from urllib.parse import unquote
+                    ref = base64.b64decode(unquote(self.path.rsplit("/", 1)[1])).decode()
+                    obj = outer.details.get(ref)
+                    code = 200 if obj is not None else 404
+                else:
+                    obj, code = {}, 404
+                b = json.dumps(obj or {}).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+
+    def __enter__(self):
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *a):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+TODAY = "2026-12-15"
+BA_OFFERS = [
+    {"refnr": "10001-1", "titel": "Python-Entwickler (m/w/d)", "arbeitgeber": "Alpha GmbH",
+     "arbeitsort": {"plz": "20095", "ort": "Hamburg"}, "aktuelleVeroeffentlichungsdatum": "2026-12-10"},
+    {"refnr": "10001-2", "titel": "Werkstudent IT-Support (m/w/d)", "arbeitgeber": "Beta AG",
+     "arbeitsort": {"ort": "Hamburg"}, "aktuelleVeroeffentlichungsdatum": "2026-12-12", "externeUrl": "https://beta.example/jobs/2"},
+    {"refnr": "10001-3", "titel": "Bäcker (m/w/d)", "arbeitgeber": "Brot KG", "arbeitsort": {"ort": "Hamburg"},
+     "aktuelleVeroeffentlichungsdatum": "2026-12-11"},
+    {"refnr": "10001-4", "titel": "Senior Java Architekt", "arbeitgeber": "Gamma", "arbeitsort": {"ort": "Hamburg"},
+     "aktuelleVeroeffentlichungsdatum": "2026-10-01"},                       # zu alt
+    {"refnr": "10001-1", "titel": "Python-Entwickler (m/w/d)", "arbeitgeber": "Alpha GmbH"},   # doppelt in der Liste
+    {"titel": "ohne Referenznummer"},
+]
+BA_DETAILS = {
+    "10001-1": {"stellenangebotsBeschreibung": "<p>Wir suchen Python, Docker und Kubernetes. Gehalt 55.000 € bis 65.000 €.</p>"},
+    "10001-2": {"stellenangebotsBeschreibung": "IT-Support, Windows, Active Directory, Homeoffice möglich."},
+    "10001-3": {"stellenangebotsBeschreibung": "Brot und Brötchen backen, Frühschicht."},
+}
+PROFILE = {**settings.DEFAULTS["profile"], "text": "Softwareentwicklung mit Python, Docker, Kubernetes, IT-Support",
+           "keywords": ["Python"], "locations": ["Hamburg"], "exclude": ["Senior"]}
+
+
+# ───────── Datenbank ─────────
+class DatabaseTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+
+    def test_schema_and_version(self):
+        db = Database(self.tmp / "a.db")
+        self.assertEqual(db.version, len(dbmod.MIGRATIONS))
+        tables = {r["name"] for r in db.all("SELECT name FROM sqlite_master WHERE type='table'")}
+        for t in ("settings", "jobs", "job_vectors", "feedback", "job_checks", "skills", "questions", "cv_versions",
+                  "applications", "runs", "batches", "batch_items", "llm_calls", "events"):
+            self.assertIn(t, tables)
+        self.assertEqual(db.one("PRAGMA foreign_keys")[0], 1)
+        db.close()
+        db2 = Database(self.tmp / "a.db")          # erneutes Öffnen migriert nichts doppelt
+        self.assertEqual(db2.version, len(dbmod.MIGRATIONS))
+
+    def test_newer_database_is_refused(self):
+        db = Database(self.tmp / "b.db")
+        db.execute(f"PRAGMA user_version = {len(dbmod.MIGRATIONS) + 1}")
+        db.close()
+        with self.assertRaisesRegex(RuntimeError, "neuer"):
+            Database(self.tmp / "b.db")
+
+    def test_failed_migration_rolls_back(self):
+        orig = list(dbmod.MIGRATIONS)
+        try:
+            dbmod.MIGRATIONS.append("CREATE TABLE extra(x INTEGER); CREATE TABLE extra(x INTEGER);")
+            with self.assertRaises(Exception):
+                Database(self.tmp / "c.db")
+        finally:
+            dbmod.MIGRATIONS[:] = orig
+        db = Database(self.tmp / "c.db")
+        self.assertEqual(db.version, len(orig))
+        self.assertIsNone(db.one("SELECT name FROM sqlite_master WHERE name='extra'"))
+
+    def test_constraints(self):
+        db = Database(":memory:")
+        ins = "INSERT INTO jobs(source, url, url_key, content_hash, title, found_at) VALUES(?,?,?,?,?,?)"
+        db.execute(ins, ("ba", "https://x/1", "x/1", "h1", "Dev", dbmod.now()))
+        with self.assertRaises(Exception):                                   # gleicher Inhalt
+            db.execute(ins, ("rss", "https://x/2", "x/2", "h1", "Dev", dbmod.now()))
+        with self.assertRaises(Exception):                                   # gleiche URL
+            db.execute(ins, ("rss", "https://x/1", "x/1", "h2", "Dev", dbmod.now()))
+        with self.assertRaises(Exception):                                   # Status unbekannt
+            db.execute("UPDATE jobs SET status='kaputt'")
+        with self.assertRaises(Exception):                                   # Feedback nur ±1
+            db.execute("INSERT INTO feedback(job_id, vote, at) VALUES(1, 2, 'x')")
+        db.execute("INSERT INTO questions(term, kind, created_at) VALUES('Kubernetes', 'unknown', 'x')")
+        with self.assertRaises(Exception):                                   # nie doppelt fragen
+            db.execute("INSERT INTO questions(term, kind, created_at) VALUES('kubernetes', 'unknown', 'x')")
+        db.execute("UPDATE questions SET status='answered'")
+        db.execute("INSERT INTO questions(term, kind, created_at) VALUES('kubernetes', 'unknown', 'x')")
+
+    def test_transaction_rolls_back(self):
+        db = Database(":memory:")
+        with self.assertRaises(ZeroDivisionError):
+            with db.transaction() as c:
+                c.execute("INSERT INTO settings(key, value) VALUES('a', '1')")
+                1 / 0
+        self.assertIsNone(db.get_setting("a"))
+        db.set_setting("a", {"x": 1})
+        self.assertEqual(db.get_setting("a"), {"x": 1})
+        db.log_event("test", note="ü")
+        self.assertEqual(json.loads(db.one("SELECT detail FROM events")["detail"]), {"note": "ü"})
+
+
+# ───────── Einstellungen ─────────
+class SettingsTest(unittest.TestCase):
+    def test_defaults_valid_and_merge(self):
+        s = settings.validate({}, settings.DEFAULTS)
+        self.assertFalse(s["auto_send"])
+        self.assertEqual(s["providers"]["verify"]["model"], "claude-sonnet-5-5")
+        self.assertEqual(s["providers"]["extract"]["model"], "claude-haiku-5-5")
+        s2 = settings.validate({"profile": {"keywords": ["Python", "python", " DevOps "]}, "providers": {"audit": {"model": "claude-opus-5-5"}}}, s)
+        self.assertEqual(s2["profile"]["keywords"], ["Python", "DevOps"])
+        self.assertEqual(s2["profile"]["radius_km"], 30, "Teiländerung behält den Rest")
+        self.assertEqual(s2["providers"]["audit"], {"provider": "anthropic", "model": "claude-opus-5-5"})
+
+    def test_rejects_invalid(self):
+        bad = [
+            {"unbekannt": 1}, {"profile": {"remote": "maybe"}}, {"profile": {"radius_km": True}},
+            {"profile": {"offer_types": [True]}}, {"profile": {"offer_types": []}}, {"profile": {"x": 1}},
+            {"providers": {"verify": {"provider": "foo", "model": "m"}}}, {"providers": {"verify": {"provider": "anthropic", "model": "a b"}}},
+            {"providers": {"verify": {"provider": "custom", "model": "llama3"}}}, {"relevance_threshold": 2},
+            {"sources": {"rss": ["ftp://x"]}}, {"smtp": {"from": "kein-mail"}}, {"embedding_model": "x"}, {"auto_send": "ja"},
+        ]
+        for patch in bad:
+            with self.subTest(patch=patch), self.assertRaises(settings.SettingsError):
+                settings.validate(patch, settings.DEFAULTS)
+        ok = settings.validate({"custom_base_url": "http://localhost:11434/v1",
+                                "providers": {"verify": {"provider": "custom", "model": "llama3"}}}, settings.DEFAULTS)
+        self.assertEqual(ok["providers"]["verify"]["provider"], "custom")
+
+    def test_save_and_load(self):
+        db = Database(":memory:")
+        self.assertEqual(settings.load(db), settings.DEFAULTS)
+        settings.save(db, {"weekly_limit": 5})
+        self.assertEqual(settings.load(db)["weekly_limit"], 5)
+        stored = db.get_setting("auto")
+        del stored["cover_letter"]                         # älterer Stand ohne neues Feld
+        db.set_setting("auto", stored)
+        self.assertEqual(settings.load(db)["cover_letter"], False)
+        self.assertEqual(settings.load(db)["weekly_limit"], 5)
+
+
+# ───────── Keys ─────────
+class KeystoreTest(unittest.TestCase):
+    def test_store_mask_delete(self):
+        path = Path(tempfile.mkdtemp()) / "secrets.json"
+        ks = Keystore(path)
+        masked = ks.update({"anthropic": "sk-ant-api03-abcdefgh1234", "smtp_password": "geheim pw"})
+        self.assertEqual(masked["anthropic"], "•••1234")
+        self.assertEqual(masked["smtp_password"], "•••")
+        self.assertNotIn("abcdefgh", json.dumps(masked))
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(ks.get("anthropic"), "sk-ant-api03-abcdefgh1234")
+        ks.update({"anthropic": ""})
+        self.assertEqual(ks.get("anthropic"), "")
+        self.assertEqual(ks.get("smtp_password"), "geheim pw")
+        for bad in ({"anthropic": "kurz"}, {"anthropic": "mit leerzeichen 123"}, {"x": "sk-1234567890"}, {"smtp_password": "a\nb"}):
+            with self.subTest(bad=bad), self.assertRaises(KeystoreError):
+                ks.update(bad)
+
+
+# ───────── Kosten ─────────
+class PricingTest(unittest.TestCase):
+    def test_cost(self):
+        u = Usage(input_tokens=1_000_000, output_tokens=1_000_000, cache_write_tokens=1_000_000, cache_read_tokens=1_000_000)
+        self.assertAlmostEqual(cost_usd("claude-sonnet-5-5", u), 2 + 10 + 2.5 + 0.10)
+        self.assertAlmostEqual(cost_usd("claude-haiku-5-5", u, batch=True), (0.10 + 0.50 + 0.125 + 0.01) / 2)
+        self.assertIsNone(cost_usd("gemini-3.8-flash", u))
+
+
+# ───────── Provider ─────────
+class ClaudeProviderTest(unittest.TestCase):
+    def test_request_shape_and_result(self):
+        with MockAnthropic() as mock:
+            p = providers.ClaudeProvider("", "claude-sonnet-5-5", client=mock.client())
+            r = p.complete(providers.JsonRequest(system="SYS", context="LEBENSLAUF", text="ANZEIGE", schema=SCHEMA, max_tokens=500))
+            self.assertTrue(r.ok, r.error)
+            self.assertEqual(r.data, {"ok": True})
+            self.assertEqual((r.usage.input_tokens, r.usage.cache_write_tokens), (100, 1000))
+            req = mock.requests[-1]
+            body, h = req["body"], req["headers"]
+            self.assertEqual(req["path"].split("?")[0], "/v1/messages")
+            self.assertIn("server-side-fallback-2026-07-01", h.get("anthropic-beta", ""))
+            self.assertEqual(body["fallbacks"], "default")
+            self.assertNotIn("temperature", body)
+            self.assertNotIn("tool_choice", body)
+            self.assertEqual(body["output_config"], {"format": {"type": "json_schema", "schema": SCHEMA}, "effort": "low"})
+            self.assertEqual(body["max_tokens"], 500 + 2048)
+            self.assertEqual([b["text"] for b in body["system"]], ["SYS", "LEBENSLAUF"])
+            self.assertNotIn("cache_control", body["system"][0])
+            self.assertEqual(body["system"][1]["cache_control"], {"type": "ephemeral"})
+            self.assertEqual(body["messages"], [{"role": "user", "content": "ANZEIGE"}])
+
+            h = providers.ClaudeProvider("", "claude-haiku-5-5", client=mock.client())
+            h.complete(providers.JsonRequest(system="SYS", text="T", schema=SCHEMA))
+            body = mock.requests[-1]["body"]
+            self.assertNotIn("fallbacks", body)
+            self.assertNotIn("anthropic-beta", mock.requests[-1]["headers"])
+            self.assertEqual(body["system"][0]["cache_control"], {"type": "ephemeral"}, "ohne Kontext: Systemprompt cachen")
+
+            old = providers.ClaudeProvider("", "claude-haiku-4-5", client=mock.client())
+            old.complete(providers.JsonRequest(system="S", text="T", schema=SCHEMA, max_tokens=300))
+            body = mock.requests[-1]["body"]
+            self.assertEqual(body["max_tokens"], 300)
+            self.assertNotIn("effort", body["output_config"])
+
+    def test_errors(self):
+        with MockAnthropic() as mock:
+            p = providers.ClaudeProvider("", "claude-haiku-5-5", client=mock.client())
+            req = providers.JsonRequest(system="S", text="T", schema=SCHEMA)
+            mock.stop_reason = "refusal"
+            self.assertIn("abgelehnt", p.complete(req).error)
+            mock.stop_reason = "max_tokens"
+            self.assertIn("abgeschnitten", p.complete(req).error)
+            mock.stop_reason, mock.raw_text = "end_turn", "kein json"
+            self.assertFalse(p.complete(req).ok)
+            mock.raw_text = "[1, 2]"
+            self.assertFalse(p.complete(req).ok)
+            mock.raw_text, mock.status = None, 401
+            with self.assertRaises(providers.ProviderError) as cm:
+                p.complete(req)
+            self.assertIn("abgelehnt", str(cm.exception))
+            self.assertFalse(cm.exception.retry)
+            self.assertNotIn("sk-ant", str(cm.exception))
+
+    def test_batch(self):
+        with MockAnthropic() as mock:
+            p = providers.ClaudeProvider("", "claude-haiku-5-5", client=mock.client())
+            items = {f"job-{i}": providers.JsonRequest(system="S", text=f"T{i}", schema=SCHEMA) for i in range(3)}
+            items["job-9-err"] = providers.JsonRequest(system="S", text="x", schema=SCHEMA)
+            items["job-8-exp"] = providers.JsonRequest(system="S", text="x", schema=SCHEMA)
+            bid = p.submit_batch(items)
+            sent = mock.requests[-1]["body"]["requests"]
+            self.assertEqual([r["custom_id"] for r in sent], list(items))
+            self.assertTrue(all("fallbacks" not in r["params"] and "temperature" not in r["params"] for r in sent))
+            self.assertIsNone(p.poll_batch(bid))
+            mock.batches[bid]["status"] = "ended"
+            res = p.poll_batch(bid)
+            self.assertEqual(set(res), set(items))
+            self.assertTrue(all(res[f"job-{i}"].ok for i in range(3)))
+            self.assertFalse(res["job-9-err"].ok)
+            self.assertEqual(res["job-8-exp"].error, "expired")
+            with self.assertRaises(ValueError):
+                p.submit_batch({"ungültig id": items["job-0"]})
+            with self.assertRaises(ValueError):
+                p.submit_batch({})
+
+
+class HttpProviderTest(unittest.TestCase):
+    def test_openai_compatible(self):
+        os.environ["AI_ALLOW_LOCAL"] = "1"
+        try:
+            with MockOpenAI({"ok": True}) as mock:
+                p = providers.HttpProvider("custom", "", "llama3", mock.url)
+                r = p.complete(providers.JsonRequest(system="S", context="CV", text="T", schema=SCHEMA))
+                self.assertTrue(r.ok)
+                body = mock.requests[-1]["body"]
+                self.assertEqual(body["model"], "llama3")
+                self.assertEqual(body["messages"][0], {"role": "system", "content": "S\n\nCV"})
+                self.assertEqual(body["tools"][0]["function"]["parameters"], SCHEMA)
+        finally:
+            del os.environ["AI_ALLOW_LOCAL"]
+        with self.assertRaises(providers.ProviderError):
+            providers.HttpProvider("custom", "", "llama3", "http://localhost:11434/v1")   # ohne AI_ALLOW_LOCAL nur https
+
+
+class FactoryTest(unittest.TestCase):
+    def test_make_provider_and_log(self):
+        tmp = Path(tempfile.mkdtemp())
+        ks = Keystore(tmp / "s.json")
+        s = settings.DEFAULTS
+        env = os.environ.pop("ANTHROPIC_API_KEY", None)
+        try:
+            with self.assertRaisesRegex(providers.ProviderError, "Kein Anthropic-Key"):
+                providers.make_provider("verify", s, ks)
+            ks.update({"anthropic": "sk-ant-api03-abcdefgh1234"})
+            p = providers.make_provider("verify", s, ks)
+            self.assertIsInstance(p, providers.ClaudeProvider)
+            self.assertEqual(p.model, "claude-sonnet-5-5")
+            s2 = settings.validate({"providers": {"extract": {"provider": "gemini", "model": "gemini-3.8-flash"}}}, s)
+            with self.assertRaisesRegex(providers.ProviderError, "gemini"):
+                providers.make_provider("extract", s2, ks)
+            with self.assertRaises(ValueError):
+                providers.make_provider("unbekannt", s, ks)
+        finally:
+            if env is not None:
+                os.environ["ANTHROPIC_API_KEY"] = env
+        db = Database(":memory:")
+        r = providers.Result({"ok": True}, Usage(input_tokens=1000, output_tokens=100), "claude-haiku-5-5")
+        cost = providers.log_call(db, "extract", "anthropic", r, batch=True)
+        self.assertAlmostEqual(cost, (1000 * 0.10 + 100 * 0.50) / 1e6 / 2)
+        row = db.one("SELECT * FROM llm_calls")
+        self.assertEqual((row["step"], row["batch"], row["ok"], row["input_tokens"]), ("extract", 1, 1, 1000))
+
+
+# ───────── Etappe 2: Quellen, Filter, Embeddings, Suchlauf ─────────
+class SourcesTest(unittest.TestCase):
+    def test_ba_search_and_enrich(self):
+        with MockBA(BA_OFFERS, BA_DETAILS) as ba:
+            os.environ.update(BA_BASE_URL=ba.url, ALLOW_PRIVATE_FETCH="1")
+            try:
+                prof = {**PROFILE, "keywords": ["Python", "IT-Support"], "offer_types": [1, 34], "remote": "only"}
+                qs = sources.ba_queries(prof)
+                self.assertEqual(len(qs), 4)
+                self.assertEqual(qs[0], {"angebotsart": 1, "size": 50, "page": 1, "veroeffentlichtseit": 14, "was": "Python",
+                                         "wo": "Hamburg", "umkreis": 30, "arbeitszeit": "ho"})
+                found, errors = sources.ba_search(PROFILE)
+                self.assertEqual(errors, [])
+                self.assertEqual([j.external_id for j in found], ["10001-1", "10001-2", "10001-3", "10001-4"])
+                self.assertTrue(all(r["key"] == "jobboerse-jobsuche" for r in ba.requests))
+                j = found[0]
+                self.assertEqual((j.title, j.company, j.location, j.posted_at), ("Python-Entwickler (m/w/d)", "Alpha GmbH", "20095, Hamburg", "2026-12-10"))
+                self.assertEqual(j.url, "https://www.arbeitsagentur.de/jobsuche/jobdetail/10001-1")
+                self.assertEqual(found[1].raw, {"externeUrl": "https://beta.example/jobs/2"})
+                sources.ba_enrich(j)
+                self.assertIn("Python, Docker und Kubernetes", j.text)
+                self.assertNotIn("<p>", j.text)
+                with self.assertRaises(sources.SourceError):
+                    sources.ba_enrich(sources.RawJob("ba", "unbekannt", "u", "t"))
+                ba.offers = "kaputt"
+                found, errors = sources.ba_search(PROFILE)
+                self.assertEqual(found, [])
+            finally:
+                del os.environ["BA_BASE_URL"], os.environ["ALLOW_PRIVATE_FETCH"]
+
+    def test_rss_and_atom(self):
+        rss = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>Jobs</title>
+            <item><title>DevOps Engineer</title><link>https://jobs.example/a?utm_source=x</link>
+            <description>&lt;p&gt;Terraform &amp;amp; AWS&lt;/p&gt;</description><pubDate>Fri, 11 Dec 2026 10:00:00 +0100</pubDate><guid>a1</guid></item>
+            <item><title>Ohne Link</title></item>
+            <item><title>FTP</title><link>ftp://x</link></item></channel></rss>"""
+        items = sources.rss_parse(rss, "https://jobs.example/feed")
+        self.assertEqual(len(items), 1)
+        self.assertEqual((items[0].title, items[0].posted_at, items[0].external_id), ("DevOps Engineer", "2026-12-11", "a1"))
+        self.assertIn("Terraform & AWS", items[0].text)
+        atom = b"""<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Data Engineer</title>
+            <link rel="alternate" href="https://jobs.example/b"/><id>b1</id><updated>2026-12-13T08:00:00Z</updated>
+            <summary>Spark und SQL</summary></entry></feed>"""
+        items = sources.rss_parse(atom, "f")
+        self.assertEqual((items[0].url, items[0].posted_at, items[0].text), ("https://jobs.example/b", "2026-12-13", "Spark und SQL"))
+        with self.assertRaises(sources.SourceError):
+            sources.rss_parse(b'<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><rss/>', "f")
+        with self.assertRaises(sources.SourceError):
+            sources.rss_parse(b"kein xml", "f")
+
+
+class FiltersTest(unittest.TestCase):
+    def job(self, **kw):
+        base = dict(source="rss", external_id="x", url="https://www.Jobs.example/a/?utm_source=x&id=5#top", title="Python Dev (m/w/d)",
+                    company="Alpha", location="20095, Hamburg", text="")
+        base.update(kw)
+        return sources.RawJob(**base)
+
+    def test_keys(self):
+        self.assertEqual(filters.url_key(self.job()), "jobs.example/a?id=5")
+        self.assertEqual(filters.url_key(self.job(source="ba", external_id="10-1")), "ba:10-1")
+        a, b = self.job(), self.job(title="Python Dev (w/m/d)", url="https://other.example/x", location="Hamburg")
+        self.assertEqual(filters.content_hash(a), filters.content_hash(b), "gleiche Stelle auf anderem Portal")
+        self.assertNotEqual(filters.content_hash(a), filters.content_hash(self.job(company="Beta")))
+        self.assertNotEqual(filters.content_hash(self.job(company="", text="A")), filters.content_hash(self.job(company="", text="B")))
+
+    def test_detect(self):
+        self.assertTrue(filters.detect_remote(self.job(text="Homeoffice nach Absprache")))
+        self.assertIsNone(filters.detect_remote(self.job(text="Vor Ort in Hamburg")))
+        self.assertEqual(filters.detect_salary(self.job(text="45.000 – 55.000 € brutto")), (45000, 55000))
+        self.assertEqual(filters.detect_salary(self.job(text="4.500 € im Monat")), (None, None))
+        self.assertEqual(filters.detect_salary(self.job(text="ab 60000 EUR")), (60000, 60000))
+
+    def test_hard_filter(self):
+        from datetime import date
+        today, p = date(2026, 12, 15), {**PROFILE}
+        f = lambda j, **kw: filters.hard_filter(j, {**p, **kw}, today)
+        self.assertIsNone(f(self.job()))
+        self.assertIn("Senior", f(self.job(title="Senior Python Dev")))
+        self.assertIsNone(f(self.job(title="Seniorenbetreuung IT")), "nur ganze Wörter")
+        self.assertEqual(f(self.job(), remote="only"), "nicht remote")
+        self.assertIsNone(f(self.job(text="100 % remote"), remote="only"))
+        self.assertEqual(f(self.job(text="100 % remote"), remote="no"), "nur remote")
+        self.assertIn("Gehalt", f(self.job(text="40.000 €"), salary_min=50000))
+        self.assertIsNone(f(self.job(text="keine Angabe"), salary_min=50000), "unbekanntes Gehalt filtert nicht")
+        self.assertIn("älter", f(self.job(posted_at="2026-11-01")))
+        self.assertEqual(f(self.job(location="München")), "anderer Ort")
+        self.assertIsNone(f(self.job(location="München", text="remote")))
+        self.assertIsNone(f(self.job(location="")))
+        self.assertIsNone(filters.hard_filter(self.job(), {**p, "remote": "only"}, today, partial=True), "Vorprüfung ohne Text")
+
+
+class EmbedTest(unittest.TestCase):
+    def test_score_and_feedback(self):
+        db, emb = Database(":memory:"), embed.HashEmbedder()
+        ids = []
+        for title, text in (("Python Entwickler", "python docker kubernetes"), ("Bäcker", "brot backen brötchen"),
+                            ("IT-Support", "windows support active directory")):
+            ids.append(db.execute("INSERT INTO jobs(source, content_hash, title, found_at, text) VALUES('rss',?,?,?,?)",
+                                  (title, title, dbmod.now(), text)).lastrowid)
+        self.assertEqual(embed.store_vectors(db, emb, ids), 3)
+        self.assertEqual(embed.store_vectors(db, emb, ids), 0, "vorhandene Vektoren nicht neu berechnen")
+        self.assertEqual(embed.rescore(db, emb, {**PROFILE, "text": "", "keywords": []}), 0, "ohne Profil kein Score")
+        self.assertEqual(embed.rescore(db, emb, {**PROFILE, "text": "python docker", "keywords": []}), 3)
+        score = lambda i: db.one("SELECT score FROM jobs WHERE id=?", (i,))[0]
+        self.assertGreater(score(ids[0]), score(ids[1]))
+        before = score(ids[2])
+        pipeline.set_feedback(db, emb, {**PROFILE, "text": "python docker", "keywords": []}, ids[2], 1)
+        self.assertGreater(score(ids[2]), before, "👍 hebt ähnliche Stellen an")
+        pipeline.set_feedback(db, emb, {**PROFILE, "text": "python docker", "keywords": []}, ids[2], 0)
+        self.assertAlmostEqual(score(ids[2]), before, places=5)
+        with self.assertRaises(LookupError):
+            pipeline.set_feedback(db, emb, PROFILE, 999, 1)
+        with self.assertRaises(ValueError):
+            pipeline.set_feedback(db, emb, PROFILE, ids[0], 2)
+
+
+class PipelineTest(unittest.TestCase):
+    def test_run_search(self):
+        from datetime import date
+        db, emb = Database(":memory:"), embed.HashEmbedder()
+        cfg = settings.validate({"profile": PROFILE, "relevance_threshold": 0.1}, settings.DEFAULTS)
+        with MockBA(BA_OFFERS, BA_DETAILS) as ba:
+            os.environ.update(BA_BASE_URL=ba.url, ALLOW_PRIVATE_FETCH="1")
+            try:
+                r = pipeline.run_search(db, cfg, emb, today=date(2026, 12, 15))
+                details = [q for q in ba.requests if "jobdetails" in q["path"]]
+                self.assertEqual(len(details), 3, "Details nur für Stellen, die die Vorprüfung bestehen")
+                self.assertEqual({k: r[k] for k in ("found", "duplicates", "filtered", "new", "scored")},
+                                 {"found": 4, "duplicates": 0, "filtered": 1, "new": 3, "scored": 3}, r)
+                rows = {x["external_id"]: x for x in db.all("SELECT * FROM jobs")}
+                self.assertEqual(rows["10001-4"]["status"], "filtered")
+                self.assertIn("Senior", rows["10001-4"]["filter_reason"])
+                self.assertEqual(rows["10001-1"]["status"], "scored")
+                self.assertEqual((rows["10001-1"]["salary_min"], rows["10001-1"]["salary_max"]), (55000, 65000))
+                self.assertEqual(rows["10001-2"]["remote"], 1)
+                self.assertGreater(rows["10001-1"]["score"], rows["10001-3"]["score"])
+                run = db.one("SELECT * FROM runs")
+                self.assertEqual(run["status"], "done")
+                n = len(ba.requests)
+                r2 = pipeline.run_search(db, cfg, emb, today=date(2026, 12, 15))
+                self.assertEqual((r2["new"], r2["duplicates"]), (0, 4), "zweiter Lauf: alles bekannt")
+                self.assertEqual(len(ba.requests) - n, 1, "keine erneuten Detailabrufe")
+                ba.details = {}
+                ba.offers = [{"refnr": "10001-9", "titel": "Python Dev", "arbeitgeber": "Delta", "aktuelleVeroeffentlichungsdatum": "2026-12-14"}]
+                r3 = pipeline.run_search(db, cfg, emb, today=date(2026, 12, 15))
+                self.assertEqual((r3["enrichFailed"], r3["new"]), (1, 0))
+                self.assertIsNone(db.one("SELECT 1 FROM jobs WHERE external_id='10001-9'"), "beim nächsten Lauf erneut versuchen")
+            finally:
+                del os.environ["BA_BASE_URL"], os.environ["ALLOW_PRIVATE_FETCH"]
+
+    def test_cross_source_dedupe_and_busy(self):
+        db, emb = Database(":memory:"), embed.HashEmbedder()
+        cfg = settings.validate({"profile": {**PROFILE, "locations": []}}, settings.DEFAULTS)
+        a = sources.RawJob("rss", "1", "https://a.example/1", "Python Dev (m/w/d)", "Alpha", "Hamburg", text="python")
+        b = sources.RawJob("rss", "2", "https://b.example/9", "Python Dev (w/m/d)", "Alpha", "Hamburg", text="python")
+        r = pipeline.run_search(db, cfg, emb, search=lambda p, s: ([a, b], ["Quelle X: HTTP 500"]))
+        self.assertEqual((r["new"], r["duplicates"], r["errors"]), (1, 1, ["Quelle X: HTTP 500"]))
+        self.assertIn("HTTP 500", db.one("SELECT error FROM runs")["error"])
+        pipeline.RUN_LOCK.acquire()
+        try:
+            with self.assertRaises(pipeline.RunBusy):
+                pipeline.run_search(db, cfg, emb, search=lambda p, s: ([], []))
+        finally:
+            pipeline.RUN_LOCK.release()
+
+        def boom(p, s):
+            raise RuntimeError("kaputt")
+        with self.assertRaises(RuntimeError):
+            pipeline.run_search(db, cfg, emb, search=boom)
+        last = db.one("SELECT * FROM runs ORDER BY id DESC LIMIT 1")
+        self.assertEqual((last["status"], last["error"]), ("failed", "RuntimeError: kaputt"))
+
+
+@unittest.skipUnless(os.environ.get("AUTO_REAL_EMBED") == "1", "echtes Modell nur mit AUTO_REAL_EMBED=1 (Download)")
+class RealEmbeddingTest(unittest.TestCase):
+    def test_default_model_ranks_german_jobs(self):
+        e = embed.FastEmbedder(settings.DEFAULTS["embedding_model"], Path(os.environ.get("AUTO_MODEL_DIR", tempfile.mkdtemp())))
+        v = e.embed(["Softwareentwicklung mit Python und Docker", "Python-Entwickler (m/w/d) für Backend und Container",
+                     "Bäckereifachverkäufer (m/w/d) in Teilzeit"])
+        self.assertEqual(v.shape[0], 3)
+        self.assertAlmostEqual(float((v[0] ** 2).sum()), 1.0, places=4)
+        self.assertGreater(float(v[0] @ v[1]), float(v[0] @ v[2]))
+
+
+# ───────── Server-Endpunkte ─────────
+def _free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+class ServerTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.data = Path(tempfile.mkdtemp())
+        port = _free_port()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("ANTHROPIC_")}
+        cls.ba = MockBA(BA_OFFERS, BA_DETAILS).__enter__()
+        env.update(PORT=str(port), DATA_DIR=str(cls.data), BA_BASE_URL=cls.ba.url, ALLOW_PRIVATE_FETCH="1", AUTO_EMBEDDER="hash")
+        cls.proc = subprocess.Popen([sys.executable, str(ROOT / "server.py")], env=env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        cls.base = f"http://127.0.0.1:{port}"
+        for _ in range(100):
+            try:
+                urllib.request.urlopen(cls.base + "/healthz", timeout=1)
+                break
+            except Exception:
+                time.sleep(0.1)
+        else:
+            cls.proc.kill()
+            raise RuntimeError("Server startet nicht")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.terminate()
+        cls.proc.wait(timeout=5)
+        cls.ba.__exit__()
+
+    def call(self, method, path, body=None, ctype="application/json"):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(self.base + path, data=data, method=method, headers={"Content-Type": ctype} if data else {})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def test_1_status_settings_keys_usage(self):
+        st, d = self.call("GET", "/api/status")
+        self.assertEqual(st, 200)
+        self.assertIs(d["auto"], True)
+        st, d = self.call("GET", "/api/auto/settings")
+        self.assertEqual(st, 200)
+        self.assertEqual(d["settings"], settings.DEFAULTS)
+        self.assertEqual(d["keys"], {})
+        st, d = self.call("PUT", "/api/auto/settings", {"weekly_limit": 3, "profile": {"locations": ["Hamburg"]}})
+        self.assertEqual((st, d["settings"]["weekly_limit"], d["settings"]["profile"]["locations"]), (200, 3, ["Hamburg"]))
+        st, d = self.call("PUT", "/api/auto/settings", {"profile": {"remote": "vielleicht"}})
+        self.assertEqual(st, 400)
+        self.assertIn("Remote", d["error"])
+        st, d = self.call("PUT", "/api/auto/settings", {"weekly_limit": 4}, ctype="text/plain")
+        self.assertEqual(st, 400, "nur JSON (Schutz vor Formular-Anfragen fremder Seiten)")
+        self.assertEqual(self.call("GET", "/api/auto/settings")[1]["settings"]["weekly_limit"], 3)
+
+        key = "sk-ant-api03-SECRETSECRET9876"
+        st, d = self.call("PUT", "/api/auto/keys", {"anthropic": key})
+        self.assertEqual((st, d["keys"]), (200, {"anthropic": "•••9876"}))
+        self.assertNotIn("SECRET", json.dumps(self.call("GET", "/api/auto/settings")[1]))
+        self.assertEqual(stat.S_IMODE((self.data / "secrets.json").stat().st_mode), 0o600)
+        st, d = self.call("PUT", "/api/auto/keys", {"anthropic": "x"})
+        self.assertEqual(st, 400)
+        cv = urllib.request.urlopen(self.base + "/api/cv", timeout=5) if (self.data / "cv.json").exists() else None
+        self.assertIsNone(cv, "Keys landen nie im Lebenslauf-Sync")
+
+        st, d = self.call("GET", "/api/auto/usage")
+        self.assertEqual((st, d), (200, {"steps": {}, "totalUsd": 0}))
+
+    def test_2_search_jobs_feedback(self):
+        st, d = self.call("PUT", "/api/auto/settings", {"profile": {**PROFILE, "max_age_days": 100}, "relevance_threshold": 0.1})
+        self.assertEqual(st, 200)
+        self.assertEqual(self.call("POST", "/api/auto/search", {}, ctype="text/plain")[0], 400)
+        st, d = self.call("POST", "/api/auto/search", {})
+        self.assertEqual((st, d), (202, {"started": True}))
+        for _ in range(100):
+            run = self.call("GET", "/api/auto/runs/latest")[1]["run"]
+            if run and run["status"] != "running":
+                break
+            time.sleep(0.1)
+        self.assertEqual(run["status"], "done", run)
+        self.assertEqual(run["counts"]["new"], 3)
+        st, d = self.call("GET", "/api/auto/jobs")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(d["items"]), 3)
+        self.assertEqual(d["items"][0]["title"], "Python-Entwickler (m/w/d)", "bester Score zuerst")
+        self.assertTrue(all(set(i) >= {"id", "url", "score", "vote", "status"} for i in d["items"]))
+        self.assertNotIn("text", d["items"][0])
+        st, d2 = self.call("GET", "/api/auto/jobs?status=all")
+        self.assertEqual(len(d2["items"]), 4)
+        self.assertEqual(self.call("GET", "/api/auto/jobs?status=kaputt")[0], 400)
+        jid = d["items"][-1]["id"]
+        self.assertEqual(self.call("PUT", f"/api/auto/jobs/{jid}/feedback", {"vote": 1})[0], 200)
+        items = self.call("GET", "/api/auto/jobs")[1]["items"]
+        self.assertEqual(next(i for i in items if i["id"] == jid)["vote"], 1)
+        self.assertEqual(self.call("PUT", f"/api/auto/jobs/{jid}/feedback", {"vote": 5})[0], 400)
+        self.assertEqual(self.call("PUT", f"/api/auto/jobs/{jid}/feedback", {"vote": True})[0], 400)
+        self.assertEqual(self.call("PUT", "/api/auto/jobs/99999/feedback", {"vote": 1})[0], 404)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
