@@ -385,5 +385,13 @@ Als Bewerber:in möchte ich meinen Lebenslauf pro Stelle gezielt anpassen lassen
 - Optional erstellt die KI ein Anschreiben, das ich bearbeiten kann. Unbelegte Fachbegriffe darin werden markiert.
 - „Freigeben“ markiert die Bewerbung als fertig; jede spätere Änderung hebt die Freigabe auf. Das PDF der angepassten Version kann ich herunterladen.
 
+**US-67 Versand und Tracker**
+Als Bewerber:in möchte ich freigegebene Bewerbungen aus der App verschicken und sehen, wo jede Bewerbung steht.
+- Unter „Suche & Automatik“ trage ich mein eigenes Postfach ein (SMTP-Server, Port, Benutzer, Passwort, Absender, STARTTLS) und ein Wochenlimit. Das Passwort bleibt auf dem Server und wird nur maskiert angezeigt. Auto-Versand ist standardmäßig aus.
+- In der Review-Queue trage ich Empfänger und Betreff ein (Adressen aus der Anzeige werden vorgeschlagen, der Betreff ist vorausgefüllt). Empfänger und Betreff ändern die Freigabe nicht.
+- Erst nach der Freigabe erscheint „Per E-Mail senden“ (mit Rückfrage). Die E-Mail enthält das Anschreiben als Text und den angepassten Lebenslauf als PDF. Fehler (z. B. falsches Passwort, abgelehnter Empfänger, Wochenlimit) sehe ich an der Bewerbung; sie bleibt freigegeben.
+- Für Bewerbungen über ein Portal lade ich das PDF herunter, bewerbe mich in der Anzeige und klicke „Manuell beworben“.
+- Der Tab „Tracker“ zeigt Freigegeben, Gesendet, Antwort, Interview und Absage mit Datum und Weg (E-Mail oder manuell); den Status nach dem Versand ändere ich dort selbst.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.

@@ -7,8 +7,11 @@ Abgelehnte Patches werden mit Grund gespeichert und nicht angewendet. Der Master
 import copy
 import hashlib
 import json
+import re
 
+import jobs
 from . import gaps, providers
+from .settings import _EMAIL_RE
 from .checks import cv_to_text
 from .db import Database, now
 from .providers import JsonRequest, ProviderError
@@ -246,10 +249,29 @@ def application(db: Database, job_id: int) -> dict | None:
     v = db.one("SELECT * FROM cv_versions WHERE id = ?", (a["cv_version_id"],)) if a["cv_version_id"] else None
     cv_text = cv_to_text(json.loads(v["cv"])) if v else ""
     allowed = allowed_terms(db, cv_text) if v else set()
+    j = db.one("SELECT title, text, external_id, source FROM jobs WHERE id = ?", (job_id,))
     return {"id": a["id"], "jobId": a["job_id"], "status": a["status"], "coverLetter": a["cover_letter"],
             "letterWarnings": unsupported(a["cover_letter"], "", allowed) if a["cover_letter"] and v else [],
             "versionId": a["cv_version_id"], "patches": json.loads(v["patches"]) if v else [],
-            "updatedAt": a["updated_at"], "approvedAt": a["approved_at"]}
+            "updatedAt": a["updated_at"], "approvedAt": a["approved_at"], "sentAt": a["sent_at"], "channel": a["channel"],
+            "error": a["error"], "recipient": a["recipient"], "subject": a["subject"] or default_subject(j),
+            "suggestedRecipients": emails_in(j["text"]) if j else []}
+
+
+def emails_in(text: str) -> list[str]:
+    out = []
+    for m in re.finditer(jobs._EMAIL, text or ""):
+        e = m.group(0).rstrip(".")
+        if e.lower() not in (x.lower() for x in out) and _EMAIL_RE.match(e):
+            out.append(e)
+    return out[:3]
+
+
+def default_subject(j) -> str:
+    if not j:
+        return "Bewerbung"
+    ref = f" (Referenznummer {j['external_id']})" if j["source"] == "ba" and j["external_id"] else ""
+    return f"Bewerbung als {j['title']}{ref}"[:200]
 
 
 def update(db: Database, app_id: int, body: dict) -> dict:
@@ -259,7 +281,7 @@ def update(db: Database, app_id: int, body: dict) -> dict:
         raise LookupError("Bewerbung nicht gefunden")
     if a["status"] not in ("draft", "approved"):
         raise TailorError("Die Bewerbung ist schon versendet.")
-    unknown = set(body) - {"coverLetter", "dropPatch", "status"}
+    unknown = set(body) - {"coverLetter", "dropPatch", "status", "recipient", "subject"}
     if unknown or not body:
         raise TailorError("Unbekannte Felder.")
     status = a["status"]
@@ -283,6 +305,15 @@ def update(db: Database, app_id: int, body: dict) -> dict:
         db.execute("UPDATE cv_versions SET cv = ?, patches = ? WHERE id = ?",
                    (json.dumps(tailored, ensure_ascii=False), json.dumps(patches, ensure_ascii=False), v["id"]))
         status = "draft"
+    if "recipient" in body:                   # Empfänger/Betreff ändern die Unterlagen nicht: Freigabe bleibt
+        r = body["recipient"]
+        if not isinstance(r, str) or (r.strip() and not _EMAIL_RE.match(r.strip())):
+            raise TailorError("Empfänger: gültige E-Mail-Adresse oder leer.")
+        db.execute("UPDATE applications SET recipient = ? WHERE id = ?", (r.strip(), app_id))
+    if "subject" in body:
+        if not isinstance(body["subject"], str) or len(body["subject"]) > 200 or any(c in body["subject"] for c in "\r\n"):
+            raise TailorError("Betreff: eine Zeile, höchstens 200 Zeichen.")
+        db.execute("UPDATE applications SET subject = ? WHERE id = ?", (body["subject"].strip(), app_id))
     if "status" in body:
         if body["status"] not in ("draft", "approved"):
             raise TailorError("Status: draft oder approved.")

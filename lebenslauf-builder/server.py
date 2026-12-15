@@ -16,6 +16,7 @@ import ai
 import jobs
 from auto import gaps as auto_gaps
 from auto import keystore as auto_keys
+from auto import send as auto_send
 from auto import settings as auto_settings
 from auto import tailor as auto_tailor
 from auto.db import Database
@@ -179,6 +180,30 @@ def review_with_applications(db: Database) -> dict:
     return r
 
 
+def application_cv(db: Database, app_id: int) -> dict | None:
+    """Angepasste Version, sonst der gespeicherte Lebenslauf (Freigabe nur mit Anschreiben)."""
+    try:
+        return auto_tailor.version_cv(db, app_id)
+    except LookupError:
+        return load_cv()
+
+
+def send_application(db: Database, app_id: int, how: str) -> dict:
+    if how == "send":
+        auto_send.send_email(db, auto_settings.load(db), auto_keystore(), app_id, lambda i: application_cv(db, i), render_pdf)
+    else:
+        auto_send.mark_manual(db, app_id)
+    return auto_tailor.application(db, db.one("SELECT job_id FROM applications WHERE id = ?", (app_id,))["job_id"])
+
+
+def update_application(db: Database, app_id: int, body: dict) -> dict:
+    app = auto_tailor.update(db, app_id, body)
+    if body.get("status") != "approved":
+        return app
+    auto_send.auto_send(db, auto_settings.load(db), auto_keystore(), app_id, lambda i: application_cv(db, i), render_pdf)
+    return auto_tailor.application(db, app["jobId"])
+
+
 def archive_job(db: Database, job_id: int, body: dict) -> dict:
     """Stelle aus Feed/Review-Queue nehmen (Verwerfen)."""
     if body.get("status") != "archived":
@@ -215,7 +240,7 @@ def render_pdf(cv: dict) -> bytes:
         try:
             page = browser.new_page()
             page.goto((APP / "index.html").as_uri(), wait_until="domcontentloaded")
-            page.evaluate("cv => { CV = cv; renderCV(); }", cv)
+            page.evaluate("cv => { CV = normalizeCV(cv); renderCV(); }", cv)   # fehlende Felder (alte Stände) mit Standardwerten
             try:
                 page.wait_for_function("document.fonts.status === 'loaded'", timeout=5000)
             except Exception:
@@ -295,6 +320,8 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/auto/applications/(\d{1,12})/cv", path)
         if m:
             return self._auto(lambda: auto_tailor.version_cv(auto_db(), int(m.group(1))))
+        if path == "/api/auto/applications":
+            return self._auto(lambda: auto_send.tracker(auto_db(), auto_settings.load(auto_db())))
         if path == "/api/auto/skills":
             return self._auto(lambda: {"skills": auto_gaps.list_skills(auto_db())})
         if path == "/api/auto/runs/latest":
@@ -324,7 +351,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, fn())
         except OverflowError:
             self._json(413, {"error": "Anfrage zu groß.", "code": "too_large"})
-        except (auto_settings.SettingsError, auto_keys.KeystoreError, auto_gaps.GapError, auto_tailor.TailorError) as e:
+        except (auto_settings.SettingsError, auto_keys.KeystoreError, auto_gaps.GapError, auto_tailor.TailorError,
+                auto_send.SendError) as e:
             self._json(400, {"error": str(e), "code": "invalid"})
         except LookupError:
             self._json(404, {"error": "Nicht gefunden.", "code": "not_found"})
@@ -376,7 +404,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._auto(ans)
         m = re.fullmatch(r"/api/auto/applications/(\d{1,12})", route)
         if m:
-            return self._auto(lambda: auto_tailor.update(auto_db(), int(m.group(1)), self._auto_body(10_000)))
+            return self._auto(lambda: update_application(auto_db(), int(m.group(1)), self._auto_body(10_000)))
+        m = re.fullmatch(r"/api/auto/applications/(\d{1,12})/stage", route)
+        if m:
+            return self._auto(lambda: auto_send.set_stage(auto_db(), int(m.group(1)), self._auto_body(1000).get("status"))
+                              or {"ok": True})
         if route == "/api/auto/skills":
             def add():
                 b = self._auto_body(2000)
@@ -538,6 +570,12 @@ class Handler(BaseHTTPRequestHandler):
                 fn = auto_tailor.tailor if m.group(2) == "tailor" else auto_tailor.letter
                 return fn(db, auto_settings.load(db), auto_keystore(), load_cv(), int(m.group(1)))
             return self._auto(run)
+        m = re.fullmatch(r"/api/auto/applications/(\d{1,12})/(send|manual)", route)
+        if m:
+            def go():
+                self._auto_body(1000)
+                return send_application(auto_db(), int(m.group(1)), m.group(2))
+            return self._auto(go)
         if route == "/api/import":
             return self._import()
         if route == "/api/match":

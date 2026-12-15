@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Backend-Tests der Automatisierung (docs/AUTOMATION_SPEC.md). Ohne Netz, ohne echte Keys.
 Start:  python tests/test_auto.py"""
+import base64
 import json
 import os
 import socket
+import socketserver
 import stat
 import subprocess
 import sys
@@ -22,7 +24,7 @@ sys.path.insert(0, str(ROOT))
 import anthropic  # noqa: E402
 
 from auto import db as dbmod  # noqa: E402
-from auto import checks, embed, gaps, tailor, filters, pipeline, providers, settings, sources  # noqa: E402
+from auto import checks, embed, gaps, send, tailor, filters, pipeline, providers, settings, sources  # noqa: E402
 from auto.db import Database  # noqa: E402
 from auto.keystore import Keystore, KeystoreError  # noqa: E402
 from auto.pricing import Usage, cost_usd  # noqa: E402
@@ -175,7 +177,6 @@ class MockBA:
                 if self.path.startswith("/pc/v6/jobs?"):
                     obj, code = {"stellenangebote": outer.offers, "maxErgebnisse": str(len(outer.offers))}, 200
                 elif self.path.startswith("/pc/v4/jobdetails/"):
-                    import base64
                     from urllib.parse import unquote
                     ref = base64.b64decode(unquote(self.path.rsplit("/", 1)[1])).decode()
                     obj = outer.details.get(ref)
@@ -1093,6 +1094,166 @@ class TailorTest(unittest.TestCase):
             tailor.update(self.db, a["id"], {"status": "approved"})
 
 
+class MockSMTP:
+    """Minimaler SMTP-Server (ohne TLS) für Tests: AUTH PLAIN, abgelehnte Empfänger, gespeicherte Nachrichten."""
+    def __init__(self, user="max", password="geheim pw"):
+        self.messages, self.user, self.password = [], user, password
+
+    def __enter__(self):
+        mock = self
+
+        class H(socketserver.StreamRequestHandler):
+            def handle(self):
+                w = lambda line: self.wfile.write(line.encode() + b"\r\n")
+                w("220 mock")
+                rcpt, sender = [], None
+                while line := self.rfile.readline():
+                    cmd = line.decode().strip()
+                    up = cmd.upper()
+                    if up.startswith(("EHLO", "HELO")):
+                        w("250-mock\r\n250-AUTH PLAIN\r\n250 8BITMIME")
+                    elif up.startswith("AUTH PLAIN"):
+                        _, user, pw = base64.b64decode(cmd.split()[2]).decode().split("\0")
+                        w("235 ok" if (user, pw) == (mock.user, mock.password) else "535 bad credentials")
+                    elif up.startswith("MAIL FROM"):
+                        sender, rcpt = cmd[10:], []
+                        w("250 ok")
+                    elif up.startswith("RCPT TO"):
+                        bad = "reject" in cmd
+                        if not bad:
+                            rcpt.append(cmd[8:])
+                        w("550 no such user" if bad else "250 ok")
+                    elif up == "DATA":
+                        w("354 go")
+                        data = b""
+                        while (l := self.rfile.readline()) not in (b".\r\n", b""):
+                            data += l
+                        mock.messages.append({"from": sender, "to": rcpt, "data": data})
+                        w("250 queued")
+                    elif up == "QUIT":
+                        w("221 bye")
+                        return
+                    else:
+                        w("250 ok")
+
+        self.srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), H)
+        self.srv.daemon_threads = True
+        self.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *a):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+    def parsed(self, i=-1):
+        import email
+        from email import policy
+        return email.message_from_bytes(self.messages[i]["data"], policy=policy.default)
+
+
+def _approved_app(db, title="Python-Entwickler", recipient="jobs@alpha.example", letter="Sehr geehrte Damen und Herren,\nich bewerbe mich."):
+    jid = _job(db, title, "Bewerbung an jobs@alpha.example", 0.9, status="ready")
+    return db.execute("""INSERT INTO applications(job_id, cover_letter, status, created_at, approved_at, updated_at, recipient, subject)
+                         VALUES(?, ?, 'approved', '2026-12-15', '2026-12-15', '2026-12-15', ?, '')""",
+                      (jid, letter, recipient)).lastrowid
+
+
+class SendTest(unittest.TestCase):
+    def setUp(self):
+        self.db = Database(":memory:")
+        self.keys = Keystore(Path(tempfile.mkdtemp()) / "secrets.json")
+        self.smtp = MockSMTP().__enter__()
+        self.cfg = settings.validate({"smtp": {"host": "127.0.0.1", "port": self.smtp.port, "user": "max", "from": "max@example.org",
+                                               "starttls": False}, "weekly_limit": 2}, settings.DEFAULTS)
+        self.cv_for = lambda app_id: {"personal": {"name": "Max Müller"}}
+        self.pdf_for = lambda cv: b"%PDF-1.7 test"
+
+    def tearDown(self):
+        self.smtp.__exit__()
+
+    def go(self, app_id, cfg=None):
+        return send.send_email(self.db, cfg or self.cfg, self.keys, app_id, self.cv_for, self.pdf_for)
+
+    def test_send_limit_errors(self):
+        a = _approved_app(self.db)
+        with self.assertRaisesRegex(send.SendError, "Passwort"):
+            self.go(a)
+        with self.assertRaisesRegex(send.SendError, "nicht eingerichtet"):
+            self.go(a, settings.DEFAULTS)
+        self.keys.update({"smtp_password": "falsch!!"})
+        with self.assertRaisesRegex(send.SendError, "Anmeldung"):
+            self.go(a)
+        self.assertEqual(self.db.one("SELECT status FROM applications WHERE id = ?", (a,))[0], "approved", "Fehler: bleibt freigegeben")
+        self.keys.update({"smtp_password": "geheim pw"})
+        with self.assertRaisesRegex(send.SendError, "PDF"):
+            send.send_email(self.db, self.cfg, self.keys, a, self.cv_for, lambda cv: 1 / 0)
+        self.go(a)
+        m = self.smtp.parsed()
+        self.assertEqual((m["To"], m["Subject"]), ("jobs@alpha.example", "Bewerbung als Python-Entwickler"))
+        self.assertIn("max@example.org", m["From"])
+        self.assertIn("ich bewerbe mich", m.get_body(("plain",)).get_content())
+        att = next(m.iter_attachments())
+        self.assertEqual((att.get_filename(), att.get_content()), ("Lebenslauf_Max_Müller.pdf", b"%PDF-1.7 test"))
+        row = self.db.one("SELECT a.status, a.channel, a.sent_at, a.error, j.status AS js FROM applications a JOIN jobs j ON j.id = a.job_id")
+        self.assertEqual((row["status"], row["channel"], row["error"], row["js"]), ("sent", "email", None, "applied"))
+        with self.assertRaisesRegex(send.SendError, "freigegeben"):
+            self.go(a)                                                         # nie doppelt
+        b = _approved_app(self.db, "Zweite Stelle", recipient="reject@alpha.example")
+        with self.assertRaisesRegex(send.SendError, "Empfänger"):
+            self.go(b)
+        self.assertIn("Empfänger", self.db.one("SELECT error FROM applications WHERE id = ?", (b,))[0])
+        c = _approved_app(self.db, "Dritte Stelle")
+        self.go(c)
+        d = _approved_app(self.db, "Vierte Stelle")
+        with self.assertRaisesRegex(send.SendError, "Wochenlimit"):
+            self.go(d)
+        e = _approved_app(self.db, "Fünfte Stelle", recipient="")
+        with self.assertRaisesRegex(send.SendError, "Empfänger"):
+            self.go(e)
+        self.assertEqual((len(self.smtp.messages), send.sent_this_week(self.db)), (2, 2))
+
+    def test_manual_stage_tracker_auto(self):
+        self.keys.update({"smtp_password": "geheim pw"})
+        a = _approved_app(self.db)
+        self.db.execute("UPDATE applications SET status = 'draft' WHERE id = ?", (a,))
+        with self.assertRaises(send.SendError):
+            send.mark_manual(self.db, a)
+        with self.assertRaises(send.SendError):
+            send.set_stage(self.db, a, "reply")                               # noch nicht versendet
+        self.db.execute("UPDATE applications SET status = 'approved' WHERE id = ?", (a,))
+        send.mark_manual(self.db, a)
+        for bad in ("approved", "draft", None, 5):
+            with self.subTest(bad=bad), self.assertRaises(send.SendError):
+                send.set_stage(self.db, a, bad)
+        send.set_stage(self.db, a, "interview")
+        with self.assertRaises(LookupError):
+            send.set_stage(self.db, 99, "reply")
+        t = send.tracker(self.db, self.cfg)
+        self.assertEqual([(i["status"], i["channel"]) for i in t["items"]], [("interview", "manual")])
+        self.assertEqual((t["sentThisWeek"], t["weeklyLimit"], t["autoSend"]), (0, 2, False), "manuell zählt nicht zum E-Mail-Limit")
+        b = _approved_app(self.db, "Zweite Stelle")
+        self.assertFalse(send.auto_send(self.db, self.cfg, self.keys, b, self.cv_for, self.pdf_for), "Standard: aus")
+        on = settings.validate({"auto_send": True}, self.cfg)
+        self.assertTrue(send.auto_send(self.db, on, self.keys, b, self.cv_for, self.pdf_for))
+        c = _approved_app(self.db, "Dritte Stelle", recipient="reject@alpha.example")
+        self.assertFalse(send.auto_send(self.db, on, self.keys, c, self.cv_for, self.pdf_for))
+        self.assertTrue(self.db.one("SELECT error FROM applications WHERE id = ?", (c,))[0].startswith("Auto-Versand:"))
+        self.assertEqual(len(self.smtp.messages), 1)
+
+    def test_tailor_recipient_subject(self):
+        a = _approved_app(self.db, recipient="")
+        jid = self.db.one("SELECT job_id FROM applications WHERE id = ?", (a,))[0]
+        app = tailor.application(self.db, jid)
+        self.assertEqual((app["subject"], app["suggestedRecipients"]), ("Bewerbung als Python-Entwickler", ["jobs@alpha.example"]))
+        app = tailor.update(self.db, a, {"recipient": " hr@alpha.example ", "subject": "Bewerbung Python"})
+        self.assertEqual((app["recipient"], app["subject"], app["status"]), ("hr@alpha.example", "Bewerbung Python", "approved"),
+                         "Empfänger/Betreff ändern die Freigabe nicht")
+        for bad in ({"recipient": "kein mail"}, {"recipient": 5}, {"subject": "a\nBcc: x@y.z"}, {"subject": "x" * 201}):
+            with self.subTest(bad=bad), self.assertRaises(tailor.TailorError):
+                tailor.update(self.db, a, bad)
+
+
 @unittest.skipUnless(os.environ.get("AUTO_REAL_EMBED") == "1", "echtes Modell nur mit AUTO_REAL_EMBED=1 (Download)")
 class RealEmbeddingTest(unittest.TestCase):
     def test_default_model_ranks_german_jobs(self):
@@ -1122,6 +1283,7 @@ class ServerTest(unittest.TestCase):
         cls.ba = MockBA(BA_OFFERS, BA_DETAILS).__enter__()
         cls.claude = MockAnthropic().__enter__()
         cls.claude.reply = check_reply
+        cls.smtp = MockSMTP().__enter__()
         env.update(PORT=str(port), DATA_DIR=str(cls.data), BA_BASE_URL=cls.ba.url, ALLOW_PRIVATE_FETCH="1", AUTO_EMBEDDER="hash",
                    ANTHROPIC_BASE_URL=cls.claude.url, AUTO_BATCH_POLL="0.2")
         cls.proc = subprocess.Popen([sys.executable, str(ROOT / "server.py")], env=env,
@@ -1143,6 +1305,7 @@ class ServerTest(unittest.TestCase):
         cls.proc.wait(timeout=5)
         cls.ba.__exit__()
         cls.claude.__exit__()
+        cls.smtp.__exit__()
 
     def call(self, method, path, body=None, ctype="application/json"):
         data = json.dumps(body).encode() if body is not None else None
@@ -1316,6 +1479,37 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(job["application"]["status"], "approved")
         usage = self.call("GET", "/api/auto/usage")[1]["steps"]
         self.assertEqual((usage["tailor"]["calls"], usage["letter"]["calls"]), (1, 1))
+
+    def test_6_send_manual_tracker(self):
+        st, t = self.call("GET", "/api/auto/applications")
+        self.assertEqual((st, [i["status"] for i in t["items"]], t["autoSend"]), (200, ["approved"], False))
+        aid = t["items"][0]["id"]
+        st, d = self.call("POST", f"/api/auto/applications/{aid}/send", {})
+        self.assertEqual(st, 400)
+        self.assertIn("Empfänger", d["error"])
+        st, a = self.call("PUT", f"/api/auto/applications/{aid}", {"recipient": "jobs@alpha.example", "subject": "Bewerbung Python"})
+        self.assertEqual((st, a["status"], a["recipient"]), (200, "approved", "jobs@alpha.example"))
+        st, d = self.call("POST", f"/api/auto/applications/{aid}/send", {})
+        self.assertIn("nicht eingerichtet", d["error"])
+        st, d = self.call("PUT", "/api/auto/settings", {"smtp": {"host": "127.0.0.1", "port": self.smtp.port, "user": "max",
+                                                                  "from": "max@example.org", "starttls": False}})
+        self.assertEqual(st, 200, d)
+        self.assertEqual(self.call("PUT", "/api/auto/keys", {"smtp_password": "geheim pw"})[0], 200)
+        self.assertNotIn("geheim", json.dumps(self.call("GET", "/api/auto/settings")[1]))
+        self.assertEqual(self.call("POST", f"/api/auto/applications/{aid}/send", {}, ctype="text/plain")[0], 400)
+        st, a = self.call("POST", f"/api/auto/applications/{aid}/send", {})
+        self.assertEqual(st, 200, a)
+        self.assertEqual((a["status"], a["channel"]), ("sent", "email"))
+        m = self.smtp.parsed()
+        self.assertEqual((m["To"], m["Subject"]), ("jobs@alpha.example", "Bewerbung Python"))
+        self.assertTrue(next(m.iter_attachments()).get_content().startswith(b"%PDF"))
+        self.assertEqual(self.call("POST", f"/api/auto/applications/{aid}/send", {})[0], 400, "nie doppelt")
+        self.assertEqual(self.call("POST", "/api/auto/applications/999/manual", {})[0], 404)
+        self.assertEqual(self.call("PUT", f"/api/auto/applications/{aid}/stage", {"status": "approved"})[0], 400)
+        self.assertEqual(self.call("PUT", f"/api/auto/applications/{aid}/stage", {"status": "interview"})[0], 200)
+        st, t = self.call("GET", "/api/auto/applications")
+        self.assertEqual(([(i["status"], i["channel"]) for i in t["items"]], t["sentThisWeek"]), ([("interview", "email")], 1))
+        self.assertNotIn(aid, [j["application"]["id"] for j in self.call("GET", "/api/auto/review")[1]["jobs"] if j["application"]])
 
 
 if __name__ == "__main__":
