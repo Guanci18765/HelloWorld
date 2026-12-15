@@ -576,10 +576,17 @@ class MockClaude:
                 name = tools[0].get("name") or tools[0].get("function", {}).get("name") or (tools[0].get("functionDeclarations") or [{}])[0].get("name")
                 (outer.match_requests if name == "cv_match" else outer.requests).append(
                     {"path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body})
+                if self.path.endswith("/v1/messages") and (body.get("temperature", 1) != 1 or (body.get("tool_choice") or {}).get("type") in ("tool", "any")):
+                    return self._r(400, {"type": "error", "error": {"type": "invalid_request_error",   # wie claude-sonnet-5-5
+                                                                    "message": "temperature / forced tool_choice not supported for this model"}})
                 if outer.busy_left > 0 or outer.mode == "busy":
                     outer.busy_left = max(0, outer.busy_left - 1)
                     return self._r(503, {"error": {"code": 503, "status": "UNAVAILABLE",
                                                    "message": "This model is currently experiencing high demand. Please try again later."}})
+                if outer.mode == "refusal" and self.path.endswith("/v1/messages"):
+                    return self._r(200, {"id": "msg_1", "type": "message", "role": "assistant", "model": body.get("model"), "content": [],
+                                         "stop_reason": "refusal", "stop_details": {"type": "refusal", "category": None, "explanation": None},
+                                         "usage": {"input_tokens": 10, "output_tokens": 0}})
                 if outer.mode in ("e500", "e401", "e401key"):
                     code = 500 if outer.mode == "e500" else 401
                     msg = "invalid x-api-key " + self.headers.get("x-api-key", "") + self.headers.get("authorization", "") + self.headers.get("x-goog-api-key", "") if outer.mode == "e401key" else "boom"
@@ -645,7 +652,7 @@ def t21(b):
         assert pg.locator(".chip.ok").count() == 9 and pg.locator(".chip.miss").count() == 4 and pg.locator(".chip.muted").count() == 2
         r = mock.requests[-1]; h = r["headers"]; body = r["body"]
         assert r["path"] == "/v1/messages" and h["x-api-key"] == KEY and h["anthropic-version"] == "2023-06-01"
-        assert body["model"] == "claude-sonnet-5-5" and body["tool_choice"] == {"type": "tool", "name": "job_analysis"}
+        assert body["model"] == "claude-sonnet-5-5" and body["tool_choice"] == {"type": "auto"} and body["tools"][0]["name"] == "job_analysis"
         txt_sent = mock.last_text
         assert txt_sent.startswith("<stellenanzeige>") and "Docker und Kubernetes" in txt_sent and "Menü Karriere" not in txt_sent
         assert "Mustermann" not in json.dumps(body) and "example.com" not in json.dumps(body), "Lebenslaufdaten dürfen nicht an die KI gehen"
@@ -872,7 +879,7 @@ def t29(b):
         pg.click("#ai-test"); assert "Bitte einen API-Key" in pg.inner_text("#ai-msg")
         pg.fill("#ai-key", UKEY); pg.click("#ai-test")
         pg.wait_for_selector("#ai-msg.ok"); assert "Verbindung funktioniert" in pg.inner_text("#ai-msg") and "claude-sonnet-5-5" in pg.inner_text("#ai-msg")
-        r = mock.last; assert r["headers"]["x-api-key"] == UKEY and r["body"]["tool_choice"]["name"] == "connection_test"
+        r = mock.last; assert r["headers"]["x-api-key"] == UKEY and r["body"]["tools"][0]["name"] == "connection_test"
         st_txt = pg.inner_text("#ai-state"); assert "sk-use" in st_txt and UKEY not in st_txt, st_txt
         assert pg.input_value("#ai-key") == "" and pg.get_attribute("#ai-key", "type") == "password"
         assert pg.evaluate("document.getElementById('ck-ai').style.display") == "inline"
@@ -974,7 +981,7 @@ def t33(b):
         r = mock.last["body"]; doc = r["messages"][0]["content"][0]
         import base64 as _b
         assert doc["type"] == "document" and doc["source"]["media_type"] == "application/pdf" and _b.b64decode(doc["source"]["data"])[:4] == b"%PDF"
-        assert r["tool_choice"] == {"type": "tool", "name": "cv_import"} and r["max_tokens"] == 8000 and mock.last["headers"]["x-api-key"] == UKEY
+        assert r["tool_choice"] == {"type": "auto"} and r["tools"][0]["name"] == "cv_import" and r["max_tokens"] == 8000 + 2048 and mock.last["headers"]["x-api-key"] == UKEY
         pg.click("#imp-apply"); assert pg.inner_text("#imp-apply") == "Sicher? Ersetzt Inhalt" and "Mustermann" in txt(pg)
         pg.click("#imp-apply"); pg.wait_for_function("document.querySelector('.cvh-name').textContent === 'Max Import'")
         assert pg.locator(".cvh-photo").count() == 1, "Foto muss erhalten bleiben"
@@ -1147,18 +1154,18 @@ def t37(b):
         pg.click("#nb-ai"); pg.fill("#ai-key", UKEY); pg.click("#ai-test"); pg.wait_for_selector("#ai-msg.ok")
         r = mock.last; hd = r["headers"]
         assert r["path"] == "/v1/messages" and hd["x-api-key"] == UKEY and hd["anthropic-dangerous-direct-browser-access"] == "true" and hd["anthropic-version"] == "2023-06-01"
-        assert r["body"]["tool_choice"] == {"type": "tool", "name": "connection_test"}
+        assert r["body"]["tool_choice"] == {"type": "auto"} and r["body"]["tools"][0]["name"] == "connection_test"
         pg.click("#nb-job"); assert "dein Key · Anthropic Claude" in pg.inner_text("#jb-ai-state")
         pg.fill("#jb-text", JOB_PLAIN); pg.fill("#jb-url", "https://jobs.example.com/123"); pg.click("#jb-analyze-text"); pg.wait_for_selector(".jb-title")
         assert mock.last_text.startswith("<stellenanzeige>") and "Docker und Kubernetes" in mock.last_text
-        assert mock.last["body"]["system"] == json.loads(subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, r'%s'); import jobs, json; print(json.dumps(jobs.SYSTEM))" % ROOT], capture_output=True, text=True).stdout)
+        assert mock.last["body"]["system"] == json.loads(subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, r'%s'); import jobs, ai, json; print(json.dumps(jobs.SYSTEM + ai.TOOL_HINT.format(name='job_analysis')))" % ROOT], capture_output=True, text=True).stdout)
         assert pg.inner_text(".jb-score b") == "45 %" and pg.inner_text("#ats-badge") == f"{to_int(g * 0.4 + 45 * 0.6)}%"
         assert pg.get_attribute(".jb-sub a", "href") == "https://jobs.example.com/123"
         with Server_pdf() as pdf:
             pg.set_input_files("#file-input", str(pdf)); pg.wait_for_selector("#imp-preview", timeout=60000)
         doc = mock.last["body"]["messages"][0]["content"][0]
         import base64 as _b
-        assert doc["type"] == "document" and _b.b64decode(doc["source"]["data"])[:4] == b"%PDF" and mock.last["body"]["max_tokens"] == 8000
+        assert doc["type"] == "document" and _b.b64decode(doc["source"]["data"])[:4] == b"%PDF" and mock.last["body"]["max_tokens"] == 8000 + 2048
         assert "Seite" not in pg.inner_text("#imp-preview")
         pg.click("#imp-apply"); pg.click("#imp-apply"); pg.wait_for_function("document.querySelector('.cvh-name').textContent === 'Max Import'")
         assert pg.locator(".cvh-photo").count() == 1
@@ -1552,7 +1559,7 @@ def _tool_name(req):
     return (b.get("tools") or [{}])[0].get("name") or (b["tools"][0].get("functionDeclarations") or [{}])[0].get("name")
 
 
-@story("US-49", "Stabile Stellenanalyse: Temperatur 0, bei starker Abweichung werden nur die strittigen Punkte nachgeprüft")
+@story("US-49", "Stabile Stellenanalyse: feste Regeln, bei starker Abweichung werden nur die strittigen Punkte nachgeprüft")
 def t49(b):
     sys.path.insert(0, str(ROOT)); import jobs
     GK = "AQ.Ab8testKey_1234567890"
@@ -1561,7 +1568,7 @@ def t49(b):
     with MockClaude() as mock, server(env=mock_env(mock, JOB_RATE_LIMIT="100")) as (base, _):
         st, d1 = api(base, "/api/job", {"text": JOB_PLAIN}, user_hdrs("gemini", key=GK))
         assert st == 200 and d1["textSig"] and d1["reconciled"] is None and mock.last["body"]["generationConfig"]["temperature"] == 0
-        api(base, "/api/job", {"text": JOB_PLAIN}, user_hdrs()); assert mock.last["body"]["temperature"] == 0, "Claude: Temperatur 0"
+        api(base, "/api/job", {"text": JOB_PLAIN}, user_hdrs()); assert "temperature" not in mock.last["body"], "Claude 5.5: keine Temperatur"
         prev = {"sig": d1["textSig"], "requirements": d1["job"]["requirements"]}
         mock.analysis = ANALYSIS_DRIFT                                  # andere Gewichtung + erfundenes „Skywise“: Regeln gleichen das aus
         n = len(mock.requests); st, d = api(base, "/api/job", {"text": JOB_PLAIN, "prev": prev}, user_hdrs("gemini", key=GK))
@@ -2047,6 +2054,33 @@ def t61(b):
         pg.evaluate("() => { CV.projects = []; CV.experience = []; CV.skills = [{ name: 'Teamfähigkeit', level: 3 }]; CV.summary.text = ''; CV.personal.website = ''; }")
         got = pg.evaluate(run, req("Eigene Projekte", "Open-Source-Beiträge", "Programmiererfahrung", "Praxiserfahrung"))
         assert not any(f for _, f, _ in got), ("ohne Belege nichts erfüllt", got)
+        assert not errs, errs; ctx.close()
+
+
+@story("US-62", "Aktuelle Claude-Modelle: kein temperature, kein erzwungenes Werkzeug, Reserve für Denk-Tokens")
+def t62(b):
+    sys.path.insert(0, str(ROOT)); import ai
+    tool = {"name": "t", "description": "d", "input_schema": {"type": "object", "properties": {}}}
+    cases = [("claude-sonnet-5-5", True), ("claude-haiku-5-5", True), ("claude-opus-5-5", True), ("claude-haiku-4-5", False), ("claude-sonnet-4-6", False)]
+    for model, new in cases:
+        body = ai.anthropic_body(model, "S", [{"type": "text", "text": "x"}], tool, 1000)
+        assert "temperature" not in body and body["tool_choice"] == {"type": "auto"} and body["system"].startswith("S") and "„t“" in body["system"]
+        assert (body.get("output_config") == {"effort": "low"} and body["max_tokens"] == 1000 + ai.THINK_RESERVE) if new else \
+               ("output_config" not in body and body["max_tokens"] == 1000), (model, body)
+    with MockClaude() as mock, server(env=ai_env(mock)) as (base, _):
+        st, d = job_post(base, text=JOB_PLAIN)                       # strenger Mock lehnt alte Anfragen mit 400 ab
+        assert st == 200 and d["job"]["requirements"], d
+        mock.mode = "refusal"
+        st, d = job_post(base, text=JOB_PLAIN); assert st == 200 and d["ai"] is False and "abgelehnt" in d["aiError"], d   # Fallback: Analyse ohne KI
+    with Pages() as pages, MockClaude() as mock:
+        ctx, pg, errs = open_web(b, pages, mock, init_script=ai_settings_script(provider="anthropic", key=UKEY))
+        for model, _ in cases:
+            js = pg.evaluate("([m, t]) => anthropicBody(m, 'S', [{type: 'text', text: 'x'}], t, 1000)", [model, tool])
+            assert js == ai.anthropic_body(model, "S", [{"type": "text", "text": "x"}], tool, 1000), (model, js)
+        pg.click("#nb-job"); pg.fill("#jb-text", JOB_PLAIN); pg.click("#jb-analyze-text"); pg.wait_for_function("CV.job && CV.job.ai === true")
+        assert "temperature" not in mock.last["body"] and mock.last["body"]["tool_choice"] == {"type": "auto"}
+        mock.mode = "refusal"; pg.click("#jb-analyze-text"); pg.wait_for_function("CV.job && CV.job.ai === false && CV.job.aiError.includes('abgelehnt')")
+        assert "abgelehnt" in pg.inner_text("#jb-simple")
         assert not errs, errs; ctx.close()
 
 
