@@ -378,5 +378,12 @@ Als Bewerber:in möchte ich die KI-Schritte auch ohne Anthropic-Key nutzen und v
 - Die Review-Queue zeigt die bewerbungsreifen Stellen mit Muss-/Kann-Anforderungen (✓ erfüllt, ? offen, ✗ fehlt) und dem Anteil erfüllter Muss-Anforderungen. Ich kann eine Stelle verwerfen.
 - Offene Fragen beantworte ich mit „Habe ich“ (optional mit Beleg), „Ähnliches reicht“, „Habe ich nicht“ oder „Überspringen“. Jede Antwort landet in der Skill-Datenbank, gefragt wird nie doppelt. Einträge der Skill-Datenbank kann ich hinzufügen und löschen.
 
+**US-66 Anpassen, Anschreiben, Freigabe**
+Als Bewerber:in möchte ich meinen Lebenslauf pro Stelle gezielt anpassen lassen, ohne dass etwas erfunden wird, und selbst entscheiden, was rausgeht.
+- „Lebenslauf anpassen“ erzeugt wenige Änderungen als Vorher/Nachher. Der Code übernimmt nur Änderungen, deren alter Text wörtlich im Lebenslauf steht und die keine unbelegten Fachbegriffe einführen; die anderen sehe ich mit Grund. Mein Master-Lebenslauf bleibt unverändert, jede Anpassung ist eine eigene Version.
+- Jede Änderung kann ich zurücknehmen oder neu anpassen lassen.
+- Optional erstellt die KI ein Anschreiben, das ich bearbeiten kann. Unbelegte Fachbegriffe darin werden markiert.
+- „Freigeben“ markiert die Bewerbung als fertig; jede spätere Änderung hebt die Freigabe auf. Das PDF der angepassten Version kann ich herunterladen.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.

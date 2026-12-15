@@ -380,6 +380,13 @@ html, body { height: 100%; overflow: hidden; font-family: -apple-system, BlinkMa
 .rq-job-head { display: flex; gap: 8px; align-items: flex-start; } .rq-job-head .af-main { flex: 1; }
 .rq-skill { display: flex; gap: 8px; align-items: center; padding: 6px 0; font-size: 13px; border-bottom: 1px solid var(--border); }
 .rq-skill:last-child { border-bottom: 0; } .rq-skill .af-main { overflow-wrap: anywhere; }
+.rq-app { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); }
+.rq-patch { padding: 6px 0; } .rq-diff { font-size: 12px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.rq-diff del { display: block; color: var(--danger); background: var(--danger-bg); text-decoration: line-through; padding: 2px 4px; border-radius: 4px; }
+.rq-diff ins { display: block; color: var(--success); background: var(--success-bg); text-decoration: none; padding: 2px 4px; border-radius: 4px; margin-top: 2px; }
+.rq-patch .chip { cursor: pointer; font: inherit; font-size: 12px; margin-top: 4px; }
+.rq-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; align-items: center; }
+.rq-letter-text { margin-top: 6px; } .rq-rejected { margin-top: 6px; } .rq-rejected summary { cursor: pointer; }
 .rq-add { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; } .rq-add .finput { flex: 1; min-width: 140px; } .rq-add .fselect { width: auto; }
 .af-req { font-size: 12px; color: var(--text2); margin-top: 4px; overflow-wrap: anywhere; } .af-req b { color: var(--text); font-weight: 600; }
 .jb-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
@@ -3362,7 +3369,7 @@ async function autoSaveSettings() {
 }
 
 // ── Review-Queue (Etappe 4) ──
-const RQ = { data: null, skills: [], msg: null };
+const RQ = { data: null, skills: [], msg: null, busy: null };
 async function reviewLoad() {
   try {
     const [r, sk] = await Promise.all([autoApi('GET', 'review'), autoApi('GET', 'skills')]);
@@ -3402,6 +3409,7 @@ function renderReviewEditor() {
           <button class="add-btn rq-archive" style="width:auto;flex:none;margin:0;border-style:solid" onclick="rqArchive(${j.id})">Verwerfen</button></div>
         ${must.length ? `<div class="jb-h">Muss</div><div class="rq-chips">${rqChips(must)}</div>` : ''}
         ${nice.length ? `<div class="jb-h">Kann</div><div class="rq-chips">${rqChips(nice)}</div>` : ''}
+        ${rqApp(j)}
       </div>`;
     }).join('') : '<p class="jb-sub" id="rq-nojobs">Noch keine Stellen. Sie erscheinen hier nach der KI-Prüfung im Job-Feed.</p>') + '</div>';
   const label = { has: 'hat', has_not: 'hat nicht', similar_confirmed: 'Ähnliches reicht' };
@@ -3412,6 +3420,51 @@ function renderReviewEditor() {
       <select class="fselect" id="rq-skill-status"><option value="has">hat</option><option value="has_not">hat nicht</option></select>
       <button class="add-btn" id="rq-skill-add" style="width:auto;margin:0;border-style:solid" onclick="rqAddSkill()">Hinzufügen</button></div></div>`;
   return h;
+}
+function rqApp(j) {
+  const a = j.application, busy = RQ.busy === j.id;
+  const btn = (cls, label, fn, solid) => `<button class="${solid ? 'save-btn' : 'add-btn'} ${cls}" style="width:auto;flex:none;margin:0;${solid ? '' : 'border-style:solid'}" ${busy ? 'disabled' : ''} onclick="${fn}">${label}</button>`;
+  if (!a) return `<div class="rq-actions">${btn('rq-tailor', busy ? 'Passe an …' : '<i class="ti ti-wand"></i> Lebenslauf anpassen', `rqTailor(${j.id})`, true)}</div>`;
+  const ok = a.patches.map((p, i) => [p, i]).filter(([p]) => p.applied), bad = a.patches.filter(p => !p.applied);
+  let h = `<div class="rq-app" data-app="${a.id}"><div class="jb-h">Angepasster Lebenslauf (${ok.length} Änderung${ok.length === 1 ? '' : 'en'})</div>`;
+  h += ok.length ? ok.map(([p, i]) => `<div class="rq-patch"><div class="rq-diff"><del>${esc(p.old)}</del><ins>${esc(p.new)}</ins></div>
+      <div class="jb-sub">${esc(p.reason)}</div><button class="chip muted rq-drop" ${busy ? 'disabled' : ''} onclick="rqUpdate(${j.id}, ${a.id}, { dropPatch: ${i} })">Zurücknehmen</button></div>`).join('')
+    : '<p class="jb-sub">Keine Änderungen nötig oder alle zurückgenommen.</p>';
+  if (bad.length) h += `<details class="jb-sub rq-rejected"><summary>${bad.length} ${bad.length === 1 ? 'Vorschlag' : 'Vorschläge'} nicht übernommen</summary>${bad.map(p => `<div>„${esc(p.new || '')}“: ${esc(p.error || '')}</div>`).join('')}</details>`;
+  h += `<div class="jb-h">Anschreiben</div>`;
+  if (a.coverLetter) {
+    h += `<textarea class="ftextarea rq-letter-text" rows="8" maxlength="4000">${esc(a.coverLetter)}</textarea>`;
+    if (a.letterWarnings.length) h += `<div class="msg err rq-warn">Nicht belegt: ${esc(a.letterWarnings.join(', '))}. Bitte prüfen oder entfernen.</div>`;
+  }
+  h += `<div class="rq-actions">${a.coverLetter ? btn('rq-letter-save', 'Anschreiben speichern', `rqSaveLetter(${j.id}, ${a.id})`) : ''}${btn('rq-letter', busy ? 'Schreibe …' : (a.coverLetter ? 'Neu schreiben' : 'Anschreiben erstellen'), `rqLetter(${j.id})`)}</div>`;
+  h += `<div class="rq-actions rq-final">${a.status === 'approved'
+    ? `<span class="chip ok rq-approved">Freigegeben</span>${btn('rq-unapprove', 'Freigabe zurückziehen', `rqUpdate(${j.id}, ${a.id}, { status: 'draft' })`)}`
+    : btn('rq-approve', 'Freigeben', `rqUpdate(${j.id}, ${a.id}, { status: 'approved' })`, true)}
+    ${btn('rq-pdf', '<i class="ti ti-download"></i> PDF', `rqPdf(${j.id})`)}${btn('rq-tailor', busy ? 'Passe an …' : 'Neu anpassen', `rqTailor(${j.id})`)}</div></div>`;
+  return h;
+}
+async function rqBusy(jobId, fn) {
+  RQ.busy = jobId; autoRerender('review');
+  try { await fn(); RQ.msg = null; } catch (e) { RQ.msg = { type: 'err', text: e.message }; }
+  RQ.busy = null; await reviewLoad();
+}
+const rqTailor = id => rqBusy(id, () => autoApi('POST', `jobs/${id}/tailor`, {}));
+const rqLetter = id => rqBusy(id, () => autoApi('POST', `jobs/${id}/letter`, {}));
+const rqUpdate = (jobId, appId, body) => rqBusy(jobId, () => autoApi('PUT', 'applications/' + appId, body));
+function rqSaveLetter(jobId, appId) {
+  const t = document.querySelector(`.rq-app[data-app="${appId}"] .rq-letter-text`);
+  return rqUpdate(jobId, appId, { coverLetter: t ? t.value : '' });
+}
+async function rqPdf(jobId) {
+  const j = RQ.data.jobs.find(x => x.id === jobId), appId = j.application.id, company = j.company || 'Stelle';
+  try {
+    const cv = await autoApi('GET', `applications/${appId}/cv`);
+    const r = await fetch('api/pdf', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cv) });
+    if (!r.ok) throw new Error('PDF fehlgeschlagen (HTTP ' + r.status + ')');
+    const url = URL.createObjectURL(await r.blob()), a = document.createElement('a');
+    a.href = url; a.download = `Lebenslauf_${String(company).replace(/[^\p{L}\p{N}]+/gu, '_').slice(0, 40)}.pdf`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 15000);
+  } catch (e) { RQ.msg = { type: 'err', text: e.message }; autoRerender('review'); }
 }
 async function rqRun(fn) {
   try { await fn(); RQ.msg = null; } catch (e) { RQ.msg = { type: 'err', text: e.message }; }

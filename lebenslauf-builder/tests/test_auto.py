@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT))
 import anthropic  # noqa: E402
 
 from auto import db as dbmod  # noqa: E402
-from auto import checks, embed, gaps, filters, pipeline, providers, settings, sources  # noqa: E402
+from auto import checks, embed, gaps, tailor, filters, pipeline, providers, settings, sources  # noqa: E402
 from auto.db import Database  # noqa: E402
 from auto.keystore import Keystore, KeystoreError  # noqa: E402
 from auto.pricing import Usage, cost_usd  # noqa: E402
@@ -682,6 +682,14 @@ CV = {"personal": {"name": "Max Muster", "title": "Werkstudent IT", "email": "ma
       "projects": [], "certifications": [], "hobbies": {"text": ""}}
 
 
+TAILOR_PATCHES = [
+    {"section": "experience", "index": 0, "field": "desc", "old": "- Python-Tools", "new": "- Entwicklung von Python-Tools mit Docker", "reason": "Wortlaut der Anzeige"},
+    {"section": "summary", "index": -1, "field": "text", "old": "Fokus auf Backend", "new": "Fokus auf Backend und Kubernetes", "reason": "Anforderung"},
+    {"section": "skills", "index": 0, "field": "name", "old": "Rust", "new": "Rust, Go", "reason": "x"},
+    {"section": "experience", "index": 5, "field": "desc", "old": "a", "new": "b", "reason": "x"},
+]
+
+
 def check_reply(body: dict) -> dict:
     """Claude: Antwort je Schritt (am Schema erkennbar)."""
     return reply_for(body["output_config"]["format"]["schema"]["properties"], body["messages"][0]["content"])
@@ -689,6 +697,10 @@ def check_reply(body: dict) -> dict:
 
 def reply_for(props: dict, text: str) -> dict:
     """Antwort je Schritt (am Schema erkennbar). Bäcker-Stellen passen nicht."""
+    if "patches" in props:
+        return {"patches": TAILOR_PATCHES}
+    if "letter" in props:
+        return {"letter": "Sehr geehrte Damen und Herren,\n\nmit Python und Docker arbeite ich täglich, Jenkins kenne ich auch.\n\nMit freundlichen Grüßen"}
     if "items" in props:                                   # Gap-Check: Kubernetes ist „ähnlich“ (Docker), Rest unbekannt
         import re as _re
         out = []
@@ -1013,6 +1025,74 @@ class GapsTest(unittest.TestCase):
             gaps.answer(self.db, q2, "has", "x" * 301)
 
 
+class TailorTest(unittest.TestCase):
+    def setUp(self):
+        self.db = Database(":memory:")
+        self.keys = Keystore(Path(tempfile.mkdtemp()) / "secrets.json")
+        self.keys.update({"gemini": "AIza-test-gemini-1234"})
+        self.cfg = settings.validate({"profile": PROFILE, "relevance_threshold": 0.5,
+                                      "providers": {st: {"provider": "gemini", "model": "gemini-3.8-flash"} for st in settings.STEPS}},
+                                     settings.DEFAULTS)
+
+    def test_apply_patches(self):
+        allowed = tailor.allowed_terms(self.db, checks.cv_to_text(CV))
+        before = json.dumps(CV, sort_keys=True)
+        out, res = tailor.apply_patches(CV, TAILOR_PATCHES + [
+            {"section": "personal", "index": -1, "field": "title", "old": "Werkstudent IT", "new": "x" * 700, "reason": ""},
+            {"section": "personal", "index": -1, "field": "name", "old": "Max", "new": "Moritz", "reason": ""}, "kaputt"], allowed)
+        self.assertEqual(json.dumps(CV, sort_keys=True), before, "Master bleibt unverändert")
+        self.assertEqual([(r["applied"], r["error"]) for r in res], [
+            (True, None), (False, "nicht belegt: Kubernetes"), (False, "Text steht so nicht im Lebenslauf"),
+            (False, "Feld gibt es nicht"), (False, "zu lang"), (False, "Feld gibt es nicht")])
+        self.assertIn("- Entwicklung von Python-Tools mit Docker", out["experience"][0]["desc"])
+        gaps.upsert_skill(self.db, "Kubernetes", "has", "Kurs", "Frage")
+        _, res = tailor.apply_patches(CV, TAILOR_PATCHES[:2], tailor.allowed_terms(self.db, checks.cv_to_text(CV)))
+        self.assertEqual([r["applied"] for r in res], [True, True], "mit Beleg in der Skill-DB erlaubt")
+        self.assertIn('"index": 0', tailor.cv_sections(CV))
+        self.assertNotIn("max@example", tailor.cv_sections({"personal": {"email": "max@example.org", "title": "T"}}))
+
+    def test_tailor_letter_update(self):
+        jid = _job(self.db, "Python-Entwickler", JOB_TEXT, 0.9, status="extracted")
+        with MockGemini() as g:
+            os.environ["GEMINI_BASE_URL"] = g.url
+            try:
+                with self.assertRaises(tailor.TailorError):
+                    tailor.tailor(self.db, self.cfg, self.keys, CV, jid)        # noch nicht bewerbungsreif
+                self.db.execute("UPDATE jobs SET status = 'ready' WHERE id = ?", (jid,))
+                with self.assertRaises(tailor.TailorError):
+                    tailor.letter(self.db, self.cfg, self.keys, CV, jid)         # erst anpassen
+                with self.assertRaises(tailor.TailorError):
+                    tailor.tailor(self.db, self.cfg, self.keys, None, jid)
+                a = tailor.tailor(self.db, self.cfg, self.keys, CV, jid)
+                self.assertEqual((a["status"], [p["applied"] for p in a["patches"]]), ("draft", [True, False, False, False]))
+                self.assertIn("<stelle>", g.requests[-1]["body"]["contents"][0]["parts"][-1]["text"])
+                a = tailor.letter(self.db, self.cfg, self.keys, CV, jid)
+                self.assertTrue(a["coverLetter"].startswith("Sehr geehrte"))
+                self.assertEqual(a["letterWarnings"], ["Jenkins"], "unbelegter Begriff im Anschreiben wird markiert")
+            finally:
+                del os.environ["GEMINI_BASE_URL"]
+        cv2 = tailor.version_cv(self.db, a["id"])
+        self.assertIn("mit Docker", cv2["experience"][0]["desc"])
+        self.assertEqual(self.db.one("SELECT COUNT(*) FROM cv_versions WHERE base_id IS NULL")[0], 1)
+        self.assertEqual({c["step"] for c in self.db.all("SELECT step FROM llm_calls")}, {"tailor", "letter"})
+        a = tailor.update(self.db, a["id"], {"dropPatch": 0})
+        self.assertEqual(a["patches"][0]["error"], "von dir zurückgenommen")
+        self.assertEqual(tailor.version_cv(self.db, a["id"])["experience"][0]["desc"], CV["experience"][0]["desc"])
+        for bad in ({"dropPatch": 0}, {"dropPatch": True}, {"status": "sent"}, {"x": 1}, {}, {"coverLetter": 5}):
+            with self.subTest(bad=bad), self.assertRaises(tailor.TailorError):
+                tailor.update(self.db, a["id"], bad)
+        a = tailor.update(self.db, a["id"], {"coverLetter": "  Neuer Text  ", "status": "approved"})
+        self.assertEqual((a["coverLetter"], a["status"]), ("Neuer Text", "approved"))
+        self.assertIsNotNone(a["approvedAt"])
+        a = tailor.update(self.db, a["id"], {"coverLetter": "Geändert"})
+        self.assertEqual(a["status"], "draft", "Änderung nach Freigabe braucht neue Freigabe")
+        with self.assertRaises(LookupError):
+            tailor.update(self.db, 99, {"status": "approved"})
+        self.db.execute("UPDATE applications SET status = 'sent'")
+        with self.assertRaises(tailor.TailorError):
+            tailor.update(self.db, a["id"], {"status": "approved"})
+
+
 @unittest.skipUnless(os.environ.get("AUTO_REAL_EMBED") == "1", "echtes Modell nur mit AUTO_REAL_EMBED=1 (Download)")
 class RealEmbeddingTest(unittest.TestCase):
     def test_default_model_ranks_german_jobs(self):
@@ -1211,6 +1291,31 @@ class ServerTest(unittest.TestCase):
                                                          "custom_base_url": "http://localhost:11434/v1"})
         self.assertEqual(st, 400)
         self.assertIn("AI_ALLOW_LOCAL", d["error"])
+
+
+    def test_5_tailor_letter_approve(self):
+        jid = self.call("GET", "/api/auto/review")[1]["jobs"][0]["id"]
+        self.assertIsNone(self.call("GET", "/api/auto/review")[1]["jobs"][0]["application"])
+        self.assertEqual(self.call("POST", f"/api/auto/jobs/{jid}/letter", {})[0], 400, "erst anpassen")
+        self.assertEqual(self.call("POST", f"/api/auto/jobs/{jid}/tailor", {}, ctype="text/plain")[0], 400)
+        self.assertEqual(self.call("POST", "/api/auto/jobs/9999/tailor", {})[0], 404)
+        st, a = self.call("POST", f"/api/auto/jobs/{jid}/tailor", {})
+        self.assertEqual(st, 200, a)
+        self.assertEqual([p["applied"] for p in a["patches"]], [True, True, False, False], "Kubernetes ist seit test_4 in der Skill-DB")
+        self.assertEqual(self.claude.requests[-1]["body"]["model"], "claude-sonnet-5-5")
+        st, a = self.call("POST", f"/api/auto/jobs/{jid}/letter", {})
+        self.assertEqual((st, a["letterWarnings"]), (200, ["Jenkins"]))
+        st, cv = self.call("GET", f"/api/auto/applications/{a['id']}/cv")
+        self.assertIn("mit Docker", cv["experience"][0]["desc"])
+        self.assertNotIn("mit Docker", json.loads((self.data / "cv.json").read_text())["experience"][0]["desc"], "Master unverändert")
+        st, a = self.call("PUT", f"/api/auto/applications/{a['id']}", {"status": "approved"})
+        self.assertEqual((st, a["status"]), (200, "approved"))
+        self.assertEqual(self.call("PUT", f"/api/auto/applications/{a['id']}", {"status": "sent"})[0], 400)
+        self.assertEqual(self.call("GET", "/api/auto/applications/999/cv")[0], 404)
+        job = next(j for j in self.call("GET", "/api/auto/review")[1]["jobs"] if j["id"] == jid)
+        self.assertEqual(job["application"]["status"], "approved")
+        usage = self.call("GET", "/api/auto/usage")[1]["steps"]
+        self.assertEqual((usage["tailor"]["calls"], usage["letter"]["calls"]), (1, 1))
 
 
 if __name__ == "__main__":

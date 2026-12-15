@@ -2231,6 +2231,57 @@ def t65(b):
         assert not errs, errs; ctx.close()
 
 
+@story("US-66", "Lebenslauf pro Stelle anpassen (geprüfte Änderungen), Anschreiben, Freigabe, PDF der angepassten Version")
+def t66(b):
+    sys.path.insert(0, str(ROOT / "tests")); import test_auto as ta
+    with ta.MockBA(ta.BA_OFFERS, ta.BA_DETAILS) as ba, ta.MockGemini() as gem, \
+            server(env={"BA_BASE_URL": ba.url, "ALLOW_PRIVATE_FETCH": "1", "AUTO_EMBEDDER": "hash", "GEMINI_BASE_URL": gem.url}) as (base, data):
+        H = {"Content-Type": "application/json"}
+        full = json.loads((ROOT / "tests/fixtures/beispiel-lebenslauf.json").read_text(encoding="utf-8"))
+        full.update({k: v for k, v in ta.CV.items() if k not in ("personal", "hobbies")})
+        http("PUT", base + "/api/cv", json.dumps(full).encode(), H)
+        http("PUT", base + "/api/auto/keys", json.dumps({"gemini": "AIza-test-gemini-1234"}).encode(), H)
+        prov = {st: {"provider": "gemini", "model": "gemini-3.8-flash"} for st in ("search", "verify", "extract", "gaps", "tailor", "letter", "audit")}
+        http("PUT", base + "/api/auto/settings", json.dumps({"profile": {**ta.PROFILE, "max_age_days": 100}, "relevance_threshold": 0.1, "providers": prov}).encode(), H)
+        http("POST", base + "/api/auto/search", b"{}", H)
+        for _ in range(100):
+            if len(json.loads(http("GET", base + "/api/auto/review")[2])["jobs"]) == 2: break
+            time.sleep(0.1)
+        ctx, pg, errs = open_app(b, base)
+        pg.wait_for_function("document.getElementById('ng-auto').style.display === ''")
+        pg.click("#nb-review"); pg.wait_for_selector(".rq-job .rq-tailor")
+        job = pg.locator(".rq-job").first
+        job.locator(".rq-tailor").click(); job.locator(".rq-app").wait_for()
+        diff = job.locator(".rq-diff").all_inner_texts()
+        assert len(diff) == 1 and "- Python-Tools" in diff[0] and "- Entwicklung von Python-Tools mit Docker" in diff[0], diff
+        assert "3 Vorschläge nicht übernommen" in job.inner_text()
+        job.locator(".rq-rejected summary").click()
+        assert "nicht belegt: Kubernetes" in job.locator(".rq-rejected").inner_text()
+        master = json.loads(http("GET", base + "/api/cv")[2])
+        assert "mit Docker" not in master["experience"][0]["desc"], "Master-Lebenslauf bleibt unverändert"
+        assert "mit Docker" not in pg.evaluate("CV.experience[0].desc")
+        job.locator(".rq-drop").click(); pg.wait_for_function("document.querySelector('.rq-job .rq-app') && document.querySelector('.rq-job').innerText.includes('Keine Änderungen nötig')")
+        job = pg.locator(".rq-job").first
+        job.locator(".rq-tailor").last.click(); pg.wait_for_function("document.querySelectorAll('.rq-job')[0].querySelectorAll('.rq-diff').length === 1")
+        job.locator(".rq-letter").click(); job.locator(".rq-letter-text").wait_for()
+        assert job.locator(".rq-letter-text").input_value().startswith("Sehr geehrte") and "Nicht belegt: Jenkins" in job.locator(".rq-warn").inner_text()
+        job.locator(".rq-letter-text").fill("Sehr geehrte Damen und Herren,\n\nmit Python und Docker arbeite ich täglich.\n\nMit freundlichen Grüßen")
+        job.locator(".rq-letter-save").click(); pg.wait_for_function("!document.querySelector('.rq-job .rq-warn') && !document.querySelector('.rq-job .rq-letter-save').disabled")
+        job.locator(".rq-approve").click(); job.locator(".rq-approved").wait_for()
+        app = json.loads(http("GET", base + "/api/auto/review")[2])["jobs"][0]["application"]
+        assert app["status"] == "approved" and "täglich." in app["coverLetter"] and app["letterWarnings"] == []
+        with pg.expect_download() as dl:
+            job.locator(".rq-pdf").click()
+        path = dl.value.path(); assert dl.value.suggested_filename == "Lebenslauf_Alpha_GmbH.pdf", dl.value.suggested_filename
+        assert open(path, "rb").read(5) == b"%PDF-"
+        job.locator(".rq-unapprove").click(); job.locator(".rq-approve").wait_for()
+        for w in (390, 820, 1024, 1440):
+            pg.set_viewport_size({"width": w, "height": 900})
+            if w <= 900: pg.evaluate("setView('edit')")
+            assert no_hscroll(pg), f"horizontales Scrollen bei {w}px"
+        assert not errs, errs; ctx.close()
+
+
 # ───────── Runner ─────────
 if __name__ == "__main__":
     only = set(sys.argv[1:])

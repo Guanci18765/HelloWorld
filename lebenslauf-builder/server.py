@@ -17,6 +17,7 @@ import jobs
 from auto import gaps as auto_gaps
 from auto import keystore as auto_keys
 from auto import settings as auto_settings
+from auto import tailor as auto_tailor
 from auto.db import Database
 from auto.db import now as auto_now
 
@@ -171,6 +172,13 @@ def list_jobs(db: Database, query: str) -> dict:
     return {"items": items, "threshold": auto_settings.load(db)["relevance_threshold"]}
 
 
+def review_with_applications(db: Database) -> dict:
+    r = auto_gaps.review(db)
+    for j in r["jobs"]:
+        j["application"] = auto_tailor.application(db, j["id"])
+    return r
+
+
 def archive_job(db: Database, job_id: int, body: dict) -> dict:
     """Stelle aus Feed/Review-Queue nehmen (Verwerfen)."""
     if body.get("status") != "archived":
@@ -283,7 +291,10 @@ class Handler(BaseHTTPRequestHandler):
             from auto import checks
             return self._auto(lambda: checks.status(auto_db()))
         if path == "/api/auto/review":
-            return self._auto(lambda: auto_gaps.review(auto_db()))
+            return self._auto(lambda: review_with_applications(auto_db()))
+        m = re.fullmatch(r"/api/auto/applications/(\d{1,12})/cv", path)
+        if m:
+            return self._auto(lambda: auto_tailor.version_cv(auto_db(), int(m.group(1))))
         if path == "/api/auto/skills":
             return self._auto(lambda: {"skills": auto_gaps.list_skills(auto_db())})
         if path == "/api/auto/runs/latest":
@@ -313,7 +324,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, fn())
         except OverflowError:
             self._json(413, {"error": "Anfrage zu groß.", "code": "too_large"})
-        except (auto_settings.SettingsError, auto_keys.KeystoreError, auto_gaps.GapError) as e:
+        except (auto_settings.SettingsError, auto_keys.KeystoreError, auto_gaps.GapError, auto_tailor.TailorError) as e:
             self._json(400, {"error": str(e), "code": "invalid"})
         except LookupError:
             self._json(404, {"error": "Nicht gefunden.", "code": "not_found"})
@@ -363,6 +374,9 @@ class Handler(BaseHTTPRequestHandler):
                 b = self._auto_body(2000)
                 return auto_gaps.answer(auto_db(), int(m.group(1)), b.get("answer"), b.get("evidence", ""))
             return self._auto(ans)
+        m = re.fullmatch(r"/api/auto/applications/(\d{1,12})", route)
+        if m:
+            return self._auto(lambda: auto_tailor.update(auto_db(), int(m.group(1)), self._auto_body(10_000)))
         if route == "/api/auto/skills":
             def add():
                 b = self._auto_body(2000)
@@ -516,6 +530,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": "Ungültige Anfrage.", "code": "bad_request"})
             start_checks()
             return self._json(202, {"started": True})
+        m = re.fullmatch(r"/api/auto/jobs/(\d{1,12})/(tailor|letter)", route)
+        if m:
+            def run():
+                self._auto_body(1000)
+                db = auto_db()
+                fn = auto_tailor.tailor if m.group(2) == "tailor" else auto_tailor.letter
+                return fn(db, auto_settings.load(db), auto_keystore(), load_cv(), int(m.group(1)))
+            return self._auto(run)
         if route == "/api/import":
             return self._import()
         if route == "/api/match":
