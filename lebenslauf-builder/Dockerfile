@@ -1,4 +1,5 @@
-FROM python:3.13-slim-bookworm
+# 3.14: onnxruntime (lokale Embeddings via fastembed) hat noch keine Pakete für Python 3.15
+FROM python:3.14-slim-bookworm
 
 LABEL org.opencontainers.image.title="Lebenslauf Builder" \
       org.opencontainers.image.description="ATS-optimierter Lebenslauf-Builder mit KI-Stellenanalyse und PDF-Export" \
