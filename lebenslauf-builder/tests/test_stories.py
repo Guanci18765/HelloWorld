@@ -2435,8 +2435,13 @@ def t70(b):
         assert "Aussortiert: Anstellungsart: Vollzeit" in pg.inner_text("#af-list"), pg.inner_text("#af-list")
         q = [r["path"] for r in ba.requests if r["path"].startswith("/pc/v6/jobs?")]
         assert not any("arbeitszeit" in x for x in q), "erste Suche ohne Anstellungsart"
+        runs_before = json.loads(http("GET", base + "/api/auto/runs/latest")[2])["run"]["id"]
         pg.select_option("#af-filter", "active"); pg.click("#af-search")
-        pg.wait_for_function("document.getElementById('af-run').innerText.includes('relevant')", timeout=20000)
+        for _ in range(200):                                    # auf das Ende des zweiten Suchlaufs warten (nicht den alten Text)
+            r = json.loads(http("GET", base + "/api/auto/runs/latest")[2])["run"]
+            if r["id"] != runs_before and r["status"] != "running": break
+            time.sleep(0.1)
+        pg.wait_for_function("(() => { const b = document.getElementById('af-search'); return b && !b.disabled && document.getElementById('af-list'); })()", timeout=20000)
         q = [r["path"] for r in ba.requests if r["path"].startswith("/pc/v6/jobs?")]
         assert any("was=Werkstudent" in x for x in q) and any("arbeitszeit=tz" in x for x in q), q
         assert "Werkstudent Python" in pg.inner_text("#af-list") and "Python-Entwickler" not in pg.inner_text("#af-list")
