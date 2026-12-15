@@ -793,6 +793,9 @@ body .mobile-bar button.on i { background: var(--accent-bg); }
         <button class="nav-btn" onclick="nav('tracker')" id="nb-tracker">
           <i class="ti ti-layout-kanban ni"></i><span class="nlabel">Tracker</span>
         </button>
+        <button class="nav-btn" onclick="nav('mail')" id="nb-mail">
+          <i class="ti ti-mail ni"></i><span class="nlabel">E-Mail-Versand</span>
+        </button>
         <button class="nav-btn" onclick="nav('autoset')" id="nb-autoset">
           <i class="ti ti-adjustments ni"></i><span class="nlabel">Suche & Automatik</span>
         </button>
@@ -1043,6 +1046,7 @@ const NAV_META = {
   job:            { title:'Stellenanzeige',       sub:'Link analysieren, ATS-Passung zur Stelle prüfen' },
   ai:             { title:'KI & Import',          sub:'Eigener API-Key und Import alter Lebensläufe (PDF)' },
   feed:           { title:'Job-Feed',             sub:'Gefundene Stellen nach Relevanz, mit 👍/👎 lernt die Suche' },
+  mail:           { title:'E-Mail-Versand',       sub:'Postfach, Wochenlimit und Auto-Versand' },
   tracker:        { title:'Tracker',              sub:'Stand deiner versendeten Bewerbungen' },
   review:         { title:'Review-Queue',         sub:'Bewerbungsreife Stellen, Lücken und Fragen zu deinen Skills' },
   autoset:        { title:'Suche & Automatik',    sub:'Wunschprofil, Filter und Quellen für die automatische Suche' },
@@ -1057,7 +1061,8 @@ function nav(key) {
   currentNav = key;
   editingEntry = null; editSkill = -1; editLang = -1;
   if (key === 'review') RQ.data = null;
-  if (key === 'tracker') TR.data = null;                  // Automatik-Ansichten beim Öffnen frisch laden
+  if (key === 'tracker') TR.data = null;
+  if (key === 'mail') AUTO.mailMsg = null;                  // Automatik-Ansichten beim Öffnen frisch laden
   if (key === 'feed' && !AUTO.busy) AUTO.jobs = null;
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
   const nb = document.getElementById('nb-'+key);
@@ -1091,6 +1096,7 @@ function renderEditor() {
     autoset:        renderAutoSettingsEditor,
     review:         renderReviewEditor,
     tracker:        renderTrackerEditor,
+    mail:           renderMailEditor,
   };
   el.innerHTML = spellBoxHtml() + (map[currentNav] || (() => '<p style="color:var(--text3);padding:20px">In Kürze verfügbar.</p>'))();
 }
@@ -3242,7 +3248,9 @@ function runText(r) {
   const when = new Date(r.finishedAt || r.startedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
   if (r.status === 'failed') return `Letzte Suche (${when}) fehlgeschlagen: ${r.error || 'unbekannter Fehler'}`;
   const c = r.counts || {};
-  return `Letzte Suche ${when}: ${c.found || 0} gefunden, ${c.new || 0} neu, ${c.duplicates || 0} doppelt, ${c.filtered || 0} aussortiert, ${c.relevant || 0} relevant.`;
+  const errs = String(r.error || '').split('\n').filter(Boolean);
+  return `Letzte Suche ${when}: ${c.found || 0} gefunden, ${c.new || 0} neu, ${c.duplicates || 0} doppelt, ${c.filtered || 0} aussortiert, ${c.relevant || 0} relevant.`
+    + (errs.length ? ` Probleme (${errs.length}): ${errs.slice(0, 3).join(' · ')}${errs.length > 3 ? ' …' : ''}` : '');
 }
 function renderFeedEditor() {
   if (AUTO.jobs === null) { feedLoad(); return '<p class="jb-sub">Lade …</p>'; }
@@ -3255,7 +3263,7 @@ function renderFeedEditor() {
       <select class="fselect" id="af-filter" onchange="AUTO.filter=this.value;AUTO.jobs=null;renderEditor()">
         ${[['active', 'Aktuell'], ['ready', 'Bewerbungsreif'], ['rejected', 'Von der KI verworfen'], ['new', 'Ohne Bewertung'], ['filtered', 'Aussortiert'], ['all', 'Alle']].map(([v, l]) => `<option value="${v}" ${AUTO.filter === v ? 'selected' : ''}>${l}</option>`).join('')}
       </select></div>
-    <div class="msg ${AUTO.run && AUTO.run.status === 'failed' ? 'err' : 'info'}" id="af-run">${esc(runText(AUTO.run))}</div>
+    <div class="msg ${AUTO.run && (AUTO.run.status === 'failed' || AUTO.run.error) ? 'err' : 'info'}" id="af-run">${esc(runText(AUTO.run))}</div>
     ${ct ? `<div class="msg ${ct.type}" id="af-checks">${esc(ct.text)}</div>` : ''}
     ${noProfile ? `<div class="msg info">Lege zuerst unter <a href="#" onclick="nav('autoset');return false">Suche & Automatik</a> dein Wunschprofil und Suchbegriffe fest.</div>` : ''}
     ${AUTO.msg ? `<div class="msg ${AUTO.msg.type}" id="af-msg">${esc(AUTO.msg.text)}</div>` : ''}`;
@@ -3292,8 +3300,8 @@ async function feedVote(id, vote) {
 const splitList = v => String(v || '').split(/[\n,;]/).map(x => x.trim()).filter(Boolean);
 function renderAutoSettingsEditor() {
   if (!AUTO.settings) {
-    autoApi('GET', 'settings').then(d => { AUTO.settings = d.settings; AUTO.keys = d.keys || {}; autoRerender('autoset'); })
-      .catch(e => { AUTO.msg = { type: 'err', text: e.message }; autoRerender('autoset'); });
+    autoApi('GET', 'settings').then(d => { AUTO.settings = d.settings; AUTO.keys = d.keys || {}; autoRerender('autoset'); autoRerender('mail'); })
+      .catch(e => { AUTO.msg = { type: 'err', text: e.message }; autoRerender('autoset'); autoRerender('mail'); });
     return AUTO.msg ? `<div class="msg err">${esc(AUTO.msg.text)}</div>` : '<p class="jb-sub">Lade …</p>';
   }
   const s = AUTO.settings, p = s.profile;
@@ -3302,6 +3310,7 @@ function renderAutoSettingsEditor() {
     <div class="fgroup"><div class="flabel"><span>Wunschprofil</span><span class="fhint">in eigenen Worten, Basis für die Relevanz</span></div>
       <textarea class="ftextarea" id="as-text" rows="4" placeholder="z. B. Werkstudent oder Junior in Softwareentwicklung, Python, Docker, gerne DevOps …">${esc(p.text)}</textarea></div>
     <div class="fgroup"><div class="flabel"><span>Suchbegriffe</span><span class="fhint">je Zeile oder mit Komma</span></div>
+      <div class="jb-sub" style="margin-bottom:4px">Jeder Begriff ist eine eigene Suche bei der Bundesagentur (höchstens 20). Kurze Begriffe wie „DevOps“, „Python“ oder „Werkstudent Informatik“ finden mehr als lange Kombinationen; was passt, entscheidet danach dein Wunschprofil.</div>
       <textarea class="ftextarea" id="as-keywords" rows="2" placeholder="Python, Werkstudent IT">${esc(p.keywords.join(', '))}</textarea></div>
     <div class="fgroup"><div class="flabel"><span>Orte</span><span class="fhint">leer = ganz Deutschland</span></div>
       <input class="finput" id="as-locations" value="${esc(p.locations.join(', '))}" placeholder="Hamburg"></div>
@@ -3320,25 +3329,16 @@ function renderAutoSettingsEditor() {
     <div class="fgroup"><div class="flabel"><span>Quellen</span></div>
       <label class="jb-sub" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="as-ba" ${s.sources.ba ? 'checked' : ''}> Jobbörse der Bundesagentur für Arbeit</label>
       <div class="flabel" style="margin-top:8px"><span>RSS-Feeds</span><span class="fhint">je Zeile eine Adresse</span></div>
+      <div class="jb-sub" style="margin-bottom:4px">Nur echte RSS-/Atom-Feeds. Normale Seiten von LinkedIn, StepStone, Indeed oder Google gehen nicht.</div>
       <textarea class="ftextarea" id="as-rss" rows="2" spellcheck="false" placeholder="https://…">${esc(s.sources.rss.join('\n'))}</textarea></div>
     <div class="fgroup"><div class="flabel"><span>Relevanz-Schwelle</span><span class="fhint">ab hier gilt eine Stelle als relevant</span></div>
       <input class="finput" id="as-threshold" type="number" min="0" max="100" step="1" value="${Math.round(s.relevance_threshold * 100)}"></div>
     <div class="fgroup"><div class="flabel"><span>KI-Anbieter</span><span class="fhint">für Prüfung, Anforderungen und Gap-Check</span></div>
-      <select class="fselect" id="as-provider" onchange="autoProviderChanged()">${AUTO_PROVIDERS.map(([v, l]) => opt(v, l, s.providers.verify.provider)).join('')}</select>
-      <div id="as-prov">${autoProviderFields(s.providers.verify.provider)}</div></div>
+      ${AI.key ? `<label class="jb-sub" style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><input type="checkbox" id="as-sameai" ${autoSameAi() ? 'checked' : ''} onchange="autoSameAiChanged()"> Gleiche KI wie unter „KI &amp; Import“ (${esc((AI_PROVIDERS[AI.provider] || {}).label || AI.provider)}, Key ${esc(maskKey(AI.key))})</label>` : ''}
+      <div id="as-own" style="${autoSameAi() ? 'display:none' : ''}"><select class="fselect" id="as-provider" onchange="autoProviderChanged()">${AUTO_PROVIDERS.map(([v, l]) => opt(v, l, s.providers.verify.provider)).join('')}</select>
+      <div id="as-prov">${autoProviderFields(s.providers.verify.provider)}</div></div></div>
     <div class="fgroup"><div class="flabel"><span>Embedding-Modell</span><span class="fhint">läuft lokal, einmaliger Download</span></div>
       <select class="fselect" id="as-model">${opt('jinaai/jina-embeddings-v2-base-de', 'Deutsch/Englisch (0,6 GB, empfohlen)', s.embedding_model)}${opt('sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2', 'Klein und schnell (0,2 GB)', s.embedding_model)}${opt('intfloat/multilingual-e5-large', 'Genauer (2,2 GB)', s.embedding_model)}</select></div>
-    <div class="fgroup" id="as-mail"><div class="flabel"><span>E-Mail-Versand</span><span class="fhint">über dein eigenes Postfach (SMTP)</span></div>
-      <input class="finput" id="as-smtp-host" spellcheck="false" value="${esc(s.smtp.host)}" placeholder="SMTP-Server, z. B. smtp.gmx.net">
-      <input class="finput" id="as-smtp-port" type="number" min="1" max="65535" value="${s.smtp.port}" style="margin-top:6px" title="587 = STARTTLS, 465 = SSL">
-      <input class="finput" id="as-smtp-user" spellcheck="false" autocomplete="off" value="${esc(s.smtp.user)}" placeholder="Benutzer (meist deine E-Mail-Adresse)" style="margin-top:6px">
-      <input class="finput" id="as-smtp-pass" type="password" autocomplete="new-password" placeholder="${AUTO.keys.smtp_password ? 'Passwort gespeichert, leer lassen = behalten' : 'Passwort bzw. App-Passwort'}" style="margin-top:6px">
-      <input class="finput" id="as-smtp-from" spellcheck="false" value="${esc(s.smtp.from)}" placeholder="Absender, z. B. vorname.nachname@gmx.de" style="margin-top:6px">
-      <label class="jb-sub" style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" id="as-smtp-tls" ${s.smtp.starttls ? 'checked' : ''}> STARTTLS (Port 587; Port 465 nutzt immer SSL)</label>
-      <div class="flabel" style="margin-top:8px"><span>Wochenlimit</span><span class="fhint">höchstens so viele E-Mails in 7 Tagen</span></div>
-      <input class="finput" id="as-weekly" type="number" min="0" max="200" value="${s.weekly_limit}">
-      <label class="jb-sub" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="as-autosend" ${s.auto_send ? 'checked' : ''}> Auto-Versand: freigegebene Bewerbungen mit Empfänger sofort senden</label>
-      <div class="jb-sub" style="margin-top:4px">Standard ist aus: dann geht nur etwas raus, wenn du in der Review-Queue auf „Per E-Mail senden“ klickst.</div></div>
     <button class="save-btn" id="as-save" onclick="autoSaveSettings()" ${AUTO.saving ? 'disabled' : ''}>${AUTO.saving ? 'Speichere …' : 'Speichern'}</button>
     ${AUTO.msg ? `<div class="msg ${AUTO.msg.type}" id="as-msg">${esc(AUTO.msg.text)}</div>` : '<div id="as-msg"></div>'}`;
 }
@@ -3358,6 +3358,13 @@ function autoProviderFields(prov) {
   else h += `<label class="jb-sub" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="as-batch" ${s.use_batch ? 'checked' : ''}> Batch API nutzen (50 % günstiger, Ergebnis nach Minuten bis Stunden)</label>`;
   return h;
 }
+const SAME_AI_KEY = 'lb-auto-same-ai';
+function autoSameAi() { try { return !!AI.key && localStorage.getItem(SAME_AI_KEY) === '1'; } catch (e) { return false; } }
+function autoSameAiChanged() {
+  const on = document.getElementById('as-sameai').checked;
+  try { localStorage.setItem(SAME_AI_KEY, on ? '1' : '0'); } catch (e) {}
+  document.getElementById('as-own').style.display = on ? 'none' : '';
+}
 function autoProviderChanged() { document.getElementById('as-prov').innerHTML = autoProviderFields(document.getElementById('as-provider').value); }
 async function autoSaveSettings() {
   const v = id => document.getElementById(id).value;
@@ -3368,27 +3375,58 @@ async function autoSaveSettings() {
       offer_types: v('as-offer').split(',').map(Number), max_age_days: num('as-age', 14) },
     sources: { ba: document.getElementById('as-ba').checked, rss: splitList(v('as-rss').replace(/,/g, '\n')) },
     relevance_threshold: Math.min(100, Math.max(0, num('as-threshold', 55))) / 100, embedding_model: v('as-model'),
-    smtp: { host: v('as-smtp-host').trim(), port: num('as-smtp-port', 587), user: v('as-smtp-user').trim(), from: v('as-smtp-from').trim(),
-      starttls: document.getElementById('as-smtp-tls').checked },
-    weekly_limit: num('as-weekly', 10), auto_send: document.getElementById('as-autosend').checked,
   };
-  const smtpPass = v('as-smtp-pass');
-  const prov = v('as-provider'), key = v('as-key').trim();
-  if (prov === 'anthropic') { patch.providers = SH.autoClaude; patch.use_batch = document.getElementById('as-batch').checked; }
+  const same = autoSameAi(), prov = same ? AI.provider : v('as-provider'), key = same ? AI.key : v('as-key').trim();
+  if (prov === 'anthropic') { patch.providers = SH.autoClaude; if (!same) patch.use_batch = document.getElementById('as-batch').checked; }
   else {
-    const m = v('as-aimodel').trim();
+    const m = same ? (AI.model || (AI_PROVIDERS[prov] || {}).model || '') : v('as-aimodel').trim();
     patch.providers = Object.fromEntries(Object.keys(SH.autoClaude).map(st => [st, { provider: prov, model: m }]));
-    if (prov === 'custom') patch.custom_base_url = v('as-baseurl').trim();
+    if (prov === 'custom') patch.custom_base_url = same ? AI.baseUrl : v('as-baseurl').trim();
   }
   const btn = document.getElementById('as-save'), msg = document.getElementById('as-msg');
   AUTO.saving = true; AUTO.msg = null; btn.disabled = true; btn.textContent = 'Speichere …'; msg.className = ''; msg.textContent = '';
   try {
-    if (key || smtpPass) AUTO.keys = (await autoApi('PUT', 'keys', { ...(key ? { [prov]: key } : {}), ...(smtpPass ? { smtp_password: smtpPass } : {}) })).keys;
+    if (key) AUTO.keys = (await autoApi('PUT', 'keys', { [prov]: key })).keys;
     AUTO.settings = (await autoApi('PUT', 'settings', patch)).settings; AUTO.msg = { type: 'ok', text: 'Gespeichert.' }; AUTO.jobs = null;
     AUTO.saving = false; autoRerender('autoset');
   } catch (e) {                          // Eingaben bleiben stehen, nur Knopf und Meldung ändern sich
     AUTO.saving = false;
     if (currentNav !== 'autoset') { AUTO.msg = { type: 'err', text: e.message }; return; }
+    btn.disabled = false; btn.textContent = 'Speichern'; msg.className = 'msg err'; msg.textContent = e.message;
+  }
+}
+
+// ── E-Mail-Versand (Etappe 6) ──
+function renderMailEditor() {
+  if (!AUTO.settings) return renderAutoSettingsEditor();          // lädt Einstellungen, dann neu zeichnen
+  const s = AUTO.settings;
+  return `
+    <div class="fgroup" id="as-mail"><div class="flabel"><span>Postfach</span><span class="fhint">dein eigenes Konto (SMTP)</span></div>
+      <input class="finput" id="as-smtp-host" spellcheck="false" value="${esc(s.smtp.host)}" placeholder="SMTP-Server, z. B. smtp.gmx.net">
+      <input class="finput" id="as-smtp-port" type="number" min="1" max="65535" value="${s.smtp.port}" style="margin-top:6px" title="587 = STARTTLS, 465 = SSL">
+      <input class="finput" id="as-smtp-user" spellcheck="false" autocomplete="off" value="${esc(s.smtp.user)}" placeholder="Benutzer (meist deine E-Mail-Adresse)" style="margin-top:6px">
+      <input class="finput" id="as-smtp-pass" type="password" autocomplete="new-password" placeholder="${AUTO.keys.smtp_password ? 'Passwort gespeichert, leer lassen = behalten' : 'Passwort bzw. App-Passwort'}" style="margin-top:6px">
+      <input class="finput" id="as-smtp-from" spellcheck="false" value="${esc(s.smtp.from)}" placeholder="Absender, z. B. vorname.nachname@gmx.de" style="margin-top:6px">
+      <label class="jb-sub" style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" id="as-smtp-tls" ${s.smtp.starttls ? 'checked' : ''}> STARTTLS (Port 587; Port 465 nutzt immer SSL)</label>
+      <div class="flabel" style="margin-top:8px"><span>Wochenlimit</span><span class="fhint">höchstens so viele E-Mails in 7 Tagen</span></div>
+      <input class="finput" id="as-weekly" type="number" min="0" max="200" value="${s.weekly_limit}">
+      <label class="jb-sub" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="as-autosend" ${s.auto_send ? 'checked' : ''}> Auto-Versand: freigegebene Bewerbungen mit Empfänger sofort senden</label>
+      <div class="jb-sub" style="margin-top:4px">Standard ist aus: dann geht nur etwas raus, wenn du in der Review-Queue auf „Per E-Mail senden“ klickst.</div></div>
+    <button class="save-btn" id="mail-save" onclick="mailSave()">Speichern</button>
+    ${AUTO.mailMsg ? `<div class="msg ${AUTO.mailMsg.type}" id="mail-msg">${esc(AUTO.mailMsg.text)}</div>` : '<div id="mail-msg"></div>'}`;
+}
+async function mailSave() {
+  const v = id => document.getElementById(id).value;
+  const num = (id, d) => { const x = v(id).trim(); return x === '' ? d : Math.round(+x); };
+  const patch = { smtp: { host: v('as-smtp-host').trim(), port: num('as-smtp-port', 587), user: v('as-smtp-user').trim(), from: v('as-smtp-from').trim(),
+      starttls: document.getElementById('as-smtp-tls').checked }, weekly_limit: num('as-weekly', 10), auto_send: document.getElementById('as-autosend').checked };
+  const pass = v('as-smtp-pass'), btn = document.getElementById('mail-save'), msg = document.getElementById('mail-msg');
+  btn.disabled = true; btn.textContent = 'Speichere …'; msg.className = ''; msg.textContent = '';
+  try {
+    if (pass) AUTO.keys = (await autoApi('PUT', 'keys', { smtp_password: pass })).keys;
+    AUTO.settings = (await autoApi('PUT', 'settings', patch)).settings; AUTO.mailMsg = { type: 'ok', text: 'Gespeichert.' }; TR.data = null;
+    autoRerender('mail');
+  } catch (e) {                          // Eingaben bleiben stehen
     btn.disabled = false; btn.textContent = 'Speichern'; msg.className = 'msg err'; msg.textContent = e.message;
   }
 }

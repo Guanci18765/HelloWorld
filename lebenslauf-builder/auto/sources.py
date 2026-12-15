@@ -81,17 +81,29 @@ def ba_queries(profile: dict) -> list[dict]:
 
 
 def ba_parse_offer(o: dict) -> RawJob | None:
-    ref = _s(o.get("refnr") or o.get("referenznummer"), 100)
-    title = _s(o.get("titel") or o.get("stellenangebotsTitel") or o.get("beruf"))
+    """Neues Format (`ergebnisliste`, seit Ende 2026) und älteres Format (`stellenangebote`)."""
+    ref = _s(o.get("referenznummer") or o.get("refnr"), 100)
+    title = _s(o.get("stellenangebotsTitel") or o.get("titel") or o.get("hauptberuf") or o.get("beruf"))
     if not ref or not title:
         return None
-    ort = o.get("arbeitsort") if isinstance(o.get("arbeitsort"), dict) else {}
+    locs = o.get("stellenlokationen")
+    ort = locs[0].get("adresse") if isinstance(locs, list) and locs and isinstance(locs[0], dict) else o.get("arbeitsort")
+    ort = ort if isinstance(ort, dict) else {}
     loc = ", ".join(x for x in (_s(ort.get("plz"), 10), _s(ort.get("ort"), 100)) if x)
-    posted = _s(o.get("aktuelleVeroeffentlichungsdatum") or o.get("veroeffentlichungsdatum"), 10) or None
-    ext = _s(o.get("externeUrl"), 500)
-    return RawJob(source="ba", external_id=ref, url=f"https://www.arbeitsagentur.de/jobsuche/jobdetail/{quote(ref, safe='')}",
-                  title=title, company=_s(o.get("arbeitgeber"), 200), location=loc, posted_at=posted,
-                  raw={"externeUrl": ext} if ext.startswith(("http://", "https://")) else {})
+    zr = o.get("veroeffentlichungszeitraum") if isinstance(o.get("veroeffentlichungszeitraum"), dict) else {}
+    posted = _s(zr.get("von") or o.get("aktuelleVeroeffentlichungsdatum") or o.get("veroeffentlichungsdatum")
+                or o.get("datumErsteVeroeffentlichung"), 10) or None
+    ext = _s(o.get("externeURL") or o.get("externeUrl"), 500)
+    job = RawJob(source="ba", external_id=ref, url=f"https://www.arbeitsagentur.de/jobsuche/jobdetail/{quote(ref, safe='')}",
+                 title=title, company=_s(o.get("firma") or o.get("arbeitgeber"), 200), location=loc, posted_at=posted,
+                 raw={"externeUrl": ext} if ext.startswith(("http://", "https://")) else {})
+    if o.get("homeofficemoeglich") is True:
+        job.remote = True
+    if o.get("verguetungsangabe") == "JAHRESGEHALT":
+        lo, hi = o.get("gehaltsspanneVon"), o.get("gehaltsspanneBis")
+        job.salary_min = int(lo) if isinstance(lo, (int, float)) and not isinstance(lo, bool) and lo > 0 else None
+        job.salary_max = int(hi) if isinstance(hi, (int, float)) and not isinstance(hi, bool) and hi > 0 else None
+    return job
 
 
 def ba_search(profile: dict) -> tuple[list[RawJob], list[str]]:
@@ -104,7 +116,8 @@ def ba_search(profile: dict) -> tuple[list[RawJob], list[str]]:
         except SourceError as e:
             errors.append(str(e))
             continue
-        for o in data.get("stellenangebote") or []:
+        offers = data.get("ergebnisliste") or data.get("stellenangebote") or []
+        for o in offers if isinstance(offers, list) else []:
             job = ba_parse_offer(o) if isinstance(o, dict) else None
             if job and job.external_id not in found:
                 found[job.external_id] = job
@@ -144,10 +157,12 @@ def _date(v: str) -> str | None:
 def rss_parse(xml: bytes, feed_url: str) -> list[RawJob]:
     if b"<!ENTITY" in xml[:5000]:
         raise SourceError("RSS: Entitäten sind nicht erlaubt.")
+    if re.match(rb"\s*(<!doctype html|<html)", xml[:500], re.I):
+        raise SourceError("das ist eine Webseite, kein RSS-Feed.")
     try:
         root = ET.fromstring(xml)
     except ET.ParseError:
-        raise SourceError(f"RSS: kein gültiges XML ({feed_url[:80]}).") from None
+        raise SourceError("kein gültiger RSS-Feed.") from None
     out: list[RawJob] = []
     items = root.iter("item") if root.tag != f"{_ATOM}feed" else root.iter(f"{_ATOM}entry")
     for it in itertools.islice(items, MAX_RSS_ITEMS):

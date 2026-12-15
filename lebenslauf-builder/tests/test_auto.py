@@ -175,7 +175,7 @@ class MockBA:
             def do_GET(self):
                 outer.requests.append({"path": self.path, "key": self.headers.get("X-API-Key")})
                 if self.path.startswith("/pc/v6/jobs?"):
-                    obj, code = {"stellenangebote": outer.offers, "maxErgebnisse": str(len(outer.offers))}, 200
+                    obj, code = {"ergebnisliste": outer.offers, "maxErgebnisse": len(outer.offers), "page": 1}, 200
                 elif self.path.startswith("/pc/v4/jobdetails/"):
                     from urllib.parse import unquote
                     ref = base64.b64decode(unquote(self.path.rsplit("/", 1)[1])).decode()
@@ -203,17 +203,19 @@ class MockBA:
 
 
 TODAY = "2026-12-15"
-BA_OFFERS = [
-    {"refnr": "10001-1", "titel": "Python-Entwickler (m/w/d)", "arbeitgeber": "Alpha GmbH",
-     "arbeitsort": {"plz": "20095", "ort": "Hamburg"}, "aktuelleVeroeffentlichungsdatum": "2026-12-10"},
-    {"refnr": "10001-2", "titel": "Werkstudent IT-Support (m/w/d)", "arbeitgeber": "Beta AG",
-     "arbeitsort": {"ort": "Hamburg"}, "aktuelleVeroeffentlichungsdatum": "2026-12-12", "externeUrl": "https://beta.example/jobs/2"},
-    {"refnr": "10001-3", "titel": "Bäcker (m/w/d)", "arbeitgeber": "Brot KG", "arbeitsort": {"ort": "Hamburg"},
-     "aktuelleVeroeffentlichungsdatum": "2026-12-11"},
-    {"refnr": "10001-4", "titel": "Senior Java Architekt", "arbeitgeber": "Gamma", "arbeitsort": {"ort": "Hamburg"},
-     "aktuelleVeroeffentlichungsdatum": "2026-10-01"},                       # zu alt
-    {"refnr": "10001-1", "titel": "Python-Entwickler (m/w/d)", "arbeitgeber": "Alpha GmbH"},   # doppelt in der Liste
-    {"titel": "ohne Referenznummer"},
+BA_OFFERS = [                                                              # Format von /pc/v6/jobs seit Ende 2026 („ergebnisliste“)
+    {"referenznummer": "10001-1", "stellenangebotsTitel": "Python-Entwickler (m/w/d)", "firma": "Alpha GmbH",
+     "stellenlokationen": [{"adresse": {"plz": "20095", "ort": "Hamburg", "land": "DEUTSCHLAND"}}],
+     "veroeffentlichungszeitraum": {"von": "2026-12-10"}, "datumErsteVeroeffentlichung": "2026-12-01"},
+    {"referenznummer": "10001-2", "stellenangebotsTitel": "Werkstudent IT-Support (m/w/d)", "firma": "Beta AG",
+     "stellenlokationen": [{"adresse": {"ort": "Hamburg"}}], "veroeffentlichungszeitraum": {"von": "2026-12-12"},
+     "externeURL": "https://beta.example/jobs/2"},
+    {"referenznummer": "10001-3", "stellenangebotsTitel": "Bäcker (m/w/d)", "firma": "Brot KG",
+     "stellenlokationen": [{"adresse": {"ort": "Hamburg"}}], "veroeffentlichungszeitraum": {"von": "2026-12-11"}},
+    {"referenznummer": "10001-4", "stellenangebotsTitel": "Senior Java Architekt", "firma": "Gamma",
+     "stellenlokationen": [{"adresse": {"ort": "Hamburg"}}], "veroeffentlichungszeitraum": {"von": "2026-10-01"}},   # zu alt
+    {"referenznummer": "10001-1", "stellenangebotsTitel": "Python-Entwickler (m/w/d)", "firma": "Alpha GmbH"},   # doppelt in der Liste
+    {"stellenangebotsTitel": "ohne Referenznummer"},
 ]
 BA_DETAILS = {
     "10001-1": {"stellenangebotsBeschreibung": "<p>Wir suchen Python, Docker und Kubernetes. Gehalt 55.000 € bis 65.000 €.</p>"},
@@ -519,6 +521,34 @@ class SourcesTest(unittest.TestCase):
             finally:
                 del os.environ["BA_BASE_URL"], os.environ["ALLOW_PRIVATE_FETCH"]
 
+    def test_ba_parse_formats(self):
+        new = sources.ba_parse_offer({            # gekürzt aus einer echten Antwort (15.12.2026)
+            "stellenangebotsTitel": "Python-Entwickler (w/m/d) - Hybrid", "verguetungsangabe": "JAHRESGEHALT",
+            "gehaltsspanneVon": 60000.0, "gehaltsspanneBis": 80000.0,
+            "stellenlokationen": [{"adresse": {"strasse": "Kleine Reichenstraße 5", "plz": "20457", "ort": "Hamburg"}}],
+            "homeofficemoeglich": True, "veroeffentlichungszeitraum": {"von": "2026-12-06"},
+            "datumErsteVeroeffentlichung": "2026-12-06", "externeURL": "https://germantechjobs.de/jobs/x",
+            "hauptberuf": "Softwareentwickler/in", "firma": "Vertec AG", "referenznummer": "17338-c2de5ff0cd55000215-S"})
+        self.assertEqual((new.external_id, new.title, new.company, new.location, new.posted_at, new.remote,
+                          new.salary_min, new.salary_max, new.raw),
+                         ("17338-c2de5ff0cd55000215-S", "Python-Entwickler (w/m/d) - Hybrid", "Vertec AG", "20457, Hamburg",
+                          "2026-12-06", True, 60000, 80000, {"externeUrl": "https://germantechjobs.de/jobs/x"}))
+        old = sources.ba_parse_offer({"refnr": "10001-1", "titel": "Python-Entwickler", "arbeitgeber": "Alpha GmbH",
+                                      "arbeitsort": {"plz": "20095", "ort": "Hamburg"}, "aktuelleVeroeffentlichungsdatum": "2026-12-10",
+                                      "externeUrl": "https://a.example/1"})
+        self.assertEqual((old.external_id, old.company, old.location, old.posted_at, old.remote, old.salary_min),
+                         ("10001-1", "Alpha GmbH", "20095, Hamburg", "2026-12-10", None, None))
+        self.assertIsNone(sources.ba_parse_offer({"stellenangebotsTitel": "x"}))
+        self.assertIsNone(sources.ba_parse_offer({"referenznummer": "1", "stellenlokationen": "kaputt"}))
+        with self.assertRaisesRegex(sources.SourceError, "Webseite"):
+            sources.rss_parse(b"<!DOCTYPE html><html><body>Jobs</body></html>", "https://www.stepstone.de/jobs")
+        if os.environ.get("BA_LIVE") == "1":                                  # echte API (Netz): python tests/test_auto.py mit BA_LIVE=1
+            found, errors = sources.ba_search({**PROFILE, "keywords": ["Python"], "max_age_days": 30})
+            self.assertEqual(errors, [])
+            self.assertGreater(len(found), 0, "Bundesagentur liefert keine Stellen: Antwortformat prüfen")
+            j = sources.ba_enrich(found[0])
+            self.assertGreater(len(j.text), 100)
+
     def test_rss_and_atom(self):
         rss = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>Jobs</title>
             <item><title>DevOps Engineer</title><link>https://jobs.example/a?utm_source=x</link>
@@ -633,7 +663,7 @@ class PipelineTest(unittest.TestCase):
                 self.assertEqual((r2["new"], r2["duplicates"]), (0, 4), "zweiter Lauf: alles bekannt")
                 self.assertEqual(len(ba.requests) - n, 1, "keine erneuten Detailabrufe")
                 ba.details = {}
-                ba.offers = [{"refnr": "10001-9", "titel": "Python Dev", "arbeitgeber": "Delta", "aktuelleVeroeffentlichungsdatum": "2026-12-14"}]
+                ba.offers = [{"referenznummer": "10001-9", "stellenangebotsTitel": "Python Dev", "firma": "Delta", "veroeffentlichungszeitraum": {"von": "2026-12-14"}}]
                 r3 = pipeline.run_search(db, cfg, emb, today=date(2026, 12, 15))
                 self.assertEqual((r3["enrichFailed"], r3["new"]), (1, 0))
                 self.assertIsNone(db.one("SELECT 1 FROM jobs WHERE external_id='10001-9'"), "beim nächsten Lauf erneut versuchen")
