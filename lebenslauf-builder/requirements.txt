@@ -3,3 +3,5 @@ playwright==1.65.3
 pypdf==7.3.0
 # Automatisierung (Jobsuche/Bewerbungen): offizielles Claude-SDK
 anthropic==2.21.0
+# Lokale Embeddings für die Relevanz (Modell wird beim ersten Suchlauf nach DATA_DIR/models geladen)
+fastembed==0.10.0

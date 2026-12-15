@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT))
 import anthropic  # noqa: E402
 
 from auto import db as dbmod  # noqa: E402
-from auto import providers, settings  # noqa: E402
+from auto import embed, filters, pipeline, providers, settings, sources  # noqa: E402
 from auto.db import Database  # noqa: E402
 from auto.keystore import Keystore, KeystoreError  # noqa: E402
 from auto.pricing import Usage, cost_usd  # noqa: E402
@@ -155,6 +155,70 @@ class MockOpenAI:
     def __exit__(self, *a):
         self.httpd.shutdown()
         self.httpd.server_close()
+
+
+class MockBA:
+    """Bundesagentur-Jobsuche: /pc/v6/jobs (Liste) und /pc/v4/jobdetails/{base64(refnr)} (Text)."""
+
+    def __init__(self, offers: list[dict], details: dict[str, dict]):
+        outer = self
+        self.offers, self.details, self.requests = offers, details, []
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                outer.requests.append({"path": self.path, "key": self.headers.get("X-API-Key")})
+                if self.path.startswith("/pc/v6/jobs?"):
+                    obj, code = {"stellenangebote": outer.offers, "maxErgebnisse": str(len(outer.offers))}, 200
+                elif self.path.startswith("/pc/v4/jobdetails/"):
+                    import base64
+                    from urllib.parse import unquote
+                    ref = base64.b64decode(unquote(self.path.rsplit("/", 1)[1])).decode()
+                    obj = outer.details.get(ref)
+                    code = 200 if obj is not None else 404
+                else:
+                    obj, code = {}, 404
+                b = json.dumps(obj or {}).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+
+    def __enter__(self):
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *a):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+TODAY = "2026-12-15"
+BA_OFFERS = [
+    {"refnr": "10001-1", "titel": "Python-Entwickler (m/w/d)", "arbeitgeber": "Alpha GmbH",
+     "arbeitsort": {"plz": "20095", "ort": "Hamburg"}, "aktuelleVeroeffentlichungsdatum": "2026-12-10"},
+    {"refnr": "10001-2", "titel": "Werkstudent IT-Support (m/w/d)", "arbeitgeber": "Beta AG",
+     "arbeitsort": {"ort": "Hamburg"}, "aktuelleVeroeffentlichungsdatum": "2026-12-12", "externeUrl": "https://beta.example/jobs/2"},
+    {"refnr": "10001-3", "titel": "Bäcker (m/w/d)", "arbeitgeber": "Brot KG", "arbeitsort": {"ort": "Hamburg"},
+     "aktuelleVeroeffentlichungsdatum": "2026-12-11"},
+    {"refnr": "10001-4", "titel": "Senior Java Architekt", "arbeitgeber": "Gamma", "arbeitsort": {"ort": "Hamburg"},
+     "aktuelleVeroeffentlichungsdatum": "2026-10-01"},                       # zu alt
+    {"refnr": "10001-1", "titel": "Python-Entwickler (m/w/d)", "arbeitgeber": "Alpha GmbH"},   # doppelt in der Liste
+    {"titel": "ohne Referenznummer"},
+]
+BA_DETAILS = {
+    "10001-1": {"stellenangebotsBeschreibung": "<p>Wir suchen Python, Docker und Kubernetes. Gehalt 55.000 € bis 65.000 €.</p>"},
+    "10001-2": {"stellenangebotsBeschreibung": "IT-Support, Windows, Active Directory, Homeoffice möglich."},
+    "10001-3": {"stellenangebotsBeschreibung": "Brot und Brötchen backen, Frühschicht."},
+}
+PROFILE = {**settings.DEFAULTS["profile"], "text": "Softwareentwicklung mit Python, Docker, Kubernetes, IT-Support",
+           "keywords": ["Python"], "locations": ["Hamburg"], "exclude": ["Senior"]}
 
 
 # ───────── Datenbank ─────────
@@ -416,6 +480,191 @@ class FactoryTest(unittest.TestCase):
         self.assertEqual((row["step"], row["batch"], row["ok"], row["input_tokens"]), ("extract", 1, 1, 1000))
 
 
+# ───────── Etappe 2: Quellen, Filter, Embeddings, Suchlauf ─────────
+class SourcesTest(unittest.TestCase):
+    def test_ba_search_and_enrich(self):
+        with MockBA(BA_OFFERS, BA_DETAILS) as ba:
+            os.environ.update(BA_BASE_URL=ba.url, ALLOW_PRIVATE_FETCH="1")
+            try:
+                prof = {**PROFILE, "keywords": ["Python", "IT-Support"], "offer_types": [1, 34], "remote": "only"}
+                qs = sources.ba_queries(prof)
+                self.assertEqual(len(qs), 4)
+                self.assertEqual(qs[0], {"angebotsart": 1, "size": 50, "page": 1, "veroeffentlichtseit": 14, "was": "Python",
+                                         "wo": "Hamburg", "umkreis": 30, "arbeitszeit": "ho"})
+                found, errors = sources.ba_search(PROFILE)
+                self.assertEqual(errors, [])
+                self.assertEqual([j.external_id for j in found], ["10001-1", "10001-2", "10001-3", "10001-4"])
+                self.assertTrue(all(r["key"] == "jobboerse-jobsuche" for r in ba.requests))
+                j = found[0]
+                self.assertEqual((j.title, j.company, j.location, j.posted_at), ("Python-Entwickler (m/w/d)", "Alpha GmbH", "20095, Hamburg", "2026-12-10"))
+                self.assertEqual(j.url, "https://www.arbeitsagentur.de/jobsuche/jobdetail/10001-1")
+                self.assertEqual(found[1].raw, {"externeUrl": "https://beta.example/jobs/2"})
+                sources.ba_enrich(j)
+                self.assertIn("Python, Docker und Kubernetes", j.text)
+                self.assertNotIn("<p>", j.text)
+                with self.assertRaises(sources.SourceError):
+                    sources.ba_enrich(sources.RawJob("ba", "unbekannt", "u", "t"))
+                ba.offers = "kaputt"
+                found, errors = sources.ba_search(PROFILE)
+                self.assertEqual(found, [])
+            finally:
+                del os.environ["BA_BASE_URL"], os.environ["ALLOW_PRIVATE_FETCH"]
+
+    def test_rss_and_atom(self):
+        rss = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>Jobs</title>
+            <item><title>DevOps Engineer</title><link>https://jobs.example/a?utm_source=x</link>
+            <description>&lt;p&gt;Terraform &amp;amp; AWS&lt;/p&gt;</description><pubDate>Fri, 11 Dec 2026 10:00:00 +0100</pubDate><guid>a1</guid></item>
+            <item><title>Ohne Link</title></item>
+            <item><title>FTP</title><link>ftp://x</link></item></channel></rss>"""
+        items = sources.rss_parse(rss, "https://jobs.example/feed")
+        self.assertEqual(len(items), 1)
+        self.assertEqual((items[0].title, items[0].posted_at, items[0].external_id), ("DevOps Engineer", "2026-12-11", "a1"))
+        self.assertIn("Terraform & AWS", items[0].text)
+        atom = b"""<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Data Engineer</title>
+            <link rel="alternate" href="https://jobs.example/b"/><id>b1</id><updated>2026-12-13T08:00:00Z</updated>
+            <summary>Spark und SQL</summary></entry></feed>"""
+        items = sources.rss_parse(atom, "f")
+        self.assertEqual((items[0].url, items[0].posted_at, items[0].text), ("https://jobs.example/b", "2026-12-13", "Spark und SQL"))
+        with self.assertRaises(sources.SourceError):
+            sources.rss_parse(b'<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><rss/>', "f")
+        with self.assertRaises(sources.SourceError):
+            sources.rss_parse(b"kein xml", "f")
+
+
+class FiltersTest(unittest.TestCase):
+    def job(self, **kw):
+        base = dict(source="rss", external_id="x", url="https://www.Jobs.example/a/?utm_source=x&id=5#top", title="Python Dev (m/w/d)",
+                    company="Alpha", location="20095, Hamburg", text="")
+        base.update(kw)
+        return sources.RawJob(**base)
+
+    def test_keys(self):
+        self.assertEqual(filters.url_key(self.job()), "jobs.example/a?id=5")
+        self.assertEqual(filters.url_key(self.job(source="ba", external_id="10-1")), "ba:10-1")
+        a, b = self.job(), self.job(title="Python Dev (w/m/d)", url="https://other.example/x", location="Hamburg")
+        self.assertEqual(filters.content_hash(a), filters.content_hash(b), "gleiche Stelle auf anderem Portal")
+        self.assertNotEqual(filters.content_hash(a), filters.content_hash(self.job(company="Beta")))
+        self.assertNotEqual(filters.content_hash(self.job(company="", text="A")), filters.content_hash(self.job(company="", text="B")))
+
+    def test_detect(self):
+        self.assertTrue(filters.detect_remote(self.job(text="Homeoffice nach Absprache")))
+        self.assertIsNone(filters.detect_remote(self.job(text="Vor Ort in Hamburg")))
+        self.assertEqual(filters.detect_salary(self.job(text="45.000 – 55.000 € brutto")), (45000, 55000))
+        self.assertEqual(filters.detect_salary(self.job(text="4.500 € im Monat")), (None, None))
+        self.assertEqual(filters.detect_salary(self.job(text="ab 60000 EUR")), (60000, 60000))
+
+    def test_hard_filter(self):
+        from datetime import date
+        today, p = date(2026, 12, 15), {**PROFILE}
+        f = lambda j, **kw: filters.hard_filter(j, {**p, **kw}, today)
+        self.assertIsNone(f(self.job()))
+        self.assertIn("Senior", f(self.job(title="Senior Python Dev")))
+        self.assertIsNone(f(self.job(title="Seniorenbetreuung IT")), "nur ganze Wörter")
+        self.assertEqual(f(self.job(), remote="only"), "nicht remote")
+        self.assertIsNone(f(self.job(text="100 % remote"), remote="only"))
+        self.assertEqual(f(self.job(text="100 % remote"), remote="no"), "nur remote")
+        self.assertIn("Gehalt", f(self.job(text="40.000 €"), salary_min=50000))
+        self.assertIsNone(f(self.job(text="keine Angabe"), salary_min=50000), "unbekanntes Gehalt filtert nicht")
+        self.assertIn("älter", f(self.job(posted_at="2026-11-01")))
+        self.assertEqual(f(self.job(location="München")), "anderer Ort")
+        self.assertIsNone(f(self.job(location="München", text="remote")))
+        self.assertIsNone(f(self.job(location="")))
+        self.assertIsNone(filters.hard_filter(self.job(), {**p, "remote": "only"}, today, partial=True), "Vorprüfung ohne Text")
+
+
+class EmbedTest(unittest.TestCase):
+    def test_score_and_feedback(self):
+        db, emb = Database(":memory:"), embed.HashEmbedder()
+        ids = []
+        for title, text in (("Python Entwickler", "python docker kubernetes"), ("Bäcker", "brot backen brötchen"),
+                            ("IT-Support", "windows support active directory")):
+            ids.append(db.execute("INSERT INTO jobs(source, content_hash, title, found_at, text) VALUES('rss',?,?,?,?)",
+                                  (title, title, dbmod.now(), text)).lastrowid)
+        self.assertEqual(embed.store_vectors(db, emb, ids), 3)
+        self.assertEqual(embed.store_vectors(db, emb, ids), 0, "vorhandene Vektoren nicht neu berechnen")
+        self.assertEqual(embed.rescore(db, emb, {**PROFILE, "text": "", "keywords": []}), 0, "ohne Profil kein Score")
+        self.assertEqual(embed.rescore(db, emb, {**PROFILE, "text": "python docker", "keywords": []}), 3)
+        score = lambda i: db.one("SELECT score FROM jobs WHERE id=?", (i,))[0]
+        self.assertGreater(score(ids[0]), score(ids[1]))
+        before = score(ids[2])
+        pipeline.set_feedback(db, emb, {**PROFILE, "text": "python docker", "keywords": []}, ids[2], 1)
+        self.assertGreater(score(ids[2]), before, "👍 hebt ähnliche Stellen an")
+        pipeline.set_feedback(db, emb, {**PROFILE, "text": "python docker", "keywords": []}, ids[2], 0)
+        self.assertAlmostEqual(score(ids[2]), before, places=5)
+        with self.assertRaises(LookupError):
+            pipeline.set_feedback(db, emb, PROFILE, 999, 1)
+        with self.assertRaises(ValueError):
+            pipeline.set_feedback(db, emb, PROFILE, ids[0], 2)
+
+
+class PipelineTest(unittest.TestCase):
+    def test_run_search(self):
+        from datetime import date
+        db, emb = Database(":memory:"), embed.HashEmbedder()
+        cfg = settings.validate({"profile": PROFILE, "relevance_threshold": 0.1}, settings.DEFAULTS)
+        with MockBA(BA_OFFERS, BA_DETAILS) as ba:
+            os.environ.update(BA_BASE_URL=ba.url, ALLOW_PRIVATE_FETCH="1")
+            try:
+                r = pipeline.run_search(db, cfg, emb, today=date(2026, 12, 15))
+                details = [q for q in ba.requests if "jobdetails" in q["path"]]
+                self.assertEqual(len(details), 3, "Details nur für Stellen, die die Vorprüfung bestehen")
+                self.assertEqual({k: r[k] for k in ("found", "duplicates", "filtered", "new", "scored")},
+                                 {"found": 4, "duplicates": 0, "filtered": 1, "new": 3, "scored": 3}, r)
+                rows = {x["external_id"]: x for x in db.all("SELECT * FROM jobs")}
+                self.assertEqual(rows["10001-4"]["status"], "filtered")
+                self.assertIn("Senior", rows["10001-4"]["filter_reason"])
+                self.assertEqual(rows["10001-1"]["status"], "scored")
+                self.assertEqual((rows["10001-1"]["salary_min"], rows["10001-1"]["salary_max"]), (55000, 65000))
+                self.assertEqual(rows["10001-2"]["remote"], 1)
+                self.assertGreater(rows["10001-1"]["score"], rows["10001-3"]["score"])
+                run = db.one("SELECT * FROM runs")
+                self.assertEqual(run["status"], "done")
+                n = len(ba.requests)
+                r2 = pipeline.run_search(db, cfg, emb, today=date(2026, 12, 15))
+                self.assertEqual((r2["new"], r2["duplicates"]), (0, 4), "zweiter Lauf: alles bekannt")
+                self.assertEqual(len(ba.requests) - n, 1, "keine erneuten Detailabrufe")
+                ba.details = {}
+                ba.offers = [{"refnr": "10001-9", "titel": "Python Dev", "arbeitgeber": "Delta", "aktuelleVeroeffentlichungsdatum": "2026-12-14"}]
+                r3 = pipeline.run_search(db, cfg, emb, today=date(2026, 12, 15))
+                self.assertEqual((r3["enrichFailed"], r3["new"]), (1, 0))
+                self.assertIsNone(db.one("SELECT 1 FROM jobs WHERE external_id='10001-9'"), "beim nächsten Lauf erneut versuchen")
+            finally:
+                del os.environ["BA_BASE_URL"], os.environ["ALLOW_PRIVATE_FETCH"]
+
+    def test_cross_source_dedupe_and_busy(self):
+        db, emb = Database(":memory:"), embed.HashEmbedder()
+        cfg = settings.validate({"profile": {**PROFILE, "locations": []}}, settings.DEFAULTS)
+        a = sources.RawJob("rss", "1", "https://a.example/1", "Python Dev (m/w/d)", "Alpha", "Hamburg", text="python")
+        b = sources.RawJob("rss", "2", "https://b.example/9", "Python Dev (w/m/d)", "Alpha", "Hamburg", text="python")
+        r = pipeline.run_search(db, cfg, emb, search=lambda p, s: ([a, b], ["Quelle X: HTTP 500"]))
+        self.assertEqual((r["new"], r["duplicates"], r["errors"]), (1, 1, ["Quelle X: HTTP 500"]))
+        self.assertIn("HTTP 500", db.one("SELECT error FROM runs")["error"])
+        pipeline.RUN_LOCK.acquire()
+        try:
+            with self.assertRaises(pipeline.RunBusy):
+                pipeline.run_search(db, cfg, emb, search=lambda p, s: ([], []))
+        finally:
+            pipeline.RUN_LOCK.release()
+
+        def boom(p, s):
+            raise RuntimeError("kaputt")
+        with self.assertRaises(RuntimeError):
+            pipeline.run_search(db, cfg, emb, search=boom)
+        last = db.one("SELECT * FROM runs ORDER BY id DESC LIMIT 1")
+        self.assertEqual((last["status"], last["error"]), ("failed", "RuntimeError: kaputt"))
+
+
+@unittest.skipUnless(os.environ.get("AUTO_REAL_EMBED") == "1", "echtes Modell nur mit AUTO_REAL_EMBED=1 (Download)")
+class RealEmbeddingTest(unittest.TestCase):
+    def test_default_model_ranks_german_jobs(self):
+        e = embed.FastEmbedder(settings.DEFAULTS["embedding_model"], Path(os.environ.get("AUTO_MODEL_DIR", tempfile.mkdtemp())))
+        v = e.embed(["Softwareentwicklung mit Python und Docker", "Python-Entwickler (m/w/d) für Backend und Container",
+                     "Bäckereifachverkäufer (m/w/d) in Teilzeit"])
+        self.assertEqual(v.shape[0], 3)
+        self.assertAlmostEqual(float((v[0] ** 2).sum()), 1.0, places=4)
+        self.assertGreater(float(v[0] @ v[1]), float(v[0] @ v[2]))
+
+
 # ───────── Server-Endpunkte ─────────
 def _free_port():
     s = socket.socket()
@@ -431,7 +680,8 @@ class ServerTest(unittest.TestCase):
         cls.data = Path(tempfile.mkdtemp())
         port = _free_port()
         env = {k: v for k, v in os.environ.items() if not k.startswith("ANTHROPIC_")}
-        env.update(PORT=str(port), DATA_DIR=str(cls.data))
+        cls.ba = MockBA(BA_OFFERS, BA_DETAILS).__enter__()
+        env.update(PORT=str(port), DATA_DIR=str(cls.data), BA_BASE_URL=cls.ba.url, ALLOW_PRIVATE_FETCH="1", AUTO_EMBEDDER="hash")
         cls.proc = subprocess.Popen([sys.executable, str(ROOT / "server.py")], env=env,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         cls.base = f"http://127.0.0.1:{port}"
@@ -449,6 +699,7 @@ class ServerTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.proc.terminate()
         cls.proc.wait(timeout=5)
+        cls.ba.__exit__()
 
     def call(self, method, path, body=None, ctype="application/json"):
         data = json.dumps(body).encode() if body is not None else None
@@ -459,7 +710,7 @@ class ServerTest(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read() or b"{}")
 
-    def test_status_settings_keys_usage(self):
+    def test_1_status_settings_keys_usage(self):
         st, d = self.call("GET", "/api/status")
         self.assertEqual(st, 200)
         self.assertIs(d["auto"], True)
@@ -488,6 +739,36 @@ class ServerTest(unittest.TestCase):
 
         st, d = self.call("GET", "/api/auto/usage")
         self.assertEqual((st, d), (200, {"steps": {}, "totalUsd": 0}))
+
+    def test_2_search_jobs_feedback(self):
+        st, d = self.call("PUT", "/api/auto/settings", {"profile": {**PROFILE, "max_age_days": 100}, "relevance_threshold": 0.1})
+        self.assertEqual(st, 200)
+        self.assertEqual(self.call("POST", "/api/auto/search", {}, ctype="text/plain")[0], 400)
+        st, d = self.call("POST", "/api/auto/search", {})
+        self.assertEqual((st, d), (202, {"started": True}))
+        for _ in range(100):
+            run = self.call("GET", "/api/auto/runs/latest")[1]["run"]
+            if run and run["status"] != "running":
+                break
+            time.sleep(0.1)
+        self.assertEqual(run["status"], "done", run)
+        self.assertEqual(run["counts"]["new"], 3)
+        st, d = self.call("GET", "/api/auto/jobs")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(d["items"]), 3)
+        self.assertEqual(d["items"][0]["title"], "Python-Entwickler (m/w/d)", "bester Score zuerst")
+        self.assertTrue(all(set(i) >= {"id", "url", "score", "vote", "status"} for i in d["items"]))
+        self.assertNotIn("text", d["items"][0])
+        st, d2 = self.call("GET", "/api/auto/jobs?status=all")
+        self.assertEqual(len(d2["items"]), 4)
+        self.assertEqual(self.call("GET", "/api/auto/jobs?status=kaputt")[0], 400)
+        jid = d["items"][-1]["id"]
+        self.assertEqual(self.call("PUT", f"/api/auto/jobs/{jid}/feedback", {"vote": 1})[0], 200)
+        items = self.call("GET", "/api/auto/jobs")[1]["items"]
+        self.assertEqual(next(i for i in items if i["id"] == jid)["vote"], 1)
+        self.assertEqual(self.call("PUT", f"/api/auto/jobs/{jid}/feedback", {"vote": 5})[0], 400)
+        self.assertEqual(self.call("PUT", f"/api/auto/jobs/{jid}/feedback", {"vote": True})[0], 400)
+        self.assertEqual(self.call("PUT", "/api/auto/jobs/99999/feedback", {"vote": 1})[0], 404)
 
 
 if __name__ == "__main__":

@@ -360,6 +360,17 @@ html, body { height: 100%; overflow: hidden; font-family: -apple-system, BlinkMa
 .ats-fix { margin-top: 6px; padding: 4px 10px; font-size: 12px; }
 .chip.miss { background: var(--danger-bg); border-color: #fecaca; color: var(--danger); }
 .chip.muted { color: var(--text3); }
+.af-item { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.af-item:last-child { border-bottom: 0; }
+.af-main { flex: 1; min-width: 0; }
+.af-title { font-size: 13px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.af-title a { color: inherit; text-decoration: none; } .af-title a:hover { text-decoration: underline; }
+.af-score { width: 44px; flex: none; text-align: right; font-size: 12px; font-weight: 600; }
+.af-votes { display: flex; gap: 4px; flex: none; }
+.af-vote { border: 1px solid var(--border2); background: var(--surface); border-radius: 8px; width: 32px; height: 32px; cursor: pointer; color: var(--text2); font-size: 15px; }
+.af-vote.on { background: var(--accent-bg, #eef2ff); border-color: currentColor; color: var(--accent, #2563eb); }
+.af-tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+.af-tools .fselect { width: auto; flex: 1; min-width: 140px; }
 .jb-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
 .jb-title { font-size: 15px; font-weight: 600; }
 .jb-sub { font-size: 12px; color: var(--text3); margin-top: 2px; }
@@ -749,6 +760,16 @@ body .mobile-bar button.on i { background: var(--accent-bg); }
         </button>
       </div>
 
+      <div class="section-group" id="ng-auto" style="display:none">
+        <div class="section-group-label">Bewerbungen</div>
+        <button class="nav-btn" onclick="nav('feed')" id="nb-feed">
+          <i class="ti ti-list-search ni"></i><span class="nlabel">Job-Feed</span>
+        </button>
+        <button class="nav-btn" onclick="nav('autoset')" id="nb-autoset">
+          <i class="ti ti-adjustments ni"></i><span class="nlabel">Suche & Automatik</span>
+        </button>
+      </div>
+
       <div class="section-group">
         <div class="section-group-label">Einstellungen</div>
         <button class="nav-btn" onclick="nav('ai')" id="nb-ai">
@@ -993,6 +1014,8 @@ const NAV_META = {
   sections:       { title:'Abschnitte verwalten', sub:'Ein-/ausblenden & Größe anpassen' },
   job:            { title:'Stellenanzeige',       sub:'Link analysieren, ATS-Passung zur Stelle prüfen' },
   ai:             { title:'KI & Import',          sub:'Eigener API-Key und Import alter Lebensläufe (PDF)' },
+  feed:           { title:'Job-Feed',             sub:'Gefundene Stellen nach Relevanz, mit 👍/👎 lernt die Suche' },
+  autoset:        { title:'Suche & Automatik',    sub:'Wunschprofil, Filter und Quellen für die automatische Suche' },
 };
 
 const ACCENT_PRESETS = [
@@ -1031,6 +1054,8 @@ function renderEditor() {
     sections:       renderSectionsEditor,
     job:            renderJobEditor,
     ai:             renderAiEditor,
+    feed:           renderFeedEditor,
+    autoset:        renderAutoSettingsEditor,
   };
   el.innerHTML = spellBoxHtml() + (map[currentNav] || (() => '<p style="color:var(--text3);padding:20px">In Kürze verfügbar.</p>'))();
 }
@@ -2392,6 +2417,7 @@ async function detectMode() {
   try { const r = await fetch('api/status', { cache: 'no-store' }); if (r.ok) d = await r.json(); } catch (e) {}
   if (d && d.byok) { MODE = 'server'; JOB_STATUS = d; serverLoad(); }
   else { MODE = 'web'; JOB_STATUS = null; setSync('Lokal gespeichert'); }
+  document.getElementById('ng-auto').style.display = MODE === 'server' && d.auto === true ? '' : 'none';
   if (currentNav === 'job' || currentNav === 'ai') renderEditor();
 }
 
@@ -3110,6 +3136,136 @@ function fitPreview() {
 let syncOn = false, syncTimer = null;
 function setSync(t) { const el = document.getElementById('sync-state'); if (el) el.textContent = t; }
 function isBlankCV(c) { return !c || !c.personal || !(c.personal.name || (c.experience || []).length || (c.education || []).length || (c.skills || []).length || (c.projects || []).length); }
+// ══ AUTOMATISIERUNG (nur Server-Modus): Job-Feed und Suchprofil, Spezifikation docs/AUTOMATION_SPEC.md ══
+const AUTO = { jobs: null, threshold: 0, filter: 'scored', run: null, busy: false, msg: null, settings: null, saving: false, poll: null };
+async function autoApi(method, path, body) {
+  const r = await fetch('api/auto/' + path, { method, cache: 'no-store',
+    headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  let d = {}; try { d = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error((isObj(d) && d.error) || 'Fehler (HTTP ' + r.status + ')');
+  return d;
+}
+function autoRerender(key) { if (currentNav === key) renderEditor(); }
+async function feedLoad() {
+  try {
+    const [j, r, st] = await Promise.all([autoApi('GET', 'jobs?status=' + AUTO.filter), autoApi('GET', 'runs/latest'),
+      AUTO.settings ? null : autoApi('GET', 'settings')]);
+    AUTO.jobs = arr(j.items); AUTO.threshold = +j.threshold || 0; AUTO.run = r.run || null;
+    if (st) AUTO.settings = st.settings;
+    if (AUTO.run && AUTO.run.status === 'running') feedPoll();
+  } catch (e) { AUTO.jobs = AUTO.jobs || []; AUTO.msg = { type: 'err', text: e.message }; }
+  autoRerender('feed');
+}
+function feedPoll() {
+  clearInterval(AUTO.poll);
+  AUTO.poll = setInterval(async () => {
+    let r = null; try { r = (await autoApi('GET', 'runs/latest')).run; } catch (e) {}
+    if (r && r.status !== 'running') { clearInterval(AUTO.poll); AUTO.poll = null; AUTO.busy = false; AUTO.run = r; AUTO.jobs = null; autoRerender('feed'); }
+  }, 1500);
+}
+function runText(r) {
+  if (!r) return 'Noch keine Suche gelaufen.';
+  if (r.status === 'running') return 'Suche läuft …';
+  const when = new Date(r.finishedAt || r.startedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
+  if (r.status === 'failed') return `Letzte Suche (${when}) fehlgeschlagen: ${r.error || 'unbekannter Fehler'}`;
+  const c = r.counts || {};
+  return `Letzte Suche ${when}: ${c.found || 0} gefunden, ${c.new || 0} neu, ${c.duplicates || 0} doppelt, ${c.filtered || 0} aussortiert, ${c.relevant || 0} relevant.`;
+}
+function renderFeedEditor() {
+  if (AUTO.jobs === null) { feedLoad(); return '<p class="jb-sub">Lade …</p>'; }
+  const running = AUTO.busy || (AUTO.run && AUTO.run.status === 'running');
+  const noProfile = AUTO.settings && !AUTO.settings.profile.text && !AUTO.settings.profile.keywords.length;
+  let h = `<div class="af-tools">
+      <button class="save-btn" id="af-search" style="width:auto;flex:none" onclick="feedSearch()" ${running ? 'disabled' : ''}>${running ? 'Suche läuft …' : '<i class="ti ti-search"></i> Jetzt suchen'}</button>
+      <select class="fselect" id="af-filter" onchange="AUTO.filter=this.value;AUTO.jobs=null;renderEditor()">
+        ${[['scored', 'Bewertet'], ['new', 'Ohne Bewertung'], ['filtered', 'Aussortiert'], ['all', 'Alle']].map(([v, l]) => `<option value="${v}" ${AUTO.filter === v ? 'selected' : ''}>${l}</option>`).join('')}
+      </select></div>
+    <div class="msg ${AUTO.run && AUTO.run.status === 'failed' ? 'err' : 'info'}" id="af-run">${esc(runText(AUTO.run))}</div>
+    ${noProfile ? `<div class="msg info">Lege zuerst unter <a href="#" onclick="nav('autoset');return false">Suche & Automatik</a> dein Wunschprofil und Suchbegriffe fest.</div>` : ''}
+    ${AUTO.msg ? `<div class="msg ${AUTO.msg.type}" id="af-msg">${esc(AUTO.msg.text)}</div>` : ''}`;
+  if (!AUTO.jobs.length) return h + '<p class="jb-sub" id="af-empty">Keine Stellen in dieser Ansicht.</p>';
+  h += '<div class="jb-card" id="af-list">' + AUTO.jobs.map(j => {
+    const sc = j.score == null ? null : Math.round(Math.max(0, j.score) * 100);
+    const meta = [j.company, j.location, j.remote ? 'Remote möglich' : '', j.salary_min ? `${j.salary_min.toLocaleString('de-DE')}${j.salary_max && j.salary_max !== j.salary_min ? '–' + j.salary_max.toLocaleString('de-DE') : ''} €` : '',
+      j.posted_at ? new Date(j.posted_at).toLocaleDateString('de-DE') : ''].filter(Boolean).join(' · ');
+    const link = /^https?:\/\//i.test(j.url || '') ? `<a href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">${esc(j.title)}</a>` : esc(j.title);
+    const rel = j.score != null && j.score >= AUTO.threshold;
+    return `<div class="af-item" data-id="${j.id}">
+      <div class="af-score" style="color:${rel ? 'var(--success)' : 'var(--text3)'}" title="Relevanz zum Wunschprofil (Schwelle ${Math.round(AUTO.threshold * 100)} %)">${sc == null ? '–' : sc + ' %'}</div>
+      <div class="af-main"><div class="af-title">${link}</div><div class="jb-sub">${esc(meta)}</div>
+        ${j.filter_reason ? `<div class="jb-sub" style="color:var(--danger)">Aussortiert: ${esc(j.filter_reason)}</div>` : ''}
+        ${rel && j.status === 'scored' ? '<span class="chip ok" style="display:inline-block;margin-top:4px">relevant</span>' : ''}</div>
+      <div class="af-votes">
+        <button class="af-vote ${j.vote === 1 ? 'on' : ''}" aria-label="Passt" title="Passt" onclick="feedVote(${j.id}, ${j.vote === 1 ? 0 : 1})">👍</button>
+        <button class="af-vote ${j.vote === -1 ? 'on' : ''}" aria-label="Passt nicht" title="Passt nicht" onclick="feedVote(${j.id}, ${j.vote === -1 ? 0 : -1})">👎</button>
+      </div></div>`;
+  }).join('') + '</div>';
+  return h;
+}
+async function feedSearch() {
+  AUTO.busy = true; AUTO.msg = null; autoRerender('feed');
+  try { await autoApi('POST', 'search', {}); } catch (e) { AUTO.msg = { type: 'err', text: e.message }; AUTO.busy = false; autoRerender('feed'); return; }
+  feedPoll();
+}
+async function feedVote(id, vote) {
+  try { await autoApi('PUT', `jobs/${id}/feedback`, { vote }); AUTO.msg = null; await feedLoad(); }
+  catch (e) { AUTO.msg = { type: 'err', text: e.message }; autoRerender('feed'); }
+}
+const splitList = v => String(v || '').split(/[\n,;]/).map(x => x.trim()).filter(Boolean);
+function renderAutoSettingsEditor() {
+  if (!AUTO.settings) {
+    autoApi('GET', 'settings').then(d => { AUTO.settings = d.settings; autoRerender('autoset'); })
+      .catch(e => { AUTO.msg = { type: 'err', text: e.message }; autoRerender('autoset'); });
+    return AUTO.msg ? `<div class="msg err">${esc(AUTO.msg.text)}</div>` : '<p class="jb-sub">Lade …</p>';
+  }
+  const s = AUTO.settings, p = s.profile;
+  const opt = (v, l, cur) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${l}</option>`;
+  return `
+    <div class="fgroup"><div class="flabel"><span>Wunschprofil</span><span class="fhint">in eigenen Worten, Basis für die Relevanz</span></div>
+      <textarea class="ftextarea" id="as-text" rows="4" placeholder="z. B. Werkstudent oder Junior in Softwareentwicklung, Python, Docker, gerne DevOps …">${esc(p.text)}</textarea></div>
+    <div class="fgroup"><div class="flabel"><span>Suchbegriffe</span><span class="fhint">je Zeile oder mit Komma</span></div>
+      <textarea class="ftextarea" id="as-keywords" rows="2" placeholder="Python, Werkstudent IT">${esc(p.keywords.join(', '))}</textarea></div>
+    <div class="fgroup"><div class="flabel"><span>Orte</span><span class="fhint">leer = ganz Deutschland</span></div>
+      <input class="finput" id="as-locations" value="${esc(p.locations.join(', '))}" placeholder="Hamburg"></div>
+    <div class="fgroup"><div class="flabel"><span>Umkreis (km)</span></div>
+      <input class="finput" id="as-radius" type="number" min="0" max="200" value="${p.radius_km}"></div>
+    <div class="fgroup"><div class="flabel"><span>Remote</span></div>
+      <select class="fselect" id="as-remote">${opt('any', 'egal', p.remote)}${opt('only', 'nur Remote/Homeoffice', p.remote)}${opt('no', 'keine reinen Remote-Stellen', p.remote)}</select></div>
+    <div class="fgroup"><div class="flabel"><span>Mindestgehalt (Jahr, €)</span><span class="fhint">nur wenn die Anzeige ein Gehalt nennt</span></div>
+      <input class="finput" id="as-salary" type="number" min="0" step="1000" value="${p.salary_min ?? ''}" placeholder="leer = egal"></div>
+    <div class="fgroup"><div class="flabel"><span>Ausschlusswörter</span><span class="fhint">Titel oder Firma</span></div>
+      <input class="finput" id="as-exclude" value="${esc(p.exclude.join(', '))}" placeholder="Senior, Vertrieb"></div>
+    <div class="fgroup"><div class="flabel"><span>Art der Stelle</span></div>
+      <select class="fselect" id="as-offer">${[['1', 'Arbeit'], ['34', 'Praktikum/Trainee'], ['4', 'Ausbildung/Duales Studium'], ['1,34', 'Arbeit + Praktikum']].map(([v, l]) => opt(v, l, p.offer_types.join(','))).join('')}</select></div>
+    <div class="fgroup"><div class="flabel"><span>Höchstalter der Anzeige (Tage)</span></div>
+      <input class="finput" id="as-age" type="number" min="1" max="100" value="${p.max_age_days}"></div>
+    <div class="fgroup"><div class="flabel"><span>Quellen</span></div>
+      <label class="jb-sub" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="as-ba" ${s.sources.ba ? 'checked' : ''}> Jobbörse der Bundesagentur für Arbeit</label>
+      <div class="flabel" style="margin-top:8px"><span>RSS-Feeds</span><span class="fhint">je Zeile eine Adresse</span></div>
+      <textarea class="ftextarea" id="as-rss" rows="2" spellcheck="false" placeholder="https://…">${esc(s.sources.rss.join('\n'))}</textarea></div>
+    <div class="fgroup"><div class="flabel"><span>Relevanz-Schwelle</span><span class="fhint">ab hier gilt eine Stelle als relevant</span></div>
+      <input class="finput" id="as-threshold" type="number" min="0" max="100" step="1" value="${Math.round(s.relevance_threshold * 100)}"></div>
+    <div class="fgroup"><div class="flabel"><span>Embedding-Modell</span><span class="fhint">läuft lokal, einmaliger Download</span></div>
+      <select class="fselect" id="as-model">${opt('jinaai/jina-embeddings-v2-base-de', 'Deutsch/Englisch (0,6 GB, empfohlen)', s.embedding_model)}${opt('sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2', 'Klein und schnell (0,2 GB)', s.embedding_model)}${opt('intfloat/multilingual-e5-large', 'Genauer (2,2 GB)', s.embedding_model)}</select></div>
+    <button class="save-btn" id="as-save" onclick="autoSaveSettings()" ${AUTO.saving ? 'disabled' : ''}>${AUTO.saving ? 'Speichere …' : 'Speichern'}</button>
+    ${AUTO.msg ? `<div class="msg ${AUTO.msg.type}" id="as-msg">${esc(AUTO.msg.text)}</div>` : '<div id="as-msg"></div>'}`;
+}
+async function autoSaveSettings() {
+  const v = id => document.getElementById(id).value;
+  const num = (id, d) => { const x = v(id).trim(); return x === '' ? d : Math.round(+x); };
+  const patch = {
+    profile: { text: v('as-text').trim(), keywords: splitList(v('as-keywords')), locations: splitList(v('as-locations')),
+      radius_km: num('as-radius', 30), remote: v('as-remote'), salary_min: num('as-salary', null), exclude: splitList(v('as-exclude')),
+      offer_types: v('as-offer').split(',').map(Number), max_age_days: num('as-age', 14) },
+    sources: { ba: document.getElementById('as-ba').checked, rss: splitList(v('as-rss').replace(/,/g, '\n')) },
+    relevance_threshold: Math.min(100, Math.max(0, num('as-threshold', 55))) / 100, embedding_model: v('as-model'),
+  };
+  AUTO.saving = true; AUTO.msg = null; renderEditor();
+  try { AUTO.settings = (await autoApi('PUT', 'settings', patch)).settings; AUTO.msg = { type: 'ok', text: 'Gespeichert.' }; AUTO.jobs = null; }
+  catch (e) { AUTO.msg = { type: 'err', text: e.message }; }
+  AUTO.saving = false; autoRerender('autoset');
+}
+
 async function serverLoad() {
   try {
     const r = await fetch('api/cv', { cache: 'no-store' });

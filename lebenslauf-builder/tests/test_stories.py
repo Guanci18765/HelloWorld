@@ -2084,6 +2084,45 @@ def t62(b):
         assert not errs, errs; ctx.close()
 
 
+@story("US-63", "Job-Feed: Suchprofil speichern, Stellen suchen, nach Relevanz sehen und mit 👍/👎 bewerten")
+def t63(b):
+    sys.path.insert(0, str(ROOT / "tests")); import test_auto as ta
+    with ta.MockBA(ta.BA_OFFERS, ta.BA_DETAILS) as ba, server(env={"BA_BASE_URL": ba.url, "ALLOW_PRIVATE_FETCH": "1", "AUTO_EMBEDDER": "hash"}) as (base, data):
+        ctx, pg, errs = open_app(b, base)
+        pg.wait_for_function("document.getElementById('ng-auto').style.display === ''")
+        pg.click("#nb-feed"); pg.wait_for_selector("#af-run")
+        assert "Noch keine Suche" in pg.inner_text("#af-run") and "Wunschprofil" in pg.inner_text("#ed-body")
+        pg.click("#nb-autoset"); pg.wait_for_selector("#as-text")
+        pg.fill("#as-text", "Softwareentwicklung mit Python, Docker, Kubernetes, IT-Support")
+        pg.fill("#as-keywords", "Python"); pg.fill("#as-locations", "Hamburg"); pg.fill("#as-exclude", "Senior")
+        pg.fill("#as-age", "100"); pg.fill("#as-threshold", "10")
+        pg.click("#as-save"); pg.wait_for_selector("#as-msg.ok")
+        st, _, raw = http("GET", base + "/api/auto/settings"); cfg = json.loads(raw)["settings"]
+        assert cfg["profile"]["keywords"] == ["Python"] and cfg["profile"]["exclude"] == ["Senior"] and abs(cfg["relevance_threshold"] - 0.1) < 1e-9
+        pg.fill("#as-age", "500"); pg.click("#as-save"); pg.wait_for_selector("#as-msg.err")
+        assert "Alter der Anzeige" in pg.inner_text("#as-msg")
+        pg.click("#nb-feed"); pg.wait_for_selector("#af-search"); pg.click("#af-search")
+        pg.wait_for_selector("#af-list .af-item", timeout=20000)
+        titles = pg.locator(".af-title").all_inner_texts()
+        assert titles[0] == "Python-Entwickler (m/w/d)" and len(titles) == 3, titles
+        assert "3 neu" in pg.inner_text("#af-run") and "1 aussortiert" in pg.inner_text("#af-run")
+        assert pg.get_attribute(".af-title a", "href") == "https://www.arbeitsagentur.de/jobsuche/jobdetail/10001-1"
+        assert "55.000–65.000 €" in pg.inner_text("#af-list")
+        last = pg.locator(".af-item").last; jid = last.get_attribute("data-id")
+        last.locator(".af-vote").first.click()
+        pg.wait_for_function(f"document.querySelector('.af-item[data-id=\"{jid}\"] .af-vote.on')")
+        pg.select_option("#af-filter", "filtered"); pg.wait_for_selector("#af-list")
+        assert "Aussortiert: Ausschlusswort" in pg.inner_text("#af-list")
+        for w in (390, 820, 1024, 1440):
+            pg.set_viewport_size({"width": w, "height": 900})
+            if w <= 900: pg.evaluate("setView('edit')")
+            assert no_hscroll(pg), f"horizontales Scrollen bei {w}px"
+        assert not errs, errs; ctx.close()
+    with Pages() as pages:                                            # Browser-Modus ohne Server: nichts davon sichtbar
+        ctx, pg, errs = open_web(b, pages)
+        assert not pg.is_visible("#nb-feed") and not errs; ctx.close()
+
+
 # ───────── Runner ─────────
 if __name__ == "__main__":
     only = set(sys.argv[1:])

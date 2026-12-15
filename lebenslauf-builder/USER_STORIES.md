@@ -355,5 +355,14 @@ Als Bewerber:in mit Claude-Key möchte ich, dass Analyse, Import und Kontextabgl
 - Ab Generation 5 mit effort „low“ und 2048 Tokens Reserve für das Mitdenken, ältere Modelle unverändert.
 - Lehnt die KI ab (stop_reason „refusal“), erscheint eine verständliche Meldung. Browser und Server bauen identische Anfragen.
 
+## K. Automatische Jobsuche (nur Docker/Python-Server, siehe docs/AUTOMATION_SPEC.md)
+
+**US-63 Job-Feed**
+Als Bewerber:in möchte ich passende Stellen automatisch finden lassen und nach Relevanz sortiert sehen, damit ich nicht selbst alle Portale durchsuchen muss.
+- Unter „Suche & Automatik“ lege ich Wunschprofil, Suchbegriffe, Orte, Umkreis, Remote, Mindestgehalt, Ausschlusswörter, Art und Alter der Anzeige, Quellen (Bundesagentur, RSS) und die Relevanz-Schwelle fest. Ungültige Werte werden mit Grund abgelehnt.
+- „Jetzt suchen“ läuft im Hintergrund. Doppelte Anzeigen (gleiche URL oder gleiche Stelle auf anderem Portal) werden nur einmal gespeichert; Hard-Filter sortieren per Code aus und nennen den Grund.
+- Die Relevanz entsteht lokal per Embedding (kein API-Key nötig). 👍/👎 verschiebt die Bewertung ähnlicher Stellen sofort.
+- Im Browser-Modus ohne Server sind diese Bereiche ausgeblendet.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.

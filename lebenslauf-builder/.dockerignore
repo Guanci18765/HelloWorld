@@ -4,3 +4,4 @@ tests/
 *.zip
 .git
 .env
+.models/

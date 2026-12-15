@@ -1,0 +1,116 @@
+"""Suchlauf: Quellen → Dedupe → Hard-Filter → Speichern → Embeddings → Score. Weitere Schritte folgen in späteren Etappen."""
+import json
+import threading
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import date
+
+from . import embed, filters, sources
+from .db import Database, now
+from .sources import RawJob
+
+MAX_ENRICH = 150            # Detailabrufe pro Lauf (Bundesagentur), Rest im nächsten Lauf
+RUN_LOCK = threading.Lock()
+
+
+class RunBusy(Exception):
+    pass
+
+
+def _insert(db: Database, job: RawJob, key: str, chash: str, reason: str | None) -> int | None:
+    lo, hi = filters.detect_salary(job)
+    remote = filters.detect_remote(job)
+    cur = db.execute(
+        """INSERT INTO jobs(source, external_id, url, url_key, content_hash, title, company, location, remote,
+                            salary_min, salary_max, posted_at, found_at, text, status, filter_reason, raw)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING""",
+        (job.source, job.external_id, job.url, key, chash, job.title, job.company, job.location,
+         None if remote is None else int(remote), lo, hi, job.posted_at, now(), job.text,
+         "filtered" if reason else "new", reason, json.dumps(job.raw, ensure_ascii=False)))
+    return cur.lastrowid if cur.rowcount else None
+
+
+def run_search(db: Database, settings: dict, emb: embed.Embedder, today: date | None = None,
+               search: Callable[[dict, dict], tuple[list[RawJob], list[str]]] | None = None) -> dict:
+    """Ein Suchlauf. Gibt die Zähler zurück; Ergebnis steht auch in der Tabelle runs."""
+    if not RUN_LOCK.acquire(blocking=False):
+        raise RunBusy("Es läuft bereits eine Suche.")
+    try:
+        run_id = db.execute("INSERT INTO runs(started_at) VALUES(?)", (now(),)).lastrowid
+        counts = {"found": 0, "duplicates": 0, "filtered": 0, "new": 0, "enrichFailed": 0, "scored": 0, "relevant": 0}
+        errors: list[str] = []
+        try:
+            profile = settings["profile"]
+            found, errors = (search or default_search)(profile, settings["sources"])
+            counts["found"] = len(found)
+            new_ids: list[int] = []
+            enriched = 0
+            for job in found:
+                key = filters.url_key(job)
+                if db.one("SELECT 1 FROM jobs WHERE url_key = ?", (key,)):
+                    counts["duplicates"] += 1
+                    continue
+                reason = filters.hard_filter(job, profile, today, partial=not job.text)   # ohne Text nur Vorprüfung
+                if not reason and job.source == "ba" and not job.text:
+                    if enriched >= MAX_ENRICH:
+                        continue
+                    enriched += 1
+                    try:
+                        job = sources.ba_enrich(replace(job, raw=dict(job.raw)))
+                    except sources.SourceError as e:
+                        counts["enrichFailed"] += 1
+                        errors.append(str(e))
+                        continue                                      # nächster Lauf versucht es erneut
+                if not reason:
+                    reason = filters.hard_filter(job, profile, today)
+                job_id = _insert(db, job, key, filters.content_hash(job), reason)
+                if job_id is None:
+                    counts["duplicates"] += 1
+                elif reason:
+                    counts["filtered"] += 1
+                else:
+                    counts["new"] += 1
+                    new_ids.append(job_id)
+            embed.store_vectors(db, emb, new_ids)
+            counts["scored"] = embed.rescore(db, emb, profile)
+            db.execute("UPDATE jobs SET status = 'scored' WHERE status = 'new' AND score IS NOT NULL")
+            counts["relevant"] = db.one("SELECT COUNT(*) FROM jobs WHERE status = 'scored' AND score >= ?",
+                                        (settings["relevance_threshold"],))[0]
+            db.execute("UPDATE runs SET finished_at=?, status='done', counts=?, error=? WHERE id=?",
+                       (now(), json.dumps(counts), "\n".join(errors[:20]) or None, run_id))
+        except Exception as e:
+            db.execute("UPDATE runs SET finished_at=?, status='failed', counts=?, error=? WHERE id=?",
+                       (now(), json.dumps(counts), f"{type(e).__name__}: {e}"[:500], run_id))
+            raise
+        db.log_event("search_run", run=run_id, **counts)
+        return {"run": run_id, **counts, "errors": errors[:20]}
+    finally:
+        RUN_LOCK.release()
+
+
+def default_search(profile: dict, srcs: dict) -> tuple[list[RawJob], list[str]]:
+    found, errors = [], []
+    if srcs["ba"]:
+        f, e = sources.ba_search(profile)
+        found += f
+        errors += e
+    if srcs["rss"]:
+        f, e = sources.rss_search(srcs["rss"])
+        found += f
+        errors += e
+    return found, errors
+
+
+def set_feedback(db: Database, emb: embed.Embedder, profile: dict, job_id: int, vote: int) -> None:
+    """vote: 1 = 👍, -1 = 👎, 0 = zurücknehmen. Danach werden alle Scores neu berechnet."""
+    if vote not in (-1, 0, 1):
+        raise ValueError("vote muss -1, 0 oder 1 sein")
+    if not db.one("SELECT 1 FROM jobs WHERE id = ?", (job_id,)):
+        raise LookupError("Stelle nicht gefunden")
+    if vote == 0:
+        db.execute("DELETE FROM feedback WHERE job_id = ?", (job_id,))
+    else:
+        db.execute("INSERT INTO feedback(job_id, vote, at) VALUES(?,?,?) "
+                   "ON CONFLICT(job_id) DO UPDATE SET vote=excluded.vote, at=excluded.at", (job_id, vote, now()))
+    embed.store_vectors(db, emb, [job_id])
+    embed.rescore(db, emb, profile)
