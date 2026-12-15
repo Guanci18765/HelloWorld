@@ -371,5 +371,12 @@ Als Bewerber:in möchte ich, dass relevante Stellen von der KI geprüft und ihre
 - Im Job-Feed sehe ich den Stand der Prüfung, je Stelle „passt laut KI“ mit Begründung und die erkannten Muss-/Kann-Anforderungen. Verworfene Stellen verschwinden aus „Aktuell“ und stehen mit Grund unter „Von der KI verworfen“.
 - Fehler (kein Key, Key abgelehnt, ungültige Antwort) werden angezeigt; eine Stelle wird höchstens zweimal versucht. Kosten jedes Aufrufs werden protokolliert.
 
+**US-65 Anbieterwahl und Review-Queue**
+Als Bewerber:in möchte ich die KI-Schritte auch ohne Anthropic-Key nutzen und vor einer Bewerbung sehen, welche Anforderungen ich erfülle, damit ich Lücken ehrlich klären kann.
+- Unter „Suche & Automatik“ wähle ich den KI-Anbieter: Anthropic Claude, Google Gemini, OpenAI oder Ollama/OpenAI-kompatibel (mit API-URL). Key und Modell gelten dann für alle Schritte, ohne Batch API. Ein Wechsel des Anbieters lässt meine anderen Eingaben stehen.
+- Nach der Extraktion gleicht der Code die Anforderungen mit Lebenslauf und Skill-Datenbank ab. Nur was offen bleibt, ordnet die KI ein; Belege müssen wörtlich im Lebenslauf stehen.
+- Die Review-Queue zeigt die bewerbungsreifen Stellen mit Muss-/Kann-Anforderungen (✓ erfüllt, ? offen, ✗ fehlt) und dem Anteil erfüllter Muss-Anforderungen. Ich kann eine Stelle verwerfen.
+- Offene Fragen beantworte ich mit „Habe ich“ (optional mit Beleg), „Ähnliches reicht“, „Habe ich nicht“ oder „Überspringen“. Jede Antwort landet in der Skill-Datenbank, gefragt wird nie doppelt. Einträge der Skill-Datenbank kann ich hinzufügen und löschen.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.

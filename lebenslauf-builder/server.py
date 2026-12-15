@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import ai
 import jobs
+from auto import gaps as auto_gaps
 from auto import keystore as auto_keys
 from auto import settings as auto_settings
 from auto.db import Database
@@ -156,7 +157,7 @@ def list_jobs(db: Database, query: str) -> dict:
     if status == "all":
         where, params = "", ()
     elif status == "active":                 # bewertet und nicht verworfen
-        where, params = "WHERE j.status IN ('scored', 'verified', 'extracted')", ()
+        where, params = "WHERE j.status IN ('scored', 'verified', 'extracted', 'ready')", ()
     else:
         where, params = "WHERE j.status = ?", (status,)
     rows = db.all(f"""SELECT j.*, f.vote, cv.result AS verify, ce.result AS extract FROM jobs j
@@ -168,6 +169,16 @@ def list_jobs(db: Database, query: str) -> dict:
               "vote": r["vote"] or 0, "verify": json.loads(r["verify"]) if r["verify"] else None,
               "extract": json.loads(r["extract"]) if r["extract"] else None} for r in rows]
     return {"items": items, "threshold": auto_settings.load(db)["relevance_threshold"]}
+
+
+def archive_job(db: Database, job_id: int, body: dict) -> dict:
+    """Stelle aus Feed/Review-Queue nehmen (Verwerfen)."""
+    if body.get("status") != "archived":
+        raise ValueError("status")
+    if not db.execute("UPDATE jobs SET status = 'archived' WHERE id = ?", (job_id,)).rowcount:
+        raise LookupError
+    db.log_event("job_archived", job_id=job_id)
+    return {"ok": True}
 
 
 def latest_run(db: Database) -> dict | None:
@@ -271,6 +282,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/auto/checks":
             from auto import checks
             return self._auto(lambda: checks.status(auto_db()))
+        if path == "/api/auto/review":
+            return self._auto(lambda: auto_gaps.review(auto_db()))
+        if path == "/api/auto/skills":
+            return self._auto(lambda: {"skills": auto_gaps.list_skills(auto_db())})
         if path == "/api/auto/runs/latest":
             return self._auto(lambda: {"run": latest_run(auto_db())})
         if path == "/api/cv":
@@ -298,8 +313,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, fn())
         except OverflowError:
             self._json(413, {"error": "Anfrage zu groß.", "code": "too_large"})
-        except (auto_settings.SettingsError, auto_keys.KeystoreError) as e:
+        except (auto_settings.SettingsError, auto_keys.KeystoreError, auto_gaps.GapError) as e:
             self._json(400, {"error": str(e), "code": "invalid"})
+        except LookupError:
+            self._json(404, {"error": "Nicht gefunden.", "code": "not_found"})
         except (ValueError, json.JSONDecodeError):
             self._json(400, {"error": "Ungültige Anfrage.", "code": "bad_request"})
         except Exception as e:  # noqa: BLE001
@@ -337,12 +354,39 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/auto/jobs/(\d{1,12})/feedback", route)
         if m:
             return self._feedback(int(m.group(1)))
+        m = re.fullmatch(r"/api/auto/jobs/(\d{1,12})/status", route)
+        if m:
+            return self._auto(lambda: archive_job(auto_db(), int(m.group(1)), self._auto_body(1000)))
+        m = re.fullmatch(r"/api/auto/questions/(\d{1,12})", route)
+        if m:
+            def ans():
+                b = self._auto_body(2000)
+                return auto_gaps.answer(auto_db(), int(m.group(1)), b.get("answer"), b.get("evidence", ""))
+            return self._auto(ans)
+        if route == "/api/auto/skills":
+            def add():
+                b = self._auto_body(2000)
+                if not all(isinstance(b.get(k, ""), str) for k in ("name", "status", "evidence")):
+                    raise ValueError("Text erwartet")
+                sid = auto_gaps.upsert_skill(auto_db(), b.get("name", ""), b.get("status", ""), b.get("evidence", ""), "manuell")
+                return {"id": sid, "skills": auto_gaps.list_skills(auto_db())}
+            return self._auto(add)
         if route != "/api/cv":
             return self._json(404, {"error": "nicht gefunden"})
         def store(cv):
             save_cv(cv)
             self._json(200, {"ok": True})
         self._api_write(store)
+
+    def do_DELETE(self):
+        m = re.fullmatch(r"/api/auto/skills/(\d{1,12})", self.path.split("?", 1)[0])
+        if not m:
+            return self._json(404, {"error": "nicht gefunden"})
+        def delete():
+            if not auto_db().execute("DELETE FROM skills WHERE id = ?", (int(m.group(1)),)).rowcount:
+                raise LookupError
+            return {"skills": auto_gaps.list_skills(auto_db())}
+        self._auto(delete)
 
     def _job(self):
         try:

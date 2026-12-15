@@ -2177,6 +2177,60 @@ def t64(b):
         assert d["last"]["errors"] == [], d          # keine relevanten Stellen → nichts zu prüfen, kein Fehler
 
 
+@story("US-65", "Gemini statt Claude, Review-Queue: Lücken sehen, Skill-Fragen beantworten, Skill-Datenbank pflegen")
+def t65(b):
+    sys.path.insert(0, str(ROOT / "tests")); import test_auto as ta
+    with ta.MockBA(ta.BA_OFFERS, ta.BA_DETAILS) as ba, ta.MockGemini() as gem, \
+            server(env={"BA_BASE_URL": ba.url, "ALLOW_PRIVATE_FETCH": "1", "AUTO_EMBEDDER": "hash", "GEMINI_BASE_URL": gem.url}) as (base, data):
+        full = json.loads((ROOT / "tests/fixtures/beispiel-lebenslauf.json").read_text(encoding="utf-8"))
+        full.update({k: v for k, v in ta.CV.items() if k not in ("personal", "hobbies")})
+        full["personal"].update(title=ta.CV["personal"]["title"])
+        http("PUT", base + "/api/cv", json.dumps(full).encode(), {"Content-Type": "application/json"})
+        ctx, pg, errs = open_app(b, base)
+        pg.wait_for_function("document.getElementById('ng-auto').style.display === ''")
+        pg.click("#nb-review"); pg.wait_for_selector("#rq-nojobs")
+        assert "Keine offenen Fragen" in pg.inner_text("#rq-questions")
+        pg.click("#nb-autoset"); pg.wait_for_selector("#as-provider")
+        pg.fill("#as-text", "Softwareentwicklung mit Python, Docker, Kubernetes, IT-Support")
+        pg.fill("#as-keywords", "Python"); pg.fill("#as-locations", "Hamburg"); pg.fill("#as-exclude", "Senior")
+        pg.fill("#as-age", "100"); pg.fill("#as-threshold", "0")
+        pg.select_option("#as-provider", "gemini")
+        assert pg.input_value("#as-aimodel") == "gemini-3.8-flash" and not pg.is_visible("#as-batch")
+        assert pg.input_value("#as-text").startswith("Softwareentwicklung"), "Anbieterwechsel lässt Eingaben stehen"
+        pg.fill("#as-key", "AIza-test-gemini-1234"); pg.click("#as-save"); pg.wait_for_selector("#as-msg.ok")
+        cfg = json.loads(http("GET", base + "/api/auto/settings")[2])
+        assert all(v == {"provider": "gemini", "model": "gemini-3.8-flash"} for v in cfg["settings"]["providers"].values())
+        assert cfg["keys"] == {"gemini": "•••1234"} and pg.input_value("#as-provider") == "gemini"
+        pg.select_option("#as-provider", "custom")
+        assert pg.is_visible("#as-baseurl") and pg.get_attribute("#as-key", "placeholder") == "optional"
+        pg.select_option("#as-provider", "gemini")
+        assert "•••1234" in pg.get_attribute("#as-key", "placeholder")
+        pg.click("#nb-feed"); pg.wait_for_selector("#af-search"); pg.click("#af-search")
+        pg.wait_for_function("document.querySelectorAll('.af-req').length === 2", timeout=30000)
+        assert all("gemini-3.8-flash:generateContent" in q["path"] and q["key"] == "AIza-test-gemini-1234" for q in gem.requests)
+        assert "in Bearbeitung" not in pg.inner_text("#af-checks"), "ohne Batch API"
+        pg.click("#nb-review"); pg.wait_for_selector("#rq-list .rq-job")
+        assert len(pg.locator(".rq-job").all()) == 2
+        job = pg.locator(".rq-job").first
+        assert "100 % der Muss-Anforderungen erfüllt · 1 offene Frage" in job.inner_text(), job.inner_text()
+        assert "✓ Python" in job.inner_text() and "? Kubernetes" in job.inner_text()
+        q = pg.locator(".rq-q"); assert q.count() == 1 and "Kubernetes" in q.inner_text() and "Docker (Container)" in q.inner_text()
+        q.locator(".rq-ev").fill("Kurs an der Uni"); q.locator(".rq-has").click()
+        pg.wait_for_selector("#rq-noq")
+        assert "✓ Kubernetes" in pg.inner_text("#rq-list") and "Kurs an der Uni" in pg.inner_text("#rq-skills")
+        pg.fill("#rq-skill-name", "SAP"); pg.select_option("#rq-skill-status", "has_not"); pg.click("#rq-skill-add")
+        pg.wait_for_function("document.querySelectorAll('.rq-skill').length === 2")
+        pg.locator(".rq-skill", has_text="SAP").locator(".rq-del").click()
+        pg.wait_for_function("document.querySelectorAll('.rq-skill').length === 1")
+        pg.locator(".rq-job").last.locator(".rq-archive").click()
+        pg.wait_for_function("document.querySelectorAll('.rq-job').length === 1")
+        for w in (390, 820, 1024, 1440):
+            pg.set_viewport_size({"width": w, "height": 900})
+            if w <= 900: pg.evaluate("setView('edit')")
+            assert no_hscroll(pg), f"horizontales Scrollen bei {w}px"
+        assert not errs, errs; ctx.close()
+
+
 # ───────── Runner ─────────
 if __name__ == "__main__":
     only = set(sys.argv[1:])

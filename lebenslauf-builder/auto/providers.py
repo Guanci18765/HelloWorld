@@ -204,7 +204,7 @@ def make_provider(step: str, settings: dict, keys: Keystore, claude_client=None)
         return make_claude(keys, model, claude_client)
     key = keys.get(provider)
     if not key and provider != "custom":
-        raise ProviderError(f"Kein Key für {provider} hinterlegt (Suche & Automatik → Anbieter).")
+        raise ProviderError(f"Kein Key für {provider} hinterlegt (Suche & Automatik → KI-Anbieter).")
     return HttpProvider(provider, key, model, settings.get("custom_base_url", ""))
 
 
