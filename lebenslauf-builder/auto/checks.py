@@ -1,4 +1,5 @@
 """Etappe 3: Verifizierung („passt die Stelle wirklich?“) und Extraktion (Anforderungen als JSON).
+Danach Etappe 4: Gap-Check (auto/gaps.py), synchron.
 
 Nur Stellen über der Relevanz-Schwelle werden verifiziert, nur verifizierte extrahiert. Claude über die Batch API
 (50 % günstiger, Ergebnis nach Minuten bis Stunden), andere Anbieter synchron. Ergebnisse werden per custom_id
@@ -8,7 +9,7 @@ import threading
 from collections.abc import Callable
 
 import jobs
-from . import providers
+from . import gaps, providers
 from .db import Database, now
 from .keystore import Keystore
 from .providers import JsonRequest, ProviderError, Result
@@ -245,7 +246,7 @@ def run_checks(db: Database, settings: dict, keys: Keystore, cv: dict | None, cl
     if not CHECK_LOCK.acquire(blocking=False):
         raise ChecksBusy("Es läuft bereits eine Prüfung.")
     try:
-        counts = {"verified": 0, "rejected": 0, "extracted": 0, "failed": 0, "submitted": 0, "pending": 0}
+        counts = {"verified": 0, "rejected": 0, "extracted": 0, "ready": 0, "questions": 0, "failed": 0, "submitted": 0, "pending": 0}
         errors: list[str] = []
         try:
             _run(db, settings, keys, cv, claude_client, make, counts, errors)
@@ -293,11 +294,13 @@ def _run(db: Database, settings: dict, keys: Keystore, cv: dict | None, claude_c
         except ProviderError as e:
             errors.append(str(e))
             break
+    gaps.run_gaps(db, settings, keys, cv_text, claude_client, make, counts, errors, MAX_ATTEMPTS, MAX_ITEMS)
 
 
 def status(db: Database) -> dict:
     pending = db.one("SELECT COUNT(*) AS n, COALESCE(SUM(item_count), 0) AS items FROM batches WHERE status = 'pending'")
     jobs_ = {r["status"]: r["n"] for r in db.all("""SELECT status, COUNT(*) AS n FROM jobs
-                                                    WHERE status IN ('verified', 'rejected', 'extracted') GROUP BY status""")}
+                                                    WHERE status IN ('verified', 'rejected', 'extracted', 'ready') GROUP BY status""")}
     return {"running": CHECK_LOCK.locked(), "pendingBatches": pending["n"], "pendingItems": pending["items"],
-            "jobs": {k: jobs_.get(k, 0) for k in ("verified", "rejected", "extracted")}, "last": db.get_setting("checks_last")}
+            "jobs": {k: jobs_.get(k, 0) for k in ("verified", "rejected", "extracted", "ready")},
+            "openQuestions": db.one("SELECT COUNT(*) FROM questions WHERE status = 'open'")[0], "last": db.get_setting("checks_last")}

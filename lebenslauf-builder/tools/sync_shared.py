@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import ai  # noqa: E402
 import jobs  # noqa: E402
+from auto import settings as auto_settings  # noqa: E402
 
 START, END = "/*SHARED-START*/", "/*SHARED-END*/"
 
@@ -35,6 +36,7 @@ def shared():
         "importSystem": ai.IMPORT_SYSTEM, "importTool": ai.IMPORT_TOOL, "pingTool": ai.PING_TOOL,
         "providers": {k: {"label": v["label"], "model": v["model"]} for k, v in ai.PROVIDERS.items()},
         "maxPdf": ai.MAX_PDF, "toolHint": ai.TOOL_HINT, "thinkReserve": ai.THINK_RESERVE,
+        "autoClaude": auto_settings.DEFAULTS["providers"],
     }
 
 

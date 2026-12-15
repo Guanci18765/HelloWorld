@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT))
 import anthropic  # noqa: E402
 
 from auto import db as dbmod  # noqa: E402
-from auto import checks, embed, filters, pipeline, providers, settings, sources  # noqa: E402
+from auto import checks, embed, gaps, filters, pipeline, providers, settings, sources  # noqa: E402
 from auto.db import Database  # noqa: E402
 from auto.keystore import Keystore, KeystoreError  # noqa: E402
 from auto.pricing import Usage, cost_usd  # noqa: E402
@@ -313,8 +313,14 @@ class SettingsTest(unittest.TestCase):
         for patch in bad:
             with self.subTest(patch=patch), self.assertRaises(settings.SettingsError):
                 settings.validate(patch, settings.DEFAULTS)
-        ok = settings.validate({"custom_base_url": "http://localhost:11434/v1",
-                                "providers": {"verify": {"provider": "custom", "model": "llama3"}}}, settings.DEFAULTS)
+        local = {"custom_base_url": "http://localhost:11434/v1", "providers": {"verify": {"provider": "custom", "model": "llama3"}}}
+        with self.assertRaises(settings.SettingsError):
+            settings.validate(local, settings.DEFAULTS)              # http/lokal nur mit AI_ALLOW_LOCAL=1
+        os.environ["AI_ALLOW_LOCAL"] = "1"
+        try:
+            ok = settings.validate(local, settings.DEFAULTS)
+        finally:
+            del os.environ["AI_ALLOW_LOCAL"]
         self.assertEqual(ok["providers"]["verify"]["provider"], "custom")
 
     def test_save_and_load(self):
@@ -677,15 +683,64 @@ CV = {"personal": {"name": "Max Muster", "title": "Werkstudent IT", "email": "ma
 
 
 def check_reply(body: dict) -> dict:
+    """Claude: Antwort je Schritt (am Schema erkennbar)."""
+    return reply_for(body["output_config"]["format"]["schema"]["properties"], body["messages"][0]["content"])
+
+
+def reply_for(props: dict, text: str) -> dict:
     """Antwort je Schritt (am Schema erkennbar). Bäcker-Stellen passen nicht."""
-    props = body["output_config"]["format"]["schema"]["properties"]
-    text = body["messages"][0]["content"]
+    if "items" in props:                                   # Gap-Check: Kubernetes ist „ähnlich“ (Docker), Rest unbekannt
+        import re as _re
+        out = []
+        for i, term in _re.findall(r"^(\d+)\. (.+) \((?:Muss|Kann)\)$", text, _re.M):
+            if "Kubernetes" in term:
+                out.append({"id": int(i), "kind": "similar", "cv_evidence": "", "suggestion": "Docker (Container)"})
+            elif "Git" == term:
+                out.append({"id": int(i), "kind": "renamed", "cv_evidence": "Python-Tools", "suggestion": "Git"})
+            else:
+                out.append({"id": int(i), "kind": "unknown", "cv_evidence": "", "suggestion": ""})
+        return {"items": out}
     if "decision" in props:
         bad = "Bäcker" in text or "Brot" in text
         return {"decision": "passt_nicht" if bad else "passt", "seniority": "passt", "field_match": not bad,
                 "dealbreakers": ["Fachfremd"] if bad else [], "reason": "Fachfremd." if bad else "Passt zum Profil."}
     return {"muss": ["Studium der Informatik", "Python", "Docker", "Deutsch fließend"], "kann": ["Kubernetes"],
             "keywords": ["Python", "Docker", "Kubernetes", "Informatik"]}
+
+
+class MockGemini:
+    """Gemini generateContent mit erzwungenem Funktionsaufruf. Antwortet wie reply_for."""
+
+    def __init__(self):
+        outer = self
+        self.requests: list[dict] = []
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+                outer.requests.append({"path": self.path, "body": body, "key": self.headers.get("x-goog-api-key")})
+                fd = body["tools"][0]["functionDeclarations"][0]
+                args = reply_for(fd["parameters"]["properties"], body["contents"][0]["parts"][-1]["text"])
+                b = json.dumps({"candidates": [{"content": {"parts": [{"functionCall": {"name": fd["name"], "args": args}}]}}]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+
+    def __enter__(self):
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *a):
+        self.httpd.shutdown()
+        self.httpd.server_close()
 
 
 def _job(db, title, text, score, status="scored"):
@@ -771,12 +826,19 @@ class ChecksTest(unittest.TestCase):
             for b in mock.batches.values():
                 b["status"] = "ended"
             r = checks.run_checks(self.db, self.cfg, self.keys, CV, claude_client=client)
-            self.assertEqual((r["counts"]["extracted"], r["counts"]["pending"]), (1, 0))
-            self.assertEqual(self.db.one("SELECT status FROM jobs WHERE id = ?", (good,))["status"], "extracted")
+            self.assertEqual({k: r["counts"][k] for k in ("extracted", "pending", "ready", "questions")},
+                             {"extracted": 1, "pending": 0, "ready": 1, "questions": 1}, "Gap-Check läuft direkt danach (synchron)")
+            self.assertEqual(self.db.one("SELECT status FROM jobs WHERE id = ?", (good,))["status"], "ready")
+            gap = mock.requests[-1]
+            self.assertEqual((gap["path"].split("?")[0], gap["body"]["model"]), ("/v1/messages", "claude-sonnet-5-5"))
+            self.assertIn("0. Kubernetes (Kann)", gap["body"]["messages"][0]["content"], "nur was der Code nicht klären kann")
+            self.assertNotIn("Python (Muss)", gap["body"]["messages"][0]["content"])
+            q = self.db.one("SELECT * FROM questions")
+            self.assertEqual((q["term"], q["kind"], q["suggestion"], q["job_id"]), ("Kubernetes", "similar", "Docker (Container)", good))
             res = json.loads(self.db.one("SELECT result FROM job_checks WHERE job_id = ? AND kind = 'extract'", (good,))["result"])
             self.assertEqual(res["kann"], ["Kubernetes"])
             calls = self.db.all("SELECT * FROM llm_calls ORDER BY id")
-            self.assertEqual([(c["step"], c["batch"], c["ok"]) for c in calls], [("verify", 1, 1)] * 2 + [("extract", 1, 1)])
+            self.assertEqual([(c["step"], c["batch"], c["ok"]) for c in calls], [("verify", 1, 1)] * 2 + [("extract", 1, 1), ("gaps", 0, 1)])
             self.assertTrue(all(c["cost_usd"] > 0 for c in calls))
             self.assertEqual(self.db.one("SELECT COUNT(*) FROM batches WHERE status = 'ended'")[0], 2)
             self.assertEqual(checks.status(self.db)["pendingBatches"], 0)
@@ -806,12 +868,13 @@ class ChecksTest(unittest.TestCase):
             cfg = {**self.cfg, "use_batch": False}
             n = len(mock.requests)
             r = checks.run_checks(self.db, cfg, self.keys, CV, claude_client=client)
-            self.assertEqual((r["counts"]["verified"], r["counts"]["extracted"]), (1, 1), "synchron: beide Schritte in einem Lauf")
-            self.assertEqual([q["path"].split("?")[0] for q in mock.requests[n:]], ["/v1/messages"] * 2)
+            self.assertEqual((r["counts"]["verified"], r["counts"]["extracted"], r["counts"]["ready"]), (1, 1, 1), "synchron: alle Schritte in einem Lauf")
+            self.assertEqual(r["counts"]["questions"], 1)
+            self.assertEqual([q["path"].split("?")[0] for q in mock.requests[n:]], ["/v1/messages"] * 3)
             self.assertEqual(mock.requests[n]["body"]["fallbacks"], "default", "Sonnet synchron mit Fallbacks")
             self.assertIn(providers.FALLBACK_BETA, mock.requests[n]["headers"]["anthropic-beta"])
             self.assertNotIn("fallbacks", mock.requests[n + 1]["body"], "Haiku ohne Fallbacks")
-            self.assertEqual(self.db.one("SELECT status FROM jobs WHERE id = ?", (b2,))["status"], "extracted")
+            self.assertEqual(self.db.one("SELECT status FROM jobs WHERE id = ?", (b2,))["status"], "ready")
 
             c = _job(self.db, "Data Engineer", JOB_TEXT, 0.9)
             mock.raw_text = "kein json"
@@ -839,6 +902,31 @@ class ChecksTest(unittest.TestCase):
             row = self.db.one("SELECT * FROM llm_calls")
             self.assertEqual((row["provider"], row["ok"], row["error"]), ("openai", 0, "Antwort passt nicht zum Schema."))
 
+    def test_gemini_full_chain(self):
+        good = _job(self.db, "Python-Entwickler", JOB_TEXT, 0.9)
+        baker = _job(self.db, "Bäcker", "Brot backen. " * 30, 0.8)
+        self.keys.update({"gemini": "AIza-test-gemini-1234"})
+        cfg = settings.validate({"providers": {st: {"provider": "gemini", "model": "gemini-3.8-flash"} for st in settings.STEPS}}, self.cfg)
+        with MockGemini() as g:
+            os.environ["GEMINI_BASE_URL"] = g.url
+            try:
+                r = checks.run_checks(self.db, cfg, self.keys, CV)
+            finally:
+                del os.environ["GEMINI_BASE_URL"]
+        self.assertEqual({k: r["counts"][k] for k in ("verified", "rejected", "extracted", "ready", "questions", "submitted", "failed")},
+                         {"verified": 1, "rejected": 1, "extracted": 1, "ready": 1, "questions": 1, "submitted": 0, "failed": 0}, r)
+        self.assertEqual(r["errors"], [])
+        self.assertEqual(len(g.requests), 4, "2× Verifizierung, 1× Extraktion, 1× Gap-Check, alles synchron")
+        self.assertTrue(all(q["key"] == "AIza-test-gemini-1234" and "gemini-3.8-flash:generateContent" in q["path"] for q in g.requests))
+        self.assertNotIn("additionalProperties", json.dumps(g.requests[0]["body"]["tools"]), "Gemini kennt das Feld nicht")
+        self.assertIn("Kenntnisse: Python, Docker", g.requests[0]["body"]["systemInstruction"]["parts"][0]["text"])
+        st = {x["id"]: x["status"] for x in self.db.all("SELECT id, status FROM jobs")}
+        self.assertEqual((st[good], st[baker]), ("ready", "rejected"))
+        self.assertEqual({c["provider"] for c in self.db.all("SELECT provider FROM llm_calls")}, {"gemini"})
+        self.assertEqual(self.db.one("SELECT COUNT(*) FROM batches")[0], 0)
+        rv = gaps.review(self.db)
+        self.assertEqual([q["term"] for q in rv["questions"]], ["Kubernetes"])
+
     def test_busy(self):
         checks.CHECK_LOCK.acquire()
         try:
@@ -847,6 +935,82 @@ class ChecksTest(unittest.TestCase):
             self.assertTrue(checks.status(self.db)["running"])
         finally:
             checks.CHECK_LOCK.release()
+
+
+class GapsTest(unittest.TestCase):
+    def setUp(self):
+        self.db = Database(":memory:")
+        self.cv = checks.cv_to_text(CV)
+
+    def test_code_check(self):
+        sk = gaps.load_skills(self.db)
+        self.assertEqual(gaps.code_check("Sehr gute Kenntnisse in Python und Docker", self.cv, sk), ("cv", "Python, Docker"))
+        self.assertEqual(gaps.code_check("Studium der Informatik oder vergleichbar", self.cv, sk)[0], "cv")
+        self.assertEqual(gaps.code_check("Python und Kubernetes", self.cv, sk), (None, ""), "ein Teil fehlt → KI")
+        self.assertEqual(gaps.code_check("Freude an Kundenkontakt", self.cv, sk), (None, ""))
+        self.assertEqual(gaps.code_check("Backend", self.cv, sk), ("cv", "Backend"), "wörtlich im Lebenslauf")
+        gaps.upsert_skill(self.db, "Kubernetes", "has_not", "", "Frage")
+        gaps.upsert_skill(self.db, "Freude an Kundenkontakt", "has", "Support im Werkstudentenjob", "Frage")
+        sk = gaps.load_skills(self.db)
+        self.assertEqual(gaps.code_check("Python und Kubernetes", self.cv, sk), ("has_not", ""))
+        self.assertEqual(gaps.code_check("freude an kundenkontakt", self.cv, sk), ("skill", "Support im Werkstudentenjob"))
+        with self.assertRaises(gaps.GapError):
+            gaps.upsert_skill(self.db, " ", "has", "", "x")
+        with self.assertRaises(gaps.GapError):
+            gaps.upsert_skill(self.db, "Go", "vielleicht", "", "x")
+
+    def test_classification_needs_real_evidence(self):
+        items = [{"term": t, "importance": "must"} for t in ("A", "B", "C", "D", "E")]
+        gaps.apply_classification(items, {"items": [
+            {"id": 0, "kind": "covered", "cv_evidence": "B.Sc. Informatik", "suggestion": ""},
+            {"id": 1, "kind": "renamed", "cv_evidence": "Python-Tools", "suggestion": "Python-Skripte"},
+            {"id": 2, "kind": "covered", "cv_evidence": "10 Jahre Führungserfahrung", "suggestion": ""},
+            {"id": 3, "kind": "similar", "cv_evidence": "", "suggestion": ""},
+            {"id": True, "kind": "covered", "cv_evidence": "Python", "suggestion": ""}]}, self.cv)
+        self.assertEqual([i["status"] for i in items], ["cv", "renamed", "unknown", "unknown", "unknown"],
+                         "erfundener Beleg, leerer Vorschlag und fehlende id → unknown")
+        self.assertEqual(items[1]["suggestion"], "Python-Skripte")
+        gaps.apply_classification(items, None, self.cv)
+        self.assertTrue(all(i["status"] == "unknown" for i in items))
+
+    def test_questions_answers_review(self):
+        jid = _job(self.db, "Python-Entwickler", JOB_TEXT, 0.9, status="ready")
+        items = [{"term": "Python", "importance": "must", "status": "cv", "evidence": "Python", "suggestion": ""},
+                 {"term": "Kubernetes", "importance": "nice", "status": "similar", "evidence": "", "suggestion": "Docker"},
+                 {"term": "Jenkins", "importance": "must", "status": "unknown", "evidence": "", "suggestion": ""},
+                 {"term": "SAP", "importance": "must", "status": "unknown", "evidence": "", "suggestion": ""}]
+        self.db.execute("INSERT INTO job_checks(job_id, kind, result, provider, model, at) VALUES(?, 'gaps', ?, 'x', 'x', 'x')",
+                        (jid, json.dumps({"items": items})))
+        self.assertEqual(gaps.create_questions(self.db, jid, items), 3)
+        self.assertEqual(gaps.create_questions(self.db, jid, items), 0, "nie doppelt fragen")
+        r = gaps.review(self.db)
+        self.assertEqual([q["term"] for q in r["questions"]], ["Jenkins", "SAP", "Kubernetes"], "Muss zuerst")
+        job = r["jobs"][0]
+        self.assertEqual((job["fit"], job["openQuestions"], job["title"]), (round(1 / 3, 3), 3, "Python-Entwickler"))
+        q = {x["term"]: x["id"] for x in r["questions"]}
+        gaps.answer(self.db, q["Jenkins"], "has", "  CI im Uni-Projekt ")
+        gaps.answer(self.db, q["Kubernetes"], "similar")
+        gaps.answer(self.db, q["SAP"], "skip")
+        with self.assertRaises(gaps.GapError):
+            gaps.answer(self.db, q["SAP"], "has")
+        with self.assertRaises(LookupError):
+            gaps.answer(self.db, 999, "has")
+        sk = {s["name"]: s for s in gaps.list_skills(self.db)}
+        self.assertEqual((sk["Jenkins"]["status"], sk["Jenkins"]["evidence"]), ("has", "CI im Uni-Projekt"))
+        self.assertEqual((sk["Kubernetes"]["status"], sk["Kubernetes"]["evidence"]), ("similar_confirmed", "Docker"))
+        self.assertNotIn("SAP", sk)
+        r = gaps.review(self.db)
+        self.assertEqual(r["questions"], [])
+        st = {i["term"]: i["status"] for i in r["jobs"][0]["items"]}
+        self.assertEqual(st, {"Python": "cv", "Kubernetes": "skill", "Jenkins": "skill", "SAP": "unknown"})
+        self.assertEqual(r["jobs"][0]["fit"], round(2 / 3, 3))
+        self.assertEqual(gaps.create_questions(self.db, jid, items), 0, "übersprungene Fragen kommen nicht wieder")
+
+        q2 = self.db.execute("INSERT INTO questions(job_id, term, kind, created_at) VALUES(?, 'Go', 'unknown', 'x')", (jid,)).lastrowid
+        with self.assertRaises(gaps.GapError):
+            gaps.answer(self.db, q2, "similar")
+        with self.assertRaises(gaps.GapError):
+            gaps.answer(self.db, q2, "has", "x" * 301)
 
 
 @unittest.skipUnless(os.environ.get("AUTO_REAL_EMBED") == "1", "echtes Modell nur mit AUTO_REAL_EMBED=1 (Download)")
@@ -991,15 +1155,17 @@ class ServerTest(unittest.TestCase):
         def drained(d):
             for b in list(self.claude.batches.values()):
                 b["status"] = "ended"
-            return d["pendingBatches"] == 0 and not d["running"] and d["jobs"]["extracted"] == 2
-        d = self.wait(drained, "Batches abgeholt, Extraktion fertig")
+            return d["pendingBatches"] == 0 and not d["running"] and d["jobs"]["ready"] == 2
+        d = self.wait(drained, "Batches abgeholt, Extraktion und Gap-Check fertig")
         self.assertEqual(d["last"]["errors"], [])
-        items = self.call("GET", "/api/auto/jobs?status=extracted")[1]["items"]
+        items = self.call("GET", "/api/auto/jobs?status=ready")[1]["items"]
         self.assertEqual(sorted(i["title"] for i in items), ["Python-Entwickler (m/w/d)", "Werkstudent IT-Support (m/w/d)"])
         self.assertEqual(items[0]["verify"]["decision"], "passt")
         self.assertEqual(items[0]["extract"]["kann"], ["Kubernetes"])
-        models = {r["params"]["model"] for q in self.claude.requests for r in q["body"]["requests"]}
-        self.assertEqual(models, {"claude-sonnet-5-5", "claude-haiku-5-5"})
+        batch = {(q["body"]["requests"][0]["params"]["model"]) for q in self.claude.requests if "requests" in q["body"]}
+        sync = {q["body"]["model"] for q in self.claude.requests if "requests" not in q["body"]}
+        self.assertEqual((batch, sync), ({"claude-sonnet-5-5", "claude-haiku-5-5"}, {"claude-sonnet-5-5"}), "Gap-Check synchron mit Sonnet")
+        self.assertEqual(len(self.call("GET", "/api/auto/jobs")[1]["items"]), 2, "„Aktuell“ enthält bewerbungsreife Stellen")
 
         self.assertEqual(self.call("PUT", "/api/auto/settings", {"relevance_threshold": 0})[0], 200)
         self.assertEqual(self.call("POST", "/api/auto/checks", {}), (202, {"started": True}))
@@ -1009,6 +1175,43 @@ class ServerTest(unittest.TestCase):
         usage = self.call("GET", "/api/auto/usage")[1]
         self.assertEqual((usage["steps"]["verify"]["calls"], usage["steps"]["extract"]["calls"]), (3, 2))
         self.assertGreater(usage["totalUsd"], 0)
+
+    def test_4_review_questions_skills(self):
+        st, r = self.call("GET", "/api/auto/review")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(r["jobs"]), 2)
+        self.assertEqual([q["term"] for q in r["questions"]], ["Kubernetes"], "nur einmal gefragt, obwohl zwei Stellen")
+        q = r["questions"][0]
+        self.assertEqual((q["kind"], q["suggestion"]), ("similar", "Docker (Container)"))
+        self.assertEqual(self.call("PUT", f"/api/auto/questions/{q['id']}", {"answer": "vielleicht"})[0], 400)
+        self.assertEqual(self.call("PUT", f"/api/auto/questions/{q['id']}", {"answer": "has"}, ctype="text/plain")[0], 400)
+        self.assertEqual(self.call("PUT", "/api/auto/questions/9999", {"answer": "has"})[0], 404)
+        st, d = self.call("PUT", f"/api/auto/questions/{q['id']}", {"answer": "has", "evidence": "Kurs an der Uni"})
+        self.assertEqual((st, d), (200, {"ok": True}))
+        st, d = self.call("PUT", f"/api/auto/questions/{q['id']}", {"answer": "has"})
+        self.assertEqual((st, d["error"]), (400, "Diese Frage ist schon beantwortet."))
+        r = self.call("GET", "/api/auto/review")[1]
+        self.assertEqual(r["questions"], [])
+        k8s = [i for j in r["jobs"] for i in j["items"] if i["term"] == "Kubernetes"]
+        self.assertTrue(k8s and all(i["status"] == "skill" and i["evidence"] == "Kurs an der Uni" for i in k8s))
+        st, d = self.call("PUT", "/api/auto/skills", {"name": "SAP", "status": "has_not"})
+        self.assertEqual(st, 200)
+        self.assertEqual([(s["name"], s["status"], s["source"]) for s in d["skills"]], [("Kubernetes", "has", "Frage"), ("SAP", "has_not", "manuell")])
+        self.assertEqual(self.call("PUT", "/api/auto/skills", {"name": "X", "status": "egal"})[0], 400)
+        sap = d["skills"][1]["id"]
+        self.assertEqual(self.call("DELETE", f"/api/auto/skills/{sap}")[0], 200)
+        self.assertEqual(self.call("DELETE", f"/api/auto/skills/{sap}")[0], 404)
+        self.assertEqual([s["name"] for s in self.call("GET", "/api/auto/skills")[1]["skills"]], ["Kubernetes"])
+        jid = r["jobs"][0]["id"]
+        self.assertEqual(self.call("PUT", f"/api/auto/jobs/{jid}/status", {"status": "ready"})[0], 400)
+        self.assertEqual(self.call("PUT", f"/api/auto/jobs/{jid}/status", {"status": "archived"}), (200, {"ok": True}))
+        self.assertEqual(self.call("PUT", "/api/auto/jobs/9999/status", {"status": "archived"})[0], 404)
+        self.assertEqual(len(self.call("GET", "/api/auto/review")[1]["jobs"]), 1)
+        st, d = self.call("PUT", "/api/auto/settings", {"providers": {"verify": {"provider": "custom", "model": "llama"}},
+                                                         "custom_base_url": "http://localhost:11434/v1"})
+        self.assertEqual(st, 400)
+        self.assertIn("AI_ALLOW_LOCAL", d["error"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

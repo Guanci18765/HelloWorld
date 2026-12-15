@@ -144,6 +144,12 @@ def validate(patch: dict, current: dict | None = None) -> dict:
     s["custom_base_url"] = _str(s["custom_base_url"], "API-URL", 300)
     if any(prov[st]["provider"] == "custom" for st in STEPS) and not s["custom_base_url"]:
         raise SettingsError("Für „OpenAI-kompatibel“ bitte die API-URL angeben (z. B. Ollama).")
+    if s["custom_base_url"]:
+        import ai
+        try:
+            ai._validate_base(s["custom_base_url"])
+        except ai.ConfigError as e:
+            raise SettingsError(str(e)) from None
 
     t = s["relevance_threshold"]
     if isinstance(t, bool) or not isinstance(t, (int, float)) or not 0 <= t <= 1:
