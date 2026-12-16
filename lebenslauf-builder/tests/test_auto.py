@@ -592,6 +592,16 @@ class SourcesTest(unittest.TestCase):
         self.assertEqual({x.get("arbeitszeit") for x in sources.ba_queries({**base, "employment": ["werkstudent", "vollzeit"]})}, {None})
         q = sources.ba_queries({**base, "employment": ["praktikum"]})
         self.assertEqual({(x["angebotsart"], x.get("arbeitszeit")) for x in q}, {(34, None)})
+        q = sources.ba_queries({**base, "employment": ["ausbildung"]})
+        self.assertEqual({(x["angebotsart"], x.get("arbeitszeit")) for x in q}, {(4, None)})
+        q = sources.ba_queries({**base, "employment": ["teilzeit", "praktikum", "ausbildung"]})
+        self.assertEqual(sorted({(x["angebotsart"], x.get("arbeitszeit")) for x in q}), [(1, "tz"), (4, None), (34, None)])
+        self.assertEqual(sources.ba_offer_types({**base, "employment": [], "offer_types": [4]}), [4], "alte Einstellung ohne Auswahl")
+        o = {"referenznummer": "1-2-A", "stellenangebotsTitel": "Mechatroniker*in", "arbeitszeitVollzeit": True, "stellenangebotsart": "AUSBILDUNG"}
+        job = sources.ba_parse_offer(o)
+        self.assertEqual(job.raw, {"arbeitszeit": ["vz", "ausbildung"]})
+        self.assertIsNone(filters.employment_reason(job, ["ausbildung"]))
+        self.assertEqual(filters.employment_reason(job, ["werkstudent"]), "Anstellungsart: Ausbildung/Duales Studium, Vollzeit")
         o = {"referenznummer": "1-2-S", "stellenangebotsTitel": "Dev", "arbeitszeitVollzeit": True, "arbeitszeitTeilzeitFlexibel": False}
         self.assertEqual(sources.ba_parse_offer(o).raw, {"arbeitszeit": ["vz"]})
         self.assertEqual(settings.validate({"profile": {"employment": ["vollzeit", "werkstudent", "werkstudent"]}}, settings.DEFAULTS)["profile"]["employment"],
@@ -666,6 +676,10 @@ class FiltersTest(unittest.TestCase):
         self.assertEqual(det(title="Dev", raw={"job_types": ["Full-Time"]}), {"vollzeit"})
         self.assertEqual(det(title="Aushilfe", text="Minijob auf 556 € Basis"), {"minijob"})
         self.assertEqual(det(title="Praktikum IT (m/w/d)"), {"praktikum"})
+        self.assertEqual(det(title="Ausbildung zum Fachinformatiker (m/w/d)"), {"ausbildung"})
+        self.assertEqual(det(title="Duales Studium Informatik"), {"ausbildung"})
+        self.assertEqual(det(title="Python Dev", text="Vollzeit. Abgeschlossene Ausbildung oder Studium."), {"vollzeit"},
+                         "Ausbildung als Voraussetzung ist keine Ausbildungsstelle")
         self.assertEqual(det(title="Dev", text=""), set())
         reason = filters.employment_reason
         ws = ["werkstudent"]

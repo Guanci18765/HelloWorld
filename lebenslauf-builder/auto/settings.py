@@ -4,6 +4,7 @@ import re
 
 from .db import Database
 
+EMPLOYMENT = ("werkstudent", "teilzeit", "minijob", "praktikum", "ausbildung", "vollzeit")   # = filters.EMPLOYMENT
 STEPS = ("search", "verify", "extract", "gaps", "tailor", "letter", "audit")
 PROVIDERS = ("anthropic", "gemini", "openai", "custom")
 HAIKU, SONNET = "claude-haiku-5-5", "claude-sonnet-5-5"
@@ -23,7 +24,7 @@ DEFAULTS: dict = {
         "salary_min": None,         # Jahresbrutto in Euro; nur gefiltert, wenn die Anzeige ein Gehalt nennt
         "exclude": [],              # Ausschlusswörter (Titel/Firma)
         "offer_types": [1],
-        "employment": [],           # leer = egal; sonst werkstudent | teilzeit | minijob | praktikum | vollzeit         # Bundesagentur: 1 Arbeit, 4 Ausbildung/Duales Studium, 34 Praktikum/Trainee
+        "employment": [],           # leer = egal; sonst werkstudent | teilzeit | minijob | praktikum | ausbildung | vollzeit         # Bundesagentur: 1 Arbeit, 4 Ausbildung/Duales Studium, 34 Praktikum/Trainee
         "max_age_days": 14,
     },
     "sources": {"ba": True, "adzuna": False, "arbeitnow": True, "rss": [], "web_search": False},
@@ -126,9 +127,9 @@ def validate(patch: dict, current: dict | None = None) -> dict:
     p["offer_types"] = sorted(set(p["offer_types"]))
     p["max_age_days"] = _int(p["max_age_days"], "Alter der Anzeige", 1, 100)
     emp = p["employment"]
-    if not isinstance(emp, list) or any(e not in ("werkstudent", "teilzeit", "minijob", "praktikum", "vollzeit") for e in emp):
-        raise SettingsError("Anstellungsart: werkstudent, teilzeit, minijob, praktikum oder vollzeit erwartet.")
-    p["employment"] = [e for e in ("werkstudent", "teilzeit", "minijob", "praktikum", "vollzeit") if e in emp]
+    if not isinstance(emp, list) or any(e not in EMPLOYMENT for e in emp):
+        raise SettingsError("Art der Stelle: " + ", ".join(EMPLOYMENT) + " erwartet.")
+    p["employment"] = [e for e in EMPLOYMENT if e in emp]
 
     src = _known(s["sources"], set(DEFAULTS["sources"]), "Quellen")
     src["ba"] = _bool(src["ba"], "Bundesagentur")

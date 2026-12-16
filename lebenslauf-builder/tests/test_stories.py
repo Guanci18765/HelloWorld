@@ -2408,7 +2408,7 @@ def t69(b):
         assert not errs, errs; ctx.close()
 
 
-@story("US-70", "Anstellungsart: nur Werkstudentenstellen im Feed, Vollzeit wird aussortiert (auch nachträglich)")
+@story("US-70", "Art der Stelle: nur Werkstudentenstellen im Feed, Vollzeit wird aussortiert (auch nachträglich)")
 def t70(b):
     sys.path.insert(0, str(ROOT / "tests")); import test_auto as ta
     today = time.strftime("%Y-%m-%d")
@@ -2428,8 +2428,13 @@ def t70(b):
         pg.click("#nb-feed"); pg.click("#af-search")
         pg.wait_for_function("document.querySelectorAll('#af-list .af-item').length === 2", timeout=20000)
         pg.click("#nb-autoset"); pg.wait_for_selector("#as-emp")
-        pg.check('.as-emp[value="werkstudent"]'); pg.click("#as-save"); pg.wait_for_selector("#as-msg.ok")
-        assert "1 gefundene Stelle wegen Anstellungsart aussortiert" in pg.inner_text("#as-msg"), pg.inner_text("#as-msg")
+        assert pg.inner_text("#as-emp-sum") == "Egal (alle Arten)"
+        assert not pg.locator("#as-offer").count(), "nur noch ein Feld für die Art der Stelle"
+        pg.click("#as-emp-sum"); pg.check('.as-emp[value="werkstudent"]')
+        assert pg.inner_text("#as-emp-sum") == "Werkstudent"
+        pg.click("#as-text"); assert not pg.is_visible('.as-emp[value="werkstudent"]'), "Klick daneben schließt das Menü"
+        pg.click("#as-save"); pg.wait_for_selector("#as-msg.ok")
+        assert "1 gefundene Stelle wegen Art der Stelle aussortiert" in pg.inner_text("#as-msg"), pg.inner_text("#as-msg")
         pg.click("#nb-feed"); pg.wait_for_function("document.querySelectorAll('#af-list .af-item').length === 1")
         assert "Werkstudent Python" in pg.inner_text("#af-list")
         pg.select_option("#af-filter", "filtered"); pg.wait_for_selector("#af-list")
@@ -2448,7 +2453,7 @@ def t70(b):
         assert "Werkstudent Python" in pg.inner_text("#af-list") and "Python-Entwickler" not in pg.inner_text("#af-list")
         pg.click("#nb-autoset"); pg.wait_for_selector("#as-emp")
         assert pg.is_checked('.as-emp[value="werkstudent"]')
-        pg.uncheck('.as-emp[value="werkstudent"]'); pg.click("#as-save"); pg.wait_for_selector("#as-msg.ok")
+        pg.click("#as-emp-sum"); pg.uncheck('.as-emp[value="werkstudent"]'); pg.click("#as-save"); pg.wait_for_selector("#as-msg.ok")
         assert "1 Stelle wieder im Feed" in pg.inner_text("#as-msg"), pg.inner_text("#as-msg")
         assert not errs, errs; ctx.close()
 
