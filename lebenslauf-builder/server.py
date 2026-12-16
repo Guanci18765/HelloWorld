@@ -201,6 +201,7 @@ def review_with_applications(db: Database) -> dict:
     r = auto_gaps.review(db)
     for j in r["jobs"]:
         j["application"] = auto_tailor.application(db, j["id"])
+    r["testMail"] = auto_send.test_info(auto_settings.load(db))
     return r
 
 
@@ -213,11 +214,13 @@ def application_cv(db: Database, app_id: int) -> dict | None:
 
 
 def send_application(db: Database, app_id: int, how: str) -> dict:
+    test = None
     if how == "send":
-        auto_send.send_email(db, auto_settings.load(db), auto_keystore(), app_id, lambda i: application_cv(db, i), render_pdf)
+        test = auto_send.send_email(db, auto_settings.load(db), auto_keystore(), app_id, lambda i: application_cv(db, i), render_pdf)
     else:
         auto_send.mark_manual(db, app_id)
-    return auto_tailor.application(db, db.one("SELECT job_id FROM applications WHERE id = ?", (app_id,))["job_id"])
+    app = auto_tailor.application(db, db.one("SELECT job_id FROM applications WHERE id = ?", (app_id,))["job_id"])
+    return {**app, "testMail": test} if test else app
 
 
 def update_application(db: Database, app_id: int, body: dict) -> dict:
@@ -612,6 +615,11 @@ class Handler(BaseHTTPRequestHandler):
                 db = auto_db()
                 return audit.run(db, auto_settings.load(db), auto_keystore(), use_ai=body.get("ai") is True)
             return self._auto(go_audit)
+        if route == "/api/auto/mail/test":
+            def go_test():
+                self._auto_body(1000)
+                return auto_send.send_test_mail(auto_settings.load(auto_db()), auto_keystore(), load_cv(), render_pdf)
+            return self._auto(go_test)
         m = re.fullmatch(r"/api/auto/applications/(\d{1,12})/(send|manual)", route)
         if m:
             def go():

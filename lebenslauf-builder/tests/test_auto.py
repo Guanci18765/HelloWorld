@@ -322,6 +322,8 @@ class SettingsTest(unittest.TestCase):
             {"providers": {"verify": {"provider": "foo", "model": "m"}}}, {"providers": {"verify": {"provider": "anthropic", "model": "a b"}}},
             {"providers": {"verify": {"provider": "custom", "model": "llama3"}}}, {"relevance_threshold": 2},
             {"sources": {"rss": ["ftp://x"]}}, {"smtp": {"from": "kein-mail"}}, {"embedding_model": "x"}, {"auto_send": "ja"},
+            {"test_mail": {"host": ""}}, {"test_mail": {"host": "a b"}}, {"test_mail": {"web_url": "javascript:alert(1)"}},
+            {"test_mail": {"enabled": "ja"}}, {"test_mail": {"x": 1}},
         ]
         for patch in bad:
             with self.subTest(patch=patch), self.assertRaises(settings.SettingsError):
@@ -1393,6 +1395,39 @@ class SendTest(unittest.TestCase):
         self.assertTrue(self.db.one("SELECT error FROM applications WHERE id = ?", (c,))[0].startswith("Auto-Versand:"))
         self.assertEqual(len(self.smtp.messages), 1)
 
+    def test_test_mode(self):
+        """Probe-Modus: alles ins Test-Postfach, ohne Login/Limit/Auto-Versand, Bewerbung bleibt freigegeben."""
+        test = settings.validate({"test_mail": {"enabled": True, "host": "127.0.0.1", "port": self.smtp.port}, "auto_send": True,
+                                  "weekly_limit": 0, "smtp": {"host": "", "user": "", "from": ""}}, self.cfg)
+        a = _approved_app(self.db)
+        r = self.go(a, test)
+        self.assertEqual(r, {"to": "jobs@alpha.example", "webUrl": "http://localhost:8025"})
+        m = self.smtp.parsed()
+        self.assertEqual((m["To"], m[send.TEST_HEADER]), ("jobs@alpha.example", "1"))
+        self.assertIn(send.TEST_FROM, m["From"])
+        self.assertEqual(next(m.iter_attachments()).get_content(), b"%PDF-1.7 test")
+        row = self.db.one("SELECT status, sent_at, error FROM applications WHERE id = ?", (a,))
+        self.assertEqual(tuple(row), ("approved", None, None), "Probe zählt nicht als gesendet")
+        self.assertEqual(send.sent_this_week(self.db), 0)
+        self.go(a, test)                                                       # beliebig oft wiederholbar
+        b = _approved_app(self.db, "Ohne Empfänger", recipient="")
+        self.assertEqual(self.go(b, test)["to"], send.TEST_TO)
+        self.assertFalse(send.auto_send(self.db, test, self.keys, b, self.cv_for, self.pdf_for), "kein Auto-Versand im Test-Modus")
+        self.assertEqual(len(self.smtp.messages), 3)
+        r = send.send_test_mail(test, self.keys, {"personal": {"name": "Max Müller"}}, self.pdf_for)
+        self.assertEqual((r["to"], self.smtp.parsed()["Subject"]), (send.TEST_TO, "Testbewerbung (Probe)"))
+        with self.assertRaisesRegex(send.SendError, "Test-Modus"):
+            send.send_test_mail(self.cfg, self.keys, {"personal": {}}, self.pdf_for)
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            dead = settings.validate({"test_mail": {"port": free.getsockname()[1]}}, test)
+        with self.assertRaisesRegex(send.SendError, "nicht erreichbar"):
+            self.go(a, dead)
+        with self.assertRaisesRegex(send.SendError, "nicht erreichbar"):
+            send.send_test_mail(dead, self.keys, {"personal": {}}, self.pdf_for)
+        self.assertIsNone(self.db.one("SELECT error FROM applications WHERE id = ?", (a,))[0])
+        self.assertEqual(send.tracker(self.db, test)["testMail"], {"enabled": True, "webUrl": "http://localhost:8025"})
+
     def test_tailor_recipient_subject(self):
         a = _approved_app(self.db, recipient="")
         jid = self.db.one("SELECT job_id FROM applications WHERE id = ?", (a,))[0]
@@ -1765,6 +1800,17 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.call("PUT", "/api/auto/keys", {"smtp_password": "geheim pw"})[0], 200)
         self.assertNotIn("geheim", json.dumps(self.call("GET", "/api/auto/settings")[1]))
         self.assertEqual(self.call("POST", f"/api/auto/applications/{aid}/send", {}, ctype="text/plain")[0], 400)
+        self.assertIn("Test-Modus", self.call("POST", "/api/auto/mail/test", {})[1]["error"])
+        st, d = self.call("PUT", "/api/auto/settings", {"test_mail": {"enabled": True, "host": "127.0.0.1", "port": self.smtp.port}})
+        self.assertEqual(st, 200, d)
+        self.assertTrue(self.call("GET", "/api/auto/review")[1]["testMail"]["enabled"])
+        st, a = self.call("POST", f"/api/auto/applications/{aid}/send", {})
+        self.assertEqual((st, a["status"], a["testMail"]["to"]), (200, "approved", "jobs@alpha.example"), a)
+        self.assertEqual(self.smtp.parsed()[send.TEST_HEADER], "1")
+        st, r = self.call("POST", "/api/auto/mail/test", {})
+        self.assertEqual((st, r["to"]), (200, send.TEST_TO), r)
+        self.assertEqual(self.call("PUT", "/api/auto/settings", {"test_mail": {"enabled": False}})[0], 200)
+        self.smtp.messages.clear()
         st, a = self.call("POST", f"/api/auto/applications/{aid}/send", {})
         self.assertEqual(st, 200, a)
         self.assertEqual((a["status"], a["channel"]), ("sent", "email"))

@@ -395,6 +395,7 @@ html, body { height: 100%; overflow: hidden; font-family: -apple-system, BlinkMa
 .tr-card { border-top: 1px dashed var(--border); padding: 6px 0; font-size: 12px; overflow-wrap: anywhere; }
 .tr-card select { width: 100%; margin-top: 4px; }
 .rq-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; align-items: center; }
+.tm-open { font-weight: 600; white-space: nowrap; }
 .rq-letter-text { margin-top: 6px; } .rq-rejected { margin-top: 6px; } .rq-rejected summary { cursor: pointer; }
 .rq-add { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; } .rq-add .finput { flex: 1; min-width: 140px; } .rq-add .fselect { width: auto; }
 .af-req { font-size: 12px; color: var(--text2); margin-top: 4px; overflow-wrap: anywhere; } .af-req b { color: var(--text); font-weight: 600; }
@@ -1055,7 +1056,7 @@ const NAV_META = {
   ai:             { title:'KI & Import',          sub:'Eigener API-Key und Import alter Lebensläufe (PDF)' },
   feed:           { title:'Job-Feed',             sub:'Gefundene Stellen nach Relevanz, mit 👍/👎 lernt die Suche' },
   dash:           { title:'Übersicht',            sub:'Funnel, Kosten, Zeitplan und Prüflauf' },
-  mail:           { title:'E-Mail-Versand',       sub:'Postfach, Wochenlimit und Auto-Versand' },
+  mail:           { title:'E-Mail-Versand',       sub:'Postfach, Wochenlimit, Auto-Versand und Test-Postfach' },
   tracker:        { title:'Tracker',              sub:'Stand deiner versendeten Bewerbungen' },
   review:         { title:'Review-Queue',         sub:'Bewerbungsreife Stellen, Lücken und Fragen zu deinen Skills' },
   autoset:        { title:'Suche & Automatik',    sub:'Wunschprofil, Filter und Quellen für die automatische Suche' },
@@ -3495,10 +3496,15 @@ async function dashAudit(ai) {
 }
 
 // ── E-Mail-Versand (Etappe 6) ──
+const safeUrl = u => /^https?:\/\//i.test(u || '') ? u : '';
+const testInboxLink = (url, label = 'Test-Postfach öffnen') => safeUrl(url)
+  ? `<a class="tm-open" href="${esc(url)}" target="_blank" rel="noopener noreferrer"><i class="ti ti-external-link"></i> ${label}</a>` : '';
+const testBanner = t => t && t.enabled ? `<div class="msg ok tm-banner">Test-Modus an: E-Mails gehen nur ins Test-Postfach, nicht an echte Empfänger. ${testInboxLink(t.webUrl)}</div>` : '';
+const msgHtml = (m, id) => m ? `<div class="msg ${m.type}" id="${id}">${esc(m.text)}${m.link ? ' ' + testInboxLink(m.link, 'Im Test-Postfach ansehen') : ''}</div>` : '';
 function renderMailEditor() {
   if (!AUTO.settings) return renderAutoSettingsEditor();          // lädt Einstellungen, dann neu zeichnen
-  const s = AUTO.settings;
-  return `
+  const s = AUTO.settings, t = s.test_mail;
+  return `${testBanner({ enabled: t.enabled, webUrl: t.web_url })}
     <div class="fgroup" id="as-mail"><div class="flabel"><span>Postfach</span><span class="fhint">dein eigenes Konto (SMTP)</span></div>
       <input class="finput" id="as-smtp-host" spellcheck="false" value="${esc(s.smtp.host)}" placeholder="SMTP-Server, z. B. smtp.gmx.net">
       <input class="finput" id="as-smtp-port" type="number" min="1" max="65535" value="${s.smtp.port}" style="margin-top:6px" title="587 = STARTTLS, 465 = SSL">
@@ -3510,19 +3516,37 @@ function renderMailEditor() {
       <input class="finput" id="as-weekly" type="number" min="0" max="200" value="${s.weekly_limit}">
       <label class="jb-sub" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="as-autosend" ${s.auto_send ? 'checked' : ''}> Auto-Versand: freigegebene Bewerbungen mit Empfänger sofort senden</label>
       <div class="jb-sub" style="margin-top:4px">Standard ist aus: dann geht nur etwas raus, wenn du in der Review-Queue auf „Per E-Mail senden“ klickst.</div></div>
+    <div class="fgroup" id="as-test"><div class="flabel"><span>Test-Postfach</span><span class="fhint">Probe-Modus mit Mailpit</span></div>
+      <label class="jb-sub" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="as-test-on" ${t.enabled ? 'checked' : ''}> Test-Modus: alle E-Mails gehen ins Test-Postfach statt an echte Empfänger</label>
+      <div class="jb-sub" style="margin-top:4px">Ohne Login, ohne Wochenlimit, ohne Auto-Versand. Die Bewerbung bleibt freigegeben und zählt nicht als gesendet. Start des Postfachs: <code>docker compose --profile test up -d</code></div>
+      <input class="finput" id="as-test-host" spellcheck="false" value="${esc(t.host)}" placeholder="Server, mit Docker Compose: mailpit" style="margin-top:6px" title="Docker Compose: mailpit · python server.py: localhost">
+      <input class="finput" id="as-test-port" type="number" min="1" max="65535" value="${t.port}" style="margin-top:6px" title="SMTP-Port von Mailpit (Standard 1025)">
+      <input class="finput" id="as-test-web" spellcheck="false" value="${esc(t.web_url)}" placeholder="Web-Oberfläche, z. B. http://localhost:8025" style="margin-top:6px">
+      <div class="rq-actions" style="margin-top:8px">${testInboxLink(t.web_url)}
+        <button class="add-btn" id="mail-test" style="width:auto;flex:none;margin:0;border-style:solid" onclick="mailTest()" ${t.enabled ? '' : 'disabled title="Erst Test-Modus einschalten und speichern"'}><i class="ti ti-send"></i> Testmail senden</button></div></div>
     <button class="save-btn" id="mail-save" onclick="mailSave()">Speichern</button>
-    ${AUTO.mailMsg ? `<div class="msg ${AUTO.mailMsg.type}" id="mail-msg">${esc(AUTO.mailMsg.text)}</div>` : '<div id="mail-msg"></div>'}`;
+    ${msgHtml(AUTO.mailMsg, 'mail-msg') || '<div id="mail-msg"></div>'}`;
+}
+async function mailTest() {
+  const btn = document.getElementById('mail-test');
+  btn.disabled = true; btn.textContent = 'Sende …';
+  try {
+    const r = await autoApi('POST', 'mail/test', {});
+    AUTO.mailMsg = { type: 'ok', text: `Testmail an ${r.to} ist im Test-Postfach.`, link: r.webUrl };
+  } catch (e) { AUTO.mailMsg = { type: 'err', text: e.message }; }
+  autoRerender('mail');
 }
 async function mailSave() {
   const v = id => document.getElementById(id).value;
   const num = (id, d) => { const x = v(id).trim(); return x === '' ? d : Math.round(+x); };
   const patch = { smtp: { host: v('as-smtp-host').trim(), port: num('as-smtp-port', 587), user: v('as-smtp-user').trim(), from: v('as-smtp-from').trim(),
-      starttls: document.getElementById('as-smtp-tls').checked }, weekly_limit: num('as-weekly', 10), auto_send: document.getElementById('as-autosend').checked };
+      starttls: document.getElementById('as-smtp-tls').checked }, weekly_limit: num('as-weekly', 10), auto_send: document.getElementById('as-autosend').checked,
+    test_mail: { enabled: document.getElementById('as-test-on').checked, host: v('as-test-host').trim(), port: num('as-test-port', 1025), web_url: v('as-test-web').trim() } };
   const pass = v('as-smtp-pass'), btn = document.getElementById('mail-save'), msg = document.getElementById('mail-msg');
   btn.disabled = true; btn.textContent = 'Speichere …'; msg.className = ''; msg.textContent = '';
   try {
     if (pass) AUTO.keys = (await autoApi('PUT', 'keys', { smtp_password: pass })).keys;
-    AUTO.settings = (await autoApi('PUT', 'settings', patch)).settings; AUTO.mailMsg = { type: 'ok', text: 'Gespeichert.' }; TR.data = null;
+    AUTO.settings = (await autoApi('PUT', 'settings', patch)).settings; AUTO.mailMsg = { type: 'ok', text: 'Gespeichert.' }; TR.data = null; RQ.data = null;
     autoRerender('mail');
   } catch (e) {                          // Eingaben bleiben stehen
     btn.disabled = false; btn.textContent = 'Speichern'; msg.className = 'msg err'; msg.textContent = e.message;
@@ -3550,7 +3574,7 @@ function rqChips(items) {
 function renderReviewEditor() {
   if (!RQ.data) { reviewLoad(); return '<p class="jb-sub">Lade …</p>'; }
   const { questions, jobs } = RQ.data;
-  let h = RQ.msg ? `<div class="msg ${RQ.msg.type}" id="rq-msg">${esc(RQ.msg.text)}</div>` : '';
+  let h = testBanner(RQ.data.testMail) + msgHtml(RQ.msg, 'rq-msg');
   h += `<div class="jb-card" id="rq-questions"><div class="jb-title">Fragen zu deinen Skills (${questions.length})</div>
     <div class="jb-sub">Jede Antwort landet in deiner Skill-Datenbank. Gefragt wird nie doppelt, erfunden wird nichts.</div>` +
     (questions.length ? questions.map(q => `<div class="rq-q" data-id="${q.id}">
@@ -3609,9 +3633,11 @@ function rqApp(j) {
     ? `<span class="chip ok rq-approved">Freigegeben</span>${btn('rq-unapprove', 'Freigabe zurückziehen', `rqUpdate(${j.id}, ${a.id}, { status: 'draft' })`)}`
     : btn('rq-approve', 'Freigeben', `rqUpdate(${j.id}, ${a.id}, { status: 'approved' })`, true)}
     ${btn('rq-pdf', '<i class="ti ti-download"></i> PDF', `rqPdf(${j.id})`)}${btn('rq-tailor', busy ? 'Passe an …' : 'Neu anpassen', `rqTailor(${j.id})`)}</div>`;
-  if (a.status === 'approved') h += `<div class="rq-actions rq-sendbox">${a.recipient ? btn('rq-send', busy ? 'Sende …' : '<i class="ti ti-send"></i> Per E-Mail senden', `rqSend(${j.id}, ${a.id})`, true) : ''}
+  const test = !!(RQ.data.testMail && RQ.data.testMail.enabled);
+  if (a.status === 'approved') h += `<div class="rq-actions rq-sendbox">${a.recipient || test ? btn('rq-send', busy ? 'Sende …' : (test ? '<i class="ti ti-flask"></i> Ans Test-Postfach senden' : '<i class="ti ti-send"></i> Per E-Mail senden'), `rqSend(${j.id}, ${a.id})`, true) : ''}
     ${btn('rq-manual', 'Manuell beworben', `rqManual(${j.id}, ${a.id})`)}
-    <span class="jb-sub">${a.recipient ? 'Geht an ' + esc(a.recipient) + ', mit PDF und Anschreiben.' : 'Portal: PDF herunterladen, in der Anzeige bewerben, dann „Manuell beworben“.'}</span></div>`;
+    <span class="jb-sub">${test ? 'Test-Modus: geht nur ins Test-Postfach' + (a.recipient ? ' (Empfänger dort: ' + esc(a.recipient) + ')' : '') + ', mit PDF und Anschreiben. Die Bewerbung bleibt freigegeben.'
+      : a.recipient ? 'Geht an ' + esc(a.recipient) + ', mit PDF und Anschreiben.' : 'Portal: PDF herunterladen, in der Anzeige bewerben, dann „Manuell beworben“.'}</span></div>`;
   return h + '</div>';
   return h;
 }
@@ -3630,10 +3656,12 @@ function rqMailFields(appId) {
 function rqFillTo(appId, email) { document.querySelector(`.rq-app[data-app="${appId}"] .rq-to`).value = email; }
 const rqSaveMail = (jobId, appId) => rqUpdate(jobId, appId, rqMailFields(appId));
 async function rqSend(jobId, appId) {
-  const f = rqMailFields(appId);
-  if (!confirmSend(f.recipient)) return;
+  const f = rqMailFields(appId), test = !!(RQ.data.testMail && RQ.data.testMail.enabled);
+  if (!test && !confirmSend(f.recipient)) return;
   TR.data = null;
-  return rqBusy(jobId, async () => { await autoApi('PUT', 'applications/' + appId, f); await autoApi('POST', `applications/${appId}/send`, {}); });
+  let sent = null;
+  await rqBusy(jobId, async () => { await autoApi('PUT', 'applications/' + appId, f); sent = (await autoApi('POST', `applications/${appId}/send`, {})).testMail; });
+  if (sent) { RQ.msg = { type: 'ok', text: `Probe an ${sent.to} ist im Test-Postfach.`, link: sent.webUrl }; autoRerender('review'); }
 }
 function rqManual(jobId, appId) { TR.data = null; return rqBusy(jobId, () => autoApi('POST', `applications/${appId}/manual`, {})); }
 const confirmSend = to => confirm(`Bewerbung jetzt an ${to} senden?`);
@@ -3679,7 +3707,7 @@ async function trackerLoad() {
 function renderTrackerEditor() {
   if (!TR.data) { trackerLoad(); return '<p class="jb-sub">Lade …</p>'; }
   const d = TR.data, fmt = t => t ? new Date(t).toLocaleDateString('de-DE') : '';
-  let h = TR.msg ? `<div class="msg ${TR.msg.type}" id="tr-msg">${esc(TR.msg.text)}</div>` : '';
+  let h = testBanner(d.testMail) + msgHtml(TR.msg, 'tr-msg');
   h += `<div class="jb-sub" id="tr-week">${d.sentThisWeek} von ${d.weeklyLimit} E-Mails in den letzten 7 Tagen · Auto-Versand ${d.autoSend ? 'an' : 'aus'}</div>`;
   h += '<div class="tr-cols">' + TR_COLS.map(([st, label]) => {
     const items = d.items.filter(i => i.status === st);

@@ -415,5 +415,12 @@ Als Nutzer möchte ich auf einen Blick sehen, wie viele Stellen gefunden und wie
 - Prüflauf nach jeder Suche (nur Code, kostenlos) und per Knopf: offene KI-Batches, Versandfehler, Freigaben ohne Versand, Bewerbungen lange ohne Antwort, liegengebliebene Entwürfe/Stellen, offene Fragen, fehlgeschlagene Suche, überfälliger Zeitplan. Auf Wunsch fasst die KI (Schritt „Prüflauf“) die Befunde zusammen; sie bekommt nur die Befunde.
 - Unter „Suche & Automatik“ wähle ich, wie oft automatisch gesucht wird (aus, 6/12 Stunden, täglich, 2 Tage, wöchentlich). Ohne Wunschprofil sucht der Zeitplan nicht.
 
+**US-72 Test-Postfach**
+Als Bewerber:in möchte ich ausprobieren, wie meine Bewerbungs-E-Mails ankommen, ohne dass etwas an eine Firma geht.
+- Das Test-Postfach ist Mailpit, ein optionaler Docker-Dienst (`docker compose --profile test up -d`). Es fängt jede E-Mail ab, stellt nichts zu und zeigt sie unter http://localhost:8025 mit Anhang an.
+- Im Tab „E-Mail-Versand“ schalte ich den Test-Modus ein (Server `mailpit`, Port 1025, Web-Adresse). Dann geht jede E-Mail nur ins Test-Postfach: ohne Login, ohne Wochenlimit, ohne Auto-Versand. Ein Hinweis mit Link zum Postfach steht im E-Mail-Versand, in der Review-Queue und im Tracker.
+- „Testmail senden“ schickt meinen aktuellen Lebenslauf als PDF mit Beispieltext ins Test-Postfach.
+- In der Review-Queue heißt der Knopf „Ans Test-Postfach senden“, auch ohne Empfänger. Danach steht ein Link zur Mail im Postfach da. Die Bewerbung bleibt freigegeben und zählt nicht als gesendet; versendet wird nur per Klick.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.

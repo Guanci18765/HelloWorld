@@ -2496,6 +2496,64 @@ def t71(b):
         assert not errs, errs; ctx.close()
 
 
+@story("US-72", "Test-Postfach: Bewerbungen gefahrlos proben, alle E-Mails landen in Mailpit statt beim Empfänger")
+def t72(b):
+    sys.path.insert(0, str(ROOT / "tests")); import test_auto as ta
+    with ta.MockBA(ta.BA_OFFERS, ta.BA_DETAILS) as ba, ta.MockGemini() as gem, ta.MockSMTP() as inbox, \
+            server(env={**ba.env, "AUTO_EMBEDDER": "hash", "GEMINI_BASE_URL": gem.url}) as (base, data):
+        H = {"Content-Type": "application/json"}
+        full = json.loads((ROOT / "tests/fixtures/beispiel-lebenslauf.json").read_text(encoding="utf-8"))
+        full.update({k: v for k, v in ta.CV.items() if k not in ("personal", "hobbies")})
+        http("PUT", base + "/api/cv", json.dumps(full).encode(), H)
+        http("PUT", base + "/api/auto/keys", json.dumps({"gemini": "AIza-test-gemini-1234"}).encode(), H)
+        prov = {st: {"provider": "gemini", "model": "gemini-3.8-flash"} for st in ("search", "verify", "extract", "gaps", "tailor", "letter", "audit")}
+        http("PUT", base + "/api/auto/settings", json.dumps({"profile": {**ta.PROFILE, "max_age_days": 100}, "relevance_threshold": 0.1, "providers": prov}).encode(), H)
+        http("POST", base + "/api/auto/search", b"{}", H)
+        for _ in range(100):
+            if len(json.loads(http("GET", base + "/api/auto/review")[2])["jobs"]) == 2: break
+            time.sleep(0.1)
+        ctx, pg, errs = open_app(b, base)
+        dialogs = []
+        pg.on("dialog", lambda d: (dialogs.append(d.message), d.accept()))
+        pg.wait_for_function("document.getElementById('ng-auto').style.display === ''")
+        pg.click("#nb-mail"); pg.wait_for_selector("#as-test-on")
+        assert not pg.is_checked("#as-test-on") and pg.is_disabled("#mail-test"), "Test-Modus standardmäßig aus"
+        assert pg.input_value("#as-test-host") == "mailpit" and pg.input_value("#as-test-port") == "1025"
+        assert pg.get_attribute("#as-test .tm-open", "href") == "http://localhost:8025"
+        pg.check("#as-test-on"); pg.fill("#as-test-host", "127.0.0.1"); pg.fill("#as-test-port", str(inbox.port))
+        pg.fill("#as-test-web", "http://localhost:18025")
+        pg.click("#mail-save"); pg.wait_for_selector("#mail-msg.ok")
+        assert pg.locator(".tm-banner").count() == 1 and pg.is_enabled("#mail-test")
+        pg.click("#mail-test"); pg.wait_for_selector("#mail-msg.ok .tm-open")
+        assert pg.get_attribute("#mail-msg .tm-open", "href") == "http://localhost:18025"
+        assert pg.get_attribute("#mail-msg .tm-open", "target") == "_blank"
+        assert len(inbox.messages) == 1 and inbox.parsed()["X-Lebenslauf-Test"] == "1"
+        assert next(inbox.parsed().iter_attachments()).get_content()[:5] == b"%PDF-"
+        pg.click("#nb-review"); pg.wait_for_selector(".rq-job .rq-tailor")
+        assert pg.locator(".tm-banner").count() == 1, "Hinweis auch in der Review-Queue"
+        job = pg.locator(".rq-job").first
+        job.locator(".rq-tailor").click(); job.locator(".rq-app").wait_for()
+        job.locator(".rq-approve").click(); job.locator(".rq-approved").wait_for()
+        assert "Test-Postfach" in job.locator(".rq-send").inner_text(), "im Test-Modus auch ohne Empfänger probieren"
+        job.locator(".rq-to").fill("jobs@alpha.example"); job.locator(".rq-send").click()
+        pg.wait_for_selector("#rq-msg.ok .tm-open")
+        assert "jobs@alpha.example" in pg.inner_text("#rq-msg") and not dialogs, "keine Rückfrage, geht ja nirgends hin"
+        m = inbox.parsed()
+        assert len(inbox.messages) == 2 and m["To"] == "jobs@alpha.example" and m["Subject"].startswith("Bewerbung als ")
+        assert pg.locator(".rq-job").count() == 2 and pg.locator(".rq-approved").count() == 1, "Bewerbung bleibt freigegeben"
+        pg.click("#nb-tracker"); pg.wait_for_selector(".tr-col")
+        assert pg.locator(".tm-banner").count() == 1 and "0 von 10 E-Mails" in pg.inner_text("#tr-week"), "Proben zählen nicht"
+        assert pg.locator('.tr-col[data-status="sent"] .tr-card').count() == 0
+        pg.click("#nb-mail"); pg.wait_for_selector("#as-test-on")
+        pg.uncheck("#as-test-on"); pg.click("#mail-save"); pg.wait_for_selector("#mail-msg.ok")
+        assert pg.locator(".tm-banner").count() == 0
+        for w in (390, 820, 1024, 1440):
+            pg.set_viewport_size({"width": w, "height": 900})
+            if w <= 900: pg.evaluate("setView('edit')")
+            assert no_hscroll(pg), f"horizontales Scrollen bei {w}px"
+        assert not errs, errs; ctx.close()
+
+
 # ───────── Runner ─────────
 if __name__ == "__main__":
     only = set(sys.argv[1:])
