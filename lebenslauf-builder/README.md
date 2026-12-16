@@ -96,6 +96,27 @@ Danach im Browser **Strg+F5** (Mac: **Cmd+Shift+R**), damit die neue Oberfläche
 
 Die Tabs „Übersicht“, „Job-Feed“, „Review-Queue“, „Tracker“, „Suche & Automatik“ und „E-Mail-Versand“ gibt es nur mit Docker bzw. `python server.py`, nicht in der Web-App oder der HTML-Datei. Die automatische Suche (unter „Suche & Automatik“, Standard täglich) läuft nur, solange der Server bzw. Container läuft.
 
+## Bewerbungen proben: Test-Postfach (Mailpit)
+Bevor eine echte Bewerbung rausgeht, kannst du prüfen, wie sie ankommt: Absender, Betreff, Anschreiben und PDF-Anhang. Dafür gibt es ein lokales Test-Postfach ([Mailpit](https://mailpit.axllent.org)). Es fängt jede E-Mail ab und stellt nichts zu, auch nicht an die Adresse im Feld „An“. Ein Konto bei einem Mail-Anbieter brauchst du nicht.
+
+**Windows mit Docker Desktop** (Docker Desktop muss laufen, Wal-Symbol in der Taskleiste):
+1. PowerShell im Ordner `lebenslauf-builder` öffnen (im Explorer in den Ordner gehen, in die Adressleiste `powershell` tippen, Enter).
+2. App und Test-Postfach starten:
+   ```
+   docker compose --profile test up -d --build
+   ```
+   Ohne `--profile test` startet wie bisher nur die App.
+3. Test-Postfach im Browser öffnen: http://localhost:8025
+4. In der App (http://localhost:8080) unter **Bewerbungen → E-Mail-Versand → Test-Postfach** den Haken „Test-Modus“ setzen. Server `mailpit` und Port `1025` stehen schon drin. **Speichern**, dann **Testmail senden**. Die Mail mit deinem Lebenslauf als PDF erscheint im Test-Postfach.
+5. In der Review-Queue heißt der Knopf jetzt „Ans Test-Postfach senden“. Damit probst du eine echte Bewerbung, so oft du willst. Sie bleibt freigegeben und zählt nicht als gesendet.
+6. Fertig mit Proben: Haken „Test-Modus“ wieder raus und speichern. Erst dann gehen E-Mails über dein eigenes Postfach an die Firmen. Test-Postfach stoppen: `docker compose --profile test stop mailpit`.
+
+Im Test-Modus gilt: Versand nur per Klick (Auto-Versand ist aus), kein Wochenlimit, kein Login. Ein grüner Hinweis in E-Mail-Versand, Review-Queue und Tracker zeigt, dass der Test-Modus an ist.
+
+**App per `docker run` statt Compose:** Test-Postfach einzeln starten mit
+`docker run -d --name mailpit -p 127.0.0.1:8025:8025 -p 1025:1025 ghcr.io/axllent/mailpit:v1.35`
+und in der App als Server `host.docker.internal` eintragen (Port 1025). **Ohne Docker** (`python server.py`): Server `localhost`.
+
 ## KI mit eigenem API-Key
 Unter **KI & Import** den Key eintragen und „Speichern & testen“ klicken.
 
