@@ -403,9 +403,9 @@ Als Bewerber:in möchte ich mehr Stellen als nur die der Bundesagentur sehen, oh
 - Im Job-Feed steht bei jeder Stelle die Quelle.
 - StepStone, LinkedIn, Indeed, XING und Stellenwerk erlauben kein automatisches Auslesen. Im Job-Feed öffnen Knöpfe dort meine Suche (Suchbegriff änderbar, Ort und Umkreis aus dem Profil).
 
-**US-70 Anstellungsart**
+**US-70 Art der Stelle**
 Als Werkstudent möchte ich keine Vollzeitstellen im Feed haben, damit ich nicht jede mit 👎 bewerten muss.
-- Unter „Suche & Automatik“ hake ich die Anstellungsart an (Werkstudent, Teilzeit, Minijob, Praktikum, Vollzeit; nichts = egal).
+- Unter „Suche & Automatik“ wähle ich im Dropdown „Art der Stelle“ eine oder mehrere Arten (Vollzeit, Teilzeit, Werkstudent, Minijob, Praktikum/Trainee, Ausbildung/Duales Studium; nichts = egal). Das frühere Feld „Art der Stelle“ (Angebotsart der Bundesagentur) ist darin aufgegangen.
 - Erkannt wird sie am Titel (hat Vorrang), an den Angaben der Jobbörse (Bundesagentur: Arbeitszeit, Adzuna: Vertragsart, Arbeitnow: Job-Typ) und am Text. Bei der Bundesagentur sucht die App zusätzlich direkt nach „Werkstudent“ und filtert die übrigen Abfragen nach Teilzeit/Minijob.
 - Unpassende Stellen landen gar nicht erst im Feed, sondern unter „Aussortiert“ mit Grund. Schon gefundene Stellen werden beim Speichern nachsortiert; nehme ich den Haken weg, kommen sie zurück. Der Job-Feed zeigt, wie viele wegen der Anstellungsart aussortiert wurden.
 

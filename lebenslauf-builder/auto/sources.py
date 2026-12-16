@@ -72,15 +72,21 @@ def ba_arbeitszeit(profile: dict) -> str | None:
     return ";".join(codes) or None
 
 
+def ba_offer_types(profile: dict) -> list[int]:
+    """Angebotsart der Bundesagentur aus „Art der Stelle“: 1 Arbeit, 34 Praktikum/Trainee, 4 Ausbildung/Duales Studium.
+    Ohne Auswahl gilt die gespeicherte Angebotsart (ältere Einstellungen)."""
+    emp = set(profile.get("employment") or [])
+    if not emp:
+        return list(profile["offer_types"])
+    return sorted(({1} if emp & {"werkstudent", "teilzeit", "minijob", "vollzeit"} else set())
+                  | ({34} if "praktikum" in emp else set()) | ({4} if "ausbildung" in emp else set()))
+
+
 def ba_queries(profile: dict) -> list[dict]:
     words = profile["keywords"] or [""]
     places = profile["locations"] or [""]
-    arts = list(profile["offer_types"])
     emp = set(profile.get("employment") or [])
-    if "praktikum" in emp and 34 not in arts:
-        arts.append(34)
-    if emp and emp <= {"praktikum"}:
-        arts = [34]
+    arts = ba_offer_types(profile)
     az = ba_arbeitszeit(profile)
     out = []
     if "werkstudent" in emp and "vollzeit" not in emp and 1 in arts:
@@ -98,7 +104,7 @@ def ba_queries(profile: dict) -> list[dict]:
         if wo:
             q["wo"] = wo
             q["umkreis"] = profile["radius_km"]
-        if az and art != 34:
+        if az and art == 1:
             q["arbeitszeit"] = az
         out.append(q)
     return out[:MAX_BA_QUERIES]
@@ -110,8 +116,11 @@ _BA_AZ = {"arbeitszeitVollzeit": "vz", "arbeitszeitTeilzeitAbend": "tz", "arbeit
 
 def _ba_arbeitszeit_codes(o: dict) -> list[str]:
     codes = sorted({c for k, c in _BA_AZ.items() if o.get(k) is True})
-    if "PRAKTIKUM" in str(o.get("stellenangebotsart") or "").upper():
+    art = str(o.get("stellenangebotsart") or "").upper()
+    if "PRAKTIKUM" in art:
         codes.append("praktikum")
+    if "AUSBILDUNG" in art:
+        codes.append("ausbildung")
     return codes
 
 

@@ -16,20 +16,23 @@ _MONEY = re.compile(rf"{_NUM}{_CUR}", re.I)
 _GENDER = re.compile(r"\((?:m|w|d|f|x|div|gn|all)(?:\s*[/|,]\s*(?:m|w|d|f|x|div|gn|all))*\)|\*", re.I)
 
 
-EMPLOYMENT = ("werkstudent", "teilzeit", "minijob", "praktikum", "vollzeit")
-EMPLOYMENT_LABEL = {"werkstudent": "Werkstudent", "teilzeit": "Teilzeit", "minijob": "Minijob", "praktikum": "Praktikum", "vollzeit": "Vollzeit"}
+EMPLOYMENT = ("werkstudent", "teilzeit", "minijob", "praktikum", "ausbildung", "vollzeit")
+EMPLOYMENT_LABEL = {"werkstudent": "Werkstudent", "teilzeit": "Teilzeit", "minijob": "Minijob", "praktikum": "Praktikum",
+                    "ausbildung": "Ausbildung/Duales Studium", "vollzeit": "Vollzeit"}
 _HOURS = r"(?:std\.?|stunden|h)\s*(?:/|pro|je|in der|per|a|/\s*)\s*(?:woche|wo\.?|week)"
 _EMPLOYMENT_RE = {
     "werkstudent": re.compile(r"werk[\s-]?student|working[\s-]student|studentische[rn]?\s+(?:aushilfe|hilfskraft|mitarbeit)|"
                               r"student(?:ische)?\s+(?:assistant|job|worker)|studentenjob|\bhiwi\b", re.I),
     "praktikum": re.compile(r"praktik(?:um|ant)|internship|\bintern\b|trainee", re.I),
+    "ausbildung": re.compile(r"\bausbildung\s+(?:zum|zur|als)\b|auszubildende|\bazubi|duale[sr]?\s+stud|apprentice", re.I),
     "minijob": re.compile(r"minijob|mini-job|geringfügig|\b(?:520|538|556|603)\s?(?:€|eur)", re.I),
     "teilzeit": re.compile(rf"teilzeit|part[\s-]time|\b(?:[5-9]|[12]\d|30)\s*(?:-\s*\d{{1,2}}\s*)?{_HOURS}", re.I),
     "vollzeit": re.compile(rf"vollzeit|full[\s-]time|\b(?:3[5-9]|40)\s*(?:-\s*\d{{1,2}}\s*)?{_HOURS}", re.I),
 }
 _STRUCT = {"vz": "vollzeit", "tz": "teilzeit", "mj": "minijob", "full_time": "vollzeit", "part_time": "teilzeit",
            "full-time": "vollzeit", "part-time": "teilzeit", "working student": "werkstudent", "werkstudent": "werkstudent",
-           "internship": "praktikum", "praktikum": "praktikum", "minijob": "minijob"}
+           "internship": "praktikum", "praktikum": "praktikum", "minijob": "minijob",
+           "ausbildung": "ausbildung", "apprenticeship": "ausbildung"}
 
 
 def _found(text: str) -> set[str]:
