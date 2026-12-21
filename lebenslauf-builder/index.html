@@ -3700,7 +3700,7 @@ async function rqPdf(jobId) {
   const j = RQ.data.jobs.find(x => x.id === jobId), appId = j.application.id, company = j.company || 'Stelle';
   try {
     const cv = await autoApi('GET', `applications/${appId}/cv`);
-    const r = await fetch('api/pdf', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cv) });
+    const r = await fetch('api/pdf?fit=1', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cv) });
     if (!r.ok) throw new Error('PDF fehlgeschlagen (HTTP ' + r.status + ')');
     const url = URL.createObjectURL(await r.blob()), a = document.createElement('a');
     a.href = url; a.download = `Lebenslauf_${String(company).replace(/[^\p{L}\p{N}]+/gu, '_').slice(0, 40)}.pdf`;

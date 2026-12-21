@@ -2552,6 +2552,13 @@ def t72(b):
         pg.click("#nb-mail"); pg.wait_for_selector("#as-test-on")
         pg.uncheck("#as-test-on"); pg.click("#mail-save"); pg.wait_for_selector("#mail-msg.ok")
         assert pg.locator(".tm-banner").count() == 0
+        # Bewerbungs-PDF bevorzugt 1 Seite: einpassen nur bis zur lesbaren Mindestgröße, sonst 2 Seiten
+        import io, pypdf
+        pages = lambda cv, q="": len(pypdf.PdfReader(io.BytesIO(http("POST", base + "/api/pdf" + q, json.dumps(cv).encode(), H)[2])).pages)
+        fx = json.loads((ROOT / "tests/fixtures/beispiel-lebenslauf.json").read_text(encoding="utf-8"))
+        assert (pages(fx), pages(fx, "?fit=1")) == (2, 1), "knapp zu lang: wird eingepasst"
+        huge = {**fx, "projects": fx["projects"] * 2}
+        assert pages(huge, "?fit=1") == 2, "viel zu lang: nicht unter die Mindestgröße verkleinern"
         for w in (390, 820, 1024, 1440):
             pg.set_viewport_size({"width": w, "height": 900})
             if w <= 900: pg.evaluate("setView('edit')")

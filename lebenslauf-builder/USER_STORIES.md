@@ -421,6 +421,7 @@ Als Bewerber:in möchte ich ausprobieren, wie meine Bewerbungs-E-Mails ankommen,
 - Im Tab „E-Mail-Versand“ schalte ich den Test-Modus ein (Server `mailpit`, Port 1025, Web-Adresse). Dann geht jede E-Mail nur ins Test-Postfach: ohne Login, ohne Wochenlimit, ohne Auto-Versand. Ein Hinweis mit Link zum Postfach steht im E-Mail-Versand, in der Review-Queue und im Tracker.
 - „Testmail senden“ schickt meinen aktuellen Lebenslauf als PDF mit Beispieltext ins Test-Postfach.
 - In der Review-Queue heißt der Knopf „Ans Test-Postfach senden“, auch ohne Empfänger. Danach steht ein Link zur Mail im Postfach da. Die Bewerbung bleibt freigegeben und zählt nicht als gesendet; versendet wird nur per Klick.
+- Das PDF einer Bewerbung (Versand, Probe, Download in der Review-Queue) wird bevorzugt auf 1 Seite eingepasst wie mit „Auf 1 Seite einpassen“: erst unterer Rand, dann Größe bis 85 % und engere Abstände. Passt es auch dann nicht, bleibt es bei 2 Seiten in normaler Größe. Der Master-Lebenslauf und sein normaler PDF-Export bleiben unverändert.
 
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.

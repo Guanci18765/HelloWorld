@@ -216,7 +216,7 @@ def application_cv(db: Database, app_id: int) -> dict | None:
 def send_application(db: Database, app_id: int, how: str) -> dict:
     test = None
     if how == "send":
-        test = auto_send.send_email(db, auto_settings.load(db), auto_keystore(), app_id, lambda i: application_cv(db, i), render_pdf)
+        test = auto_send.send_email(db, auto_settings.load(db), auto_keystore(), app_id, lambda i: application_cv(db, i), render_application_pdf)
     else:
         auto_send.mark_manual(db, app_id)
     app = auto_tailor.application(db, db.one("SELECT job_id FROM applications WHERE id = ?", (app_id,))["job_id"])
@@ -227,7 +227,7 @@ def update_application(db: Database, app_id: int, body: dict) -> dict:
     app = auto_tailor.update(db, app_id, body)
     if body.get("status") != "approved":
         return app
-    auto_send.auto_send(db, auto_settings.load(db), auto_keystore(), app_id, lambda i: application_cv(db, i), render_pdf)
+    auto_send.auto_send(db, auto_settings.load(db), auto_keystore(), app_id, lambda i: application_cv(db, i), render_application_pdf)
     return auto_tailor.application(db, app["jobId"])
 
 
@@ -258,8 +258,10 @@ def usage_summary(db: Database) -> dict:
     return {"steps": steps, "totalUsd": round(sum(v["costUsd"] for v in steps.values()), 6)}
 
 
-def render_pdf(cv: dict) -> bytes:
-    """Rendert den Lebenslauf mit Chromium als A4-PDF (echter Text, ATS-tauglich)."""
+def render_pdf(cv: dict, fit: bool = False) -> bytes:
+    """Rendert den Lebenslauf mit Chromium als A4-PDF (echter Text, ATS-tauglich).
+    fit: angepasste Bewerbungs-Versionen möglichst auf 1 Seite bringen, wie „Auf 1 Seite einpassen“
+    (nur bis zur lesbaren Mindestgröße FIT_MIN; passt es nicht, bleibt das Layout unverändert)."""
     from playwright.sync_api import sync_playwright
 
     with jobs.BROWSER_LOCK, sync_playwright() as p:
@@ -272,10 +274,16 @@ def render_pdf(cv: dict) -> bytes:
                 page.wait_for_function("document.fonts.status === 'loaded'", timeout=5000)
             except Exception:
                 pass
+            if fit:                                  # erst nach dem Laden der Schriften messen
+                page.evaluate("() => { renderCV(); if (pageCount() > 1) fitOnePage(); }")
             page.emulate_media(media="print")
             return page.pdf(format="A4", print_background=True, prefer_css_page_size=True)   # Ränder aus @page (Folgeseiten)
         finally:
             browser.close()
+
+
+def render_application_pdf(cv: dict) -> bytes:
+    return render_pdf(cv, fit=True)
 
 
 def save_cv(cv: dict) -> None:
@@ -618,7 +626,7 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/auto/mail/test":
             def go_test():
                 self._auto_body(1000)
-                return auto_send.send_test_mail(auto_settings.load(auto_db()), auto_keystore(), load_cv(), render_pdf)
+                return auto_send.send_test_mail(auto_settings.load(auto_db()), auto_keystore(), load_cv(), render_application_pdf)
             return self._auto(go_test)
         m = re.fullmatch(r"/api/auto/applications/(\d{1,12})/(send|manual)", route)
         if m:
@@ -635,7 +643,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.split("?", 1)[0] != "/api/pdf":
             return self._json(404, {"error": "nicht gefunden"})
         def make(cv):
-            pdf = render_pdf(cv)
+            pdf = render_pdf(cv, fit="fit=1" in (urlsplit(self.path).query or "").split("&"))
             self._send(200, pdf, "application/pdf",
                        {"Content-Disposition": 'attachment; filename="Lebenslauf.pdf"'})
         self._api_write(make)
