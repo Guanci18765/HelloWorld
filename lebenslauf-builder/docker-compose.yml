@@ -18,3 +18,18 @@ services:
     shm_size: "512mb"        # Chromium braucht für PDFs etwas gemeinsamen Speicher
     init: true
     restart: unless-stopped
+
+  # Test-Postfach für Probe-Bewerbungen (fängt jede E-Mail ab, stellt nichts zu).
+  # Start nur auf Wunsch:  docker compose --profile test up -d
+  # Web-Oberfläche: http://localhost:8025 · in der App: E-Mail-Versand → Test-Postfach (Server mailpit, Port 1025)
+  mailpit:
+    image: ghcr.io/axllent/mailpit:v1.35
+    container_name: lebenslauf-mailpit
+    profiles: ["test"]
+    ports:
+      - "127.0.0.1:8025:8025"  # Web-Oberfläche nur auf diesem Rechner; "8025:8025" = im Heimnetz sichtbar
+      - "127.0.0.1:1025:1025"  # SMTP für "python server.py" ohne Docker (Server localhost)
+    environment:
+      - TZ=Europe/Berlin
+      - MP_MAX_MESSAGES=500    # älteste Probe-Mails werden automatisch gelöscht
+    restart: unless-stopped

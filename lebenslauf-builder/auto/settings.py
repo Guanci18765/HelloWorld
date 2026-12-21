@@ -46,6 +46,8 @@ DEFAULTS: dict = {
     "embedding_model": EMBEDDING_MODELS[0],
     "schedule_hours": 24,           # 0 = nur manuell
     "smtp": {"host": "", "port": 587, "user": "", "from": "", "starttls": True},
+    # Probe-Modus: jede E-Mail geht an ein lokales Test-Postfach (Mailpit), nie an echte Empfänger
+    "test_mail": {"enabled": False, "host": "mailpit", "port": 1025, "web_url": "http://localhost:8025"},
 }
 
 _MODEL_RE = re.compile(r"^[\w.:/@+-]{1,100}$")
@@ -181,6 +183,16 @@ def validate(patch: dict, current: dict | None = None) -> dict:
     if m["from"] and not _EMAIL_RE.match(m["from"]):
         raise SettingsError("Absender: ungültige E-Mail-Adresse.")
     m["starttls"] = _bool(m["starttls"], "STARTTLS")
+
+    t = _known(s["test_mail"], set(DEFAULTS["test_mail"]), "Test-Postfach")
+    t["enabled"] = _bool(t["enabled"], "Test-Modus")
+    t["host"] = _str(t["host"], "Test-Postfach: Server", 253, allow_empty=False)
+    if not _HOST_RE.match(t["host"]):
+        raise SettingsError("Test-Postfach: ungültiger Servername.")
+    t["port"] = _int(t["port"], "Test-Postfach: Port", 1, 65535)
+    t["web_url"] = _str(t["web_url"], "Test-Postfach: Web-Adresse", 300)
+    if t["web_url"] and not re.match(r"^https?://[^\s\"'<>]+$", t["web_url"]):
+        raise SettingsError("Test-Postfach: Web-Adresse muss mit http(s):// beginnen.")
     return s
 
 
