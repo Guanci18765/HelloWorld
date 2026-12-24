@@ -129,7 +129,8 @@ Unter **KI & Import** den Key eintragen und „Speichern & testen“ klicken.
 
 - Der Key bleibt in deinem Browser und wird nie gespeichert, exportiert oder synchronisiert. Jedes Gerät braucht ihn einmal.
 - Im Heimnetz den Key nur im eigenen WLAN nutzen, nicht in fremden Netzen.
-- **„KI-Anbieter überlastet“ (HTTP 503):** Das liegt am Anbieter, nicht an deinem Key. Die App versucht es automatisch erneut. Klappt es nicht, „Erneut versuchen“ tippen oder später nochmal. Bei Gemini hilft oft ein kleineres Modell (z. B. eine „flash-lite“-Variante).
+- **„KI-Anbieter überlastet“ (HTTP 503):** Das liegt am Anbieter, nicht an deinem Key. Die App versucht es automatisch erneut. Klappt es nicht, „Erneut versuchen“ tippen oder später nochmal. Bei Gemini hilft oft ein kleineres Modell (z. B. `gemini-3.5-flash-lite`).
+- **„Modell oder Adresse nicht gefunden“ (HTTP 404):** Den Modellnamen gibt es beim Anbieter nicht, bei Gemini z. B. `gemini-3.8-flash` oder `gemini-3.5-flash-lite` eintragen. Für Suche und KI-Prüfung unter **Suche & Automatik** ändern und dort speichern.
 
 ## Fehlende Begriffe ergänzen
 Im **ATS-Check** kannst du rot markierte Begriffe anklicken: Gibt es die Fähigkeit oder Sprache schon, öffnet sie sich zum Bearbeiten, sonst ist sie zum Hinzufügen vorausgefüllt. Jede Fähigkeit und Sprache lässt sich über den Stift bearbeiten, das Niveau wählst du per Dropdown.

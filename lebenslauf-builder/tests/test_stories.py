@@ -588,8 +588,8 @@ class MockClaude:
                     return self._r(200, {"id": "msg_1", "type": "message", "role": "assistant", "model": body.get("model"), "content": [],
                                          "stop_reason": "refusal", "stop_details": {"type": "refusal", "category": None, "explanation": None},
                                          "usage": {"input_tokens": 10, "output_tokens": 0}})
-                if outer.mode in ("e500", "e401", "e401key"):
-                    code = 500 if outer.mode == "e500" else 401
+                if outer.mode in ("e500", "e401", "e401key", "e404"):
+                    code = {"e500": 500, "e404": 404}.get(outer.mode, 401)
                     msg = "invalid x-api-key " + self.headers.get("x-api-key", "") + self.headers.get("authorization", "") + self.headers.get("x-goog-api-key", "") if outer.mode == "e401key" else "boom"
                     return self._r(code, {"type": "error", "error": {"type": "api_error", "message": msg}})
                 tools = body.get("tools") or [{}]
@@ -1511,11 +1511,13 @@ def t48(b):
         mock.mode = "busy"; n = len(mock.requests)
         st, d = api(base, "/api/ai/test", {}, user_hdrs("gemini", key=GKEY))
         assert st == 502 and d["retry"] is True and d["code"] == "ai_busy" and len(mock.requests) - n == 3, d
-        assert "überlastet" in d["error"] and "API-Key ist in Ordnung" in d["error"] and "high demand" not in d["error"] and "flash-lite" in d["error"], d
+        assert "überlastet" in d["error"] and "API-Key ist in Ordnung" in d["error"] and "high demand" not in d["error"] and "gemini-3.5-flash-lite" in d["error"], d
         st, d = api(base, "/api/job", {"text": JOB_PLAIN}, user_hdrs("gemini", key=GKEY))
         assert st == 200 and d["ai"] is False and d["aiRetry"] is True and d["job"]["requirements"], "Fallback: einfache Analyse + Retry-Hinweis"
         mock.mode = "e401"; st, d = api(base, "/api/ai/test", {}, user_hdrs("gemini", key=GKEY))
         assert st == 502 and d["retry"] is False and "abgelehnt" in d["error"], "Falscher Key: kein Retry-Button"
+        mock.mode = "e404"; st, d = api(base, "/api/ai/test", {}, user_hdrs("gemini", key=GKEY))
+        assert st == 502 and d["retry"] is False and "Gültig sind z. B. gemini-3.8-flash oder gemini-3.5-flash-lite" in d["error"], d
         mock.mode = "ok"
         ctx, pg, errs = open_app(b, base, init_script=ai_settings_script(provider="gemini", key=GKEY))
         mock.mode = "busy"; pg.click("#nb-ai"); pg.click("#ai-test"); pg.wait_for_selector("#ai-retry")
@@ -1526,6 +1528,8 @@ def t48(b):
         ctx, pg, errs = open_web(b, pages, mock, 390, 844, mobile=True, init_script=ai_settings_script(provider="gemini", key=GKEY))
         mock.busy_left = 1; pg.tap('.mobile-bar [data-v="nav"]'); pg.tap("#nb-ai"); pg.tap("#ai-test"); pg.wait_for_selector("#ai-msg.ok")
         assert len(mock.requests) == 2, "Ein 503 wird automatisch wiederholt"
+        mock.mode = "e404"; pg.tap("#ai-test"); pg.wait_for_selector("#ai-msg.err")
+        assert "gemini-3.5-flash-lite" in pg.inner_text("#ai-msg") and pg.locator("#ai-retry").count() == 0
         mock.mode = "busy"; pg.tap("#ai-test"); pg.wait_for_selector("#ai-retry")
         t = pg.inner_text("#ai-msg"); assert "überlastet" in t and "HTTP 503" in t and "high demand" not in t, t
         pg.tap('.mobile-bar [data-v="nav"]'); pg.tap("#nb-job"); pg.fill("#jb-text", JOB_PLAIN); pg.tap("#jb-analyze-text"); pg.wait_for_selector("#jb-retry")

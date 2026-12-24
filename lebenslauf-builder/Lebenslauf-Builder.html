@@ -2174,7 +2174,8 @@ function aiErrorText(status, detail, provider = AI.provider) {
   else if (status >= 500) { msg = 'Der KI-Anbieter ist gerade überlastet. Dein API-Key ist in Ordnung, versuche es gleich erneut'; detail = ''; }
   detail = String(detail || '').split(AI.key || '\u0000').join('•••').replace(/(sk|key)[-_][A-Za-z0-9_-]{8,}/g, '•••').slice(0, 160);
   let t = `${msg} (HTTP ${status})` + (detail ? ': ' + detail : '') + '.';
-  if (provider === 'gemini' && (status === 429 || status >= 500)) t += ' Tipp: Ein kleineres Modell (z. B. eine „flash-lite“-Variante) ist seltener ausgelastet.';
+  if (provider === 'gemini' && (status === 429 || status >= 500)) t += ' Tipp: Ein kleineres Modell (z. B. gemini-3.5-flash-lite) ist seltener ausgelastet.';
+  else if (provider === 'gemini' && status === 404) t += ' Gültig sind z. B. gemini-3.8-flash oder gemini-3.5-flash-lite.';
   return t;
 }
 function jsonFromText(t) {
