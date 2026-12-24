@@ -186,7 +186,9 @@ def error_text(status, detail="", provider=""):
         msg = "Die KI-Anfrage ist fehlgeschlagen"
     text = f"{msg} (HTTP {status})" + (f": {str(detail)[:160]}" if detail else "") + "."
     if provider == "gemini" and (status == 429 or status >= 500):
-        text += " Tipp: Ein kleineres Modell (z. B. eine „flash-lite“-Variante) ist seltener ausgelastet."
+        text += " Tipp: Ein kleineres Modell (z. B. gemini-3.5-flash-lite) ist seltener ausgelastet."
+    elif provider == "gemini" and status == 404:
+        text += " Gültig sind z. B. gemini-3.8-flash oder gemini-3.5-flash-lite."
     return text
 
 
