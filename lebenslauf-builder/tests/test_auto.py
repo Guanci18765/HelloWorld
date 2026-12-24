@@ -303,6 +303,15 @@ class DatabaseTest(unittest.TestCase):
         self.assertEqual(json.loads(db.one("SELECT detail FROM events")["detail"]), {"note": "ü"})
 
 
+# ───────── Begriffs-Katalog ─────────
+class CatalogTest(unittest.TestCase):
+    def test_agile_inflections(self):
+        for text in ("agil", "agile Methoden", "agiler Produktentwicklung", "agilen Arbeitsweisen", "agiles Team", "Agilität"):
+            with self.subTest(text=text):
+                self.assertEqual(gaps.tokens(text), ["Agile"])
+        self.assertEqual(gaps.tokens("Fragile Systeme"), [], "kein Treffer mitten im Wort")
+
+
 # ───────── Einstellungen ─────────
 class SettingsTest(unittest.TestCase):
     def test_defaults_valid_and_merge(self):

@@ -593,7 +593,7 @@ KNOWN = [
     _k("Docker", "tool"), _k("Kubernetes", "tool", "k8s"), _k("Jenkins", "tool"), _k("CI/CD", "tool", "CI CD", "Continuous Integration", "Continuous Delivery", "Continuous Deployment",
         "CI/CD-Pipeline", "Build-Pipeline", "GitHub Actions", "GitLab CI", "Azure Pipelines"),
     _k("Terraform", "tool"), _k("Ansible", "tool"), _k("Linux", "tool"), _k("Windows", "tool"), _k("macOS", "tool"),
-    _k("Jira", "tool"), _k("Confluence", "tool"), _k("Scrum", "skill"), _k("Kanban", "skill"), _k("Agile", "skill", "agil"),
+    _k("Jira", "tool"), _k("Confluence", "tool"), _k("Scrum", "skill"), _k("Kanban", "skill"), _k("Agile", "skill", "agil", "agile", "agiler", "agilen", "agilem", "agiles", "Agilität"),
     _k("DevOps", "skill"), _k("Azure", "tool"), _k("AWS", "tool", "Amazon Web Services"), _k("GCP", "tool", "Google Cloud"),
     _k("Microsoft 365", "tool", "Office 365"), _k("Active Directory", "tool"), _k("VMware", "tool"), _k("Hyper-V", "tool"),
     _k("Nginx", "tool"), _k("MySQL", "tool"), _k("PostgreSQL", "tool", "Postgres"), _k("MongoDB", "tool"), _k("Redis", "tool"),
