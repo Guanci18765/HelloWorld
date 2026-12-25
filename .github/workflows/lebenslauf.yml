@@ -2,11 +2,7 @@
 name: Lebenslauf Builder CI/CD
 
 on:
-  push:
-    branches: [main]
-    paths: ['lebenslauf-builder/**', '.github/workflows/lebenslauf.yml']
-  pull_request:
-    paths: ['lebenslauf-builder/**', '.github/workflows/lebenslauf.yml']
+  workflow_call: # gestartet von ci.yml, wenn sich lebenslauf-builder/ geändert hat
   workflow_dispatch:
 
 concurrency:

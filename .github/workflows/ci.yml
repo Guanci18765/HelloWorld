@@ -1,0 +1,96 @@
+# Einstieg für alle Projekte: startet nur die Checks der Projekte, die sich geändert haben.
+# "ci-gate" läuft immer und ist der einzige Pflicht-Check für main.
+#
+# Neues Projekt aufnehmen:
+#   1. .github/workflows/<projekt>.yml mit "on: workflow_call" anlegen
+#   2. unter "changes" einen Output und eine Zeile "project <projekt> <ordner>/" ergänzen
+#   3. unten einen Job für das Projekt anlegen und bei "ci-gate" in "needs" eintragen
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Neue Commits brechen nur alte PR-Läufe ab, nie eine Veröffentlichung von main.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Geänderte Projekte erkennen
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      lebenslauf: ${{ steps.detect.outputs.lebenslauf }}
+      hardware: ${{ steps.detect.outputs.hardware }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: detect
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # PR: Vergleich mit dem Ziel-Branch. Push: Vergleich mit dem Stand davor. Sonst: alles prüfen.
+          case "$EVENT" in
+            pull_request) base='HEAD^1' ;;
+            push) base="$BEFORE" ;;
+            *) base='' ;;
+          esac
+          all=false
+          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            git diff --name-only --no-renames "$base" HEAD > /tmp/changed
+          else
+            all=true
+            : > /tmp/changed
+          fi
+          if grep -qxF '.github/workflows/ci.yml' /tmp/changed; then all=true; fi
+
+          project() {
+            local name="$1" dir="$2" run="$all"
+            if grep -qE "^(${dir}|\.github/workflows/${name}\.yml$)" /tmp/changed; then run=true; fi
+            echo "$name=$run" | tee -a "$GITHUB_OUTPUT"
+          }
+          project lebenslauf lebenslauf-builder/
+          project hardware hardware/
+
+  lebenslauf:
+    name: Lebenslauf
+    needs: changes
+    if: needs.changes.outputs.lebenslauf == 'true'
+    uses: ./.github/workflows/lebenslauf.yml
+    # Obergrenze für die Veröffentlichung auf main, die Prüf-Jobs selbst haben nur Leserechte.
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+      packages: write
+
+  hardware:
+    name: Hardware
+    needs: changes
+    if: needs.changes.outputs.hardware == 'true'
+    uses: ./.github/workflows/hardware.yml
+
+  ci-gate:
+    name: ci-gate
+    if: always()
+    needs: [changes, lebenslauf, hardware]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Alle gestarteten Checks müssen grün sein
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          # Übersprungen heißt: Projekt nicht geändert. Die Erkennung selbst muss immer gelaufen sein.
+          jq -e '.changes.result == "success" and all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null \
+            || { echo "::error::Mindestens ein Check ist fehlgeschlagen oder wurde abgebrochen"; exit 1; }
