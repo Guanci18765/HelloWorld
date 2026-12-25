@@ -1,14 +1,15 @@
 """Erzeugt aus der 3MF die einzelnen Druck-STLs, das Zusammenbau-STL und die Bilder.
 
-pip install trimesh manifold3d networkx lxml scipy pyvista
-python build.py
+pip install -r requirements.txt pyvista
+python build.py            # alles neu erzeugen
+python build.py --check    # nur prüfen (ohne pyvista)
 """
+import sys
 from itertools import combinations
 from math import cos, radians, sin, tan
 from pathlib import Path
 
 import numpy as np
-import pyvista as pv
 import trimesh
 from trimesh.creation import box, cylinder
 from trimesh.transformations import rotation_matrix, translation_matrix
@@ -143,7 +144,17 @@ def check_overlaps(parts):
         assert volume < 0.5, f"{a} und {b} überschneiden sich: {volume:.2f} mm³"
 
 
+def check_stls(printed):
+    for name, mesh in printed.items():
+        saved = trimesh.load(PRINT / f"{name}.stl")
+        assert saved.is_watertight, f"{name}.stl ist nicht geschlossen"
+        same = np.allclose(saved.bounds, mesh.bounds, atol=0.01) and np.isclose(saved.volume, mesh.volume, rtol=1e-3)
+        assert same, f"{name}.stl passt nicht zur 3MF, bitte build.py ausführen"
+
+
 def render(parts, name, camera, focus, zoom, offsets=None, hide=(), clip=False, size=(1600, 1200)):
+    import pyvista as pv
+
     plotter = pv.Plotter(off_screen=True, window_size=size, lighting="three lights")
     plotter.set_background("white")
     for key, mesh in parts.items():
@@ -167,6 +178,12 @@ def render(parts, name, camera, focus, zoom, offsets=None, hide=(), clip=False, 
 
 def main():
     printed = load_print_parts()
+    if "--check" in sys.argv[1:]:
+        check_stls(printed)
+        check_overlaps(assemble(printed))
+        print("Druckdateien in Ordnung")
+        return
+
     for name, mesh in printed.items():
         mesh.export(PRINT / f"{name}.stl")
 

@@ -88,6 +88,6 @@ Das [3D-Modell](visualisierung/streamdeck_zusammenbau.stl) lässt sich direkt au
 Bilder, STLs und 3D-Modell neu erzeugen:
 
 ```bash
-pip install trimesh manifold3d networkx lxml scipy pyvista
+pip install -r visualisierung/requirements.txt pyvista
 python visualisierung/build.py
 ```

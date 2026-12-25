@@ -1,0 +1,36 @@
+# Hardware: Druckdateien und README prüfen (gestartet von ci.yml)
+name: Hardware
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  streamdeck:
+    name: Streamdeck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: hardware/streamdeck
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: hardware/streamdeck/visualisierung/requirements.txt
+      - run: pip install -r visualisierung/requirements.txt
+      - name: Druckteile sind geschlossen, überschneiden sich nicht und passen zur 3MF
+        run: python visualisierung/build.py --check
+      - name: Links in der README zeigen auf vorhandene Dateien
+        run: |
+          python - <<'PY'
+          import re, sys
+          from pathlib import Path
+          links = re.findall(r'\]\(([^)#\s]+)', Path('README.md').read_text(encoding='utf-8'))
+          missing = [l for l in links if '://' not in l and not Path(l).exists()]
+          sys.exit(f'Fehlende Dateien: {missing}' if missing else 0)
+          PY
