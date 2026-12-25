@@ -11,8 +11,12 @@ Kabelloses Streamdeck mit 8 mechanischen Tasten. Ein ESP32-S3 schickt die Tasten
 | [`schaltplan/`](schaltplan) | Schaltplan als [SVG](schaltplan/schaltplan.svg) und [PNG](schaltplan/schaltplan.png) |
 | [`visualisierung/`](visualisierung) | [Drehbares 3D-Modell](visualisierung/streamdeck_zusammenbau.stl), Bilder und das Skript dazu |
 | [`druckdateien/`](druckdateien) | [3MF mit allen Teilen](druckdateien/streamdeck_gehaeuse_v3.3mf) und einzelne STLs |
+| [`firmware/`](firmware/StreamDeck_ESP32S3) | [Arduino-Sketch](firmware/StreamDeck_ESP32S3/StreamDeck_ESP32S3.ino) für den ESP32-S3 |
+| [`pc/`](pc) | [Python-Skript](pc/streamdeck_bridge.py) für Windows mit [Einstellungen](pc/config.json) und Startdateien |
 
-Tastenkappen und Software (Sketch, PC-Skript) sind nicht enthalten.
+Tastenkappen sind nicht enthalten, es passen die mit MX-Aufnahme.
+
+**Reihenfolge:** [drucken](#drucken), [zusammenbauen](#zusammenbauen) und verdrahten, [Sketch hochladen](#1-sketch-hochladen), [PC einrichten](#2-pc-einrichten).
 
 ## Teileliste
 
@@ -76,6 +80,39 @@ Werkzeug: Lötkolben, Innensechskant 2 und 2,5 mm, Messschieber.
 7. Alle acht Tasten testen, bevor das Gehäuse zugeht.
 8. Das Gehäuse aufsetzen, ohne Kabel einzuklemmen, und die vier M3×16 von oben handfest eindrehen. Sie schneiden ihr Gewinde selbst in den Kunststoff.
 9. Die Gummifüße in die Mulden an der Unterseite kleben.
+
+## Einrichten
+
+### 1. Sketch hochladen
+
+1. In der Arduino IDE im Boardverwalter **esp32** von Espressif installieren (geprüft mit Version 3.3.13). Weitere Bibliotheken sind nicht nötig.
+2. [`StreamDeck_ESP32S3.ino`](firmware/StreamDeck_ESP32S3/StreamDeck_ESP32S3.ino) öffnen.
+3. Unter *Werkzeuge* das Board **ESP32S3 Dev Module** und den COM-Port wählen, dann hochladen.
+4. Zum Testen den seriellen Monitor mit 115200 Baud öffnen. Jeder Tastendruck erscheint dort als Befehl, zum Beispiel `CMD_MUTE`.
+
+### 2. PC einrichten
+
+Voraussetzung: Windows 10 oder 11 mit Bluetooth und [Python](https://www.python.org/downloads/) ab 3.12 (bei der Installation „Add python.exe to PATH“ anhaken).
+
+```bat
+cd pc
+pip install -r requirements.txt
+python streamdeck_bridge.py
+```
+
+Sobald „Verbunden“ erscheint, funktionieren die Tasten. Das Streamdeck muss nicht in den Windows-Einstellungen gekoppelt werden.
+
+- **Ohne Fenster starten oder beenden:** `streamdeck_toggle.vbs` doppelklicken.
+- **Mit Windows starten:** `Win + R`, `shell:startup` eingeben und dort eine Verknüpfung zu `start_silent.vbs` ablegen.
+
+### 3. Tasten anpassen
+
+[`pc/config.json`](pc/config.json):
+
+- `LINKS`: Webseite je Befehl. Bei `CMD_STUDIP` die Adresse der eigenen Hochschule eintragen.
+- `SCREENS`: Zeigen die Monitor-Tasten den jeweils falschen Bildschirm, `internal` und `external` tauschen.
+
+Welche Taste welchen Befehl schickt, steht oben im Sketch unter `buttonCommands`. Für eine weitere Webseite dort zum Beispiel `CMD_GITHUB` eintragen und denselben Namen unter `LINKS` ergänzen. `CMD_PLAY` (Play/Pause) ist im PC-Skript schon vorbereitet.
 
 ## 3D-Ansichten
 

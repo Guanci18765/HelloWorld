@@ -1,4 +1,4 @@
-# Hardware: Druckdateien und README prüfen (gestartet von ci.yml)
+# Hardware: Druckdateien, Sketch, PC-Skript und README prüfen (gestartet von ci.yml)
 name: Hardware
 
 on:
@@ -8,8 +8,8 @@ permissions:
   contents: read
 
 jobs:
-  streamdeck:
-    name: Streamdeck
+  streamdeck-druck:
+    name: Streamdeck Druckdateien
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -34,3 +34,40 @@ jobs:
           missing = [l for l in links if '://' not in l and not Path(l).exists()]
           sys.exit(f'Fehlende Dateien: {missing}' if missing else 0)
           PY
+
+  streamdeck-firmware:
+    name: Streamdeck Sketch kompilieren
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ESP32_CORE: esp32:esp32@3.3.13
+      ESP32_INDEX: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+    steps:
+      - uses: actions/checkout@v7
+      - uses: arduino/setup-arduino-cli@v2
+      - uses: actions/cache@v6
+        with:
+          path: ~/.arduino15
+          key: arduino-${{ env.ESP32_CORE }}
+      - name: ESP32-Core installieren
+        run: |
+          arduino-cli core update-index --additional-urls "$ESP32_INDEX"
+          arduino-cli core install "$ESP32_CORE" --additional-urls "$ESP32_INDEX"
+      - run: arduino-cli compile --fqbn esp32:esp32:esp32s3 hardware/streamdeck/firmware/StreamDeck_ESP32S3
+
+  streamdeck-pc:
+    name: Streamdeck PC-Skript (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: hardware/streamdeck/pc
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: hardware/streamdeck/pc/requirements.txt
+      - run: pip install -r requirements.txt
+      - run: python -m unittest -v
