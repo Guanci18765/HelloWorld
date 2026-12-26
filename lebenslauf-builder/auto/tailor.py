@@ -203,12 +203,12 @@ def tailor(db: Database, settings: dict, keys, cv: dict | None, job_id: int, cla
     base = _base_version(db, cv)
     vid = db.execute("INSERT INTO cv_versions(base_id, job_id, cv, patches, created_at) VALUES(?,?,?,?,?)",
                      (base, job_id, json.dumps(tailored, ensure_ascii=False), json.dumps(patches, ensure_ascii=False), now())).lastrowid
-    if app:
-        db.execute("UPDATE applications SET cv_version_id = ?, status = 'draft', approved_at = NULL, updated_at = ? WHERE id = ?",
-                   (vid, now(), app["id"]))
-    else:
-        db.execute("INSERT INTO applications(job_id, cv_version_id, status, created_at, updated_at) VALUES(?,?,'draft',?,?)",
-                   (job_id, vid, now(), now()))
+    # Der KI-Aufruf dauert: inzwischen kann die Bewerbung angelegt (Doppelklick) oder versendet sein
+    done = db.execute("""INSERT INTO applications(job_id, cv_version_id, status, created_at, updated_at) VALUES(?,?,'draft',?,?)
+                         ON CONFLICT(job_id) DO UPDATE SET cv_version_id = excluded.cv_version_id, status = 'draft', approved_at = NULL,
+                         error = NULL, updated_at = excluded.updated_at WHERE status IN ('draft', 'approved')""", (job_id, vid, now(), now()))
+    if not done.rowcount:
+        raise TailorError("Die Bewerbung wurde inzwischen versendet.")
     db.log_event("tailored", job_id=job_id, version=vid, applied=sum(x["applied"] for x in patches), rejected=sum(not x["applied"] for x in patches))
     return application(db, job_id)
 
@@ -237,8 +237,9 @@ def letter(db: Database, settings: dict, keys, cv: dict | None, job_id: int, cla
     if not res.ok:
         raise TailorError(f"Anschreiben fehlgeschlagen: {res.error}")
     text = res.data["letter"].strip()[:LETTER_MAX]
-    db.execute("UPDATE applications SET cover_letter = ?, status = 'draft', approved_at = NULL, updated_at = ? WHERE id = ?",
-               (text, now(), app["id"]))
+    if not db.execute("""UPDATE applications SET cover_letter = ?, status = 'draft', approved_at = NULL, updated_at = ?
+                         WHERE id = ? AND status IN ('draft', 'approved')""", (text, now(), app["id"])).rowcount:
+        raise TailorError("Die Bewerbung wurde inzwischen versendet.")
     return application(db, job_id)
 
 
@@ -275,7 +276,13 @@ def default_subject(j) -> str:
 
 
 def update(db: Database, app_id: int, body: dict) -> dict:
-    """Anschreiben bearbeiten, einzelne Änderung zurücknehmen, freigeben oder Freigabe zurückziehen."""
+    """Anschreiben bearbeiten, einzelne Änderung zurücknehmen, freigeben oder Freigabe zurückziehen. Ganz oder gar nicht."""
+    with db.transaction():
+        job_id = _update(db, app_id, body)
+    return application(db, job_id)
+
+
+def _update(db: Database, app_id: int, body: dict) -> int:
     a = db.one("SELECT * FROM applications WHERE id = ?", (app_id,))
     if not a:
         raise LookupError("Bewerbung nicht gefunden")
@@ -319,9 +326,9 @@ def update(db: Database, app_id: int, body: dict) -> dict:
             raise TailorError("Status: draft oder approved.")
         status = body["status"]
     db.execute("UPDATE applications SET status = ?, approved_at = ?, updated_at = ? WHERE id = ?",
-               (status, now() if status == "approved" else None, now(), app_id))
+               (status, (a["approved_at"] or now()) if status == "approved" else None, now(), app_id))
     db.log_event("application_updated", job_id=a["job_id"], status=status)
-    return application(db, a["job_id"])
+    return a["job_id"]
 
 
 def version_cv(db: Database, app_id: int) -> dict:

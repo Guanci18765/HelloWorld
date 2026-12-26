@@ -47,7 +47,7 @@ def findings(db: Database, settings: dict) -> list[dict]:
     if b:
         add("warn", "batch_stale", f"{len(b)} KI-Batch(es) seit über {BATCH_STALE_H} Stunden offen. Läuft der Server durchgehend?", len(b))
 
-    q = """SELECT a.*, j.title, j.company FROM applications a JOIN jobs j ON j.id = a.job_id WHERE {} ORDER BY a.updated_at"""
+    q = """SELECT a.*, j.title, j.company FROM applications a JOIN jobs j ON j.id = a.job_id WHERE j.status != 'archived' AND {} ORDER BY a.updated_at"""
     rows = db.all(q.format("a.error IS NOT NULL AND a.error != '' AND a.status = 'approved'"))
     if rows:
         add("warn", "send_failed", f"Versand fehlgeschlagen: {_names(rows)}. Fehler steht in der Review-Queue.", len(rows))
@@ -76,7 +76,7 @@ def findings(db: Database, settings: dict) -> list[dict]:
         if run["status"] == "failed":
             add("warn", "run_failed", f"Letzte Suche fehlgeschlagen: {(run['error'] or '')[:200]}")
         elif run["status"] == "running" and run["started_at"] < _ago(hours=2):
-            add("warn", "run_stuck", "Eine Suche läuft seit über 2 Stunden. Server neu starten.")
+            add("warn", "run_stuck", "Eine Suche läuft seit über 2 Stunden. Starte den Server neu, dann wird sie abgebrochen.")
         elif run["error"]:
             add("info", "run_errors", f"Probleme bei der letzten Suche: {run['error'].splitlines()[0][:200]}")
         if hours and run["started_at"] < _ago(hours=2 * hours):
@@ -139,7 +139,8 @@ def dashboard(db: Database, settings: dict) -> dict:
         next_run = now() if not run_row else (datetime.fromisoformat(run_row["started_at"]) + timedelta(hours=hours)).isoformat(timespec="seconds")
     return {
         "funnel": [{"key": k, "label": l, "count": n} for k, l, n in funnel],
-        "costs": {"totalUsd": round(total, 4), "last30Usd": round(month, 4),
+        "costs": {"unpriced": c("SELECT COUNT(*) FROM llm_calls WHERE cost_usd = 0 AND ok = 1 AND input_tokens + output_tokens > 0"),
+                  "totalUsd": round(total, 4), "last30Usd": round(month, 4),
                   "perApplicationUsd": round(per_app / apps, 4) if apps else None, "applications": apps},
         "lastRun": None if not run_row else {"startedAt": run_row["started_at"], "finishedAt": run_row["finished_at"],
                                             "status": run_row["status"], "counts": json.loads(run_row["counts"])},

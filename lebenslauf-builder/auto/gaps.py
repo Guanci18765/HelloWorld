@@ -59,6 +59,7 @@ def _patterns() -> list[tuple[str, list[re.Pattern]]]:
 
 _PATS = _patterns()
 _PAT_MAP = dict(_PATS)
+_LANG_NAMES = {de for de, _ in jobs.LANGS}
 
 
 def tokens(term: str) -> list[str]:
@@ -70,6 +71,23 @@ def _cv_has(token: str, cv_text: str) -> bool:
     if any(p.search(cv_text) for p in _PAT_MAP[token]):
         return True
     return any(jobs._form_re(x).search(cv_text) for x in jobs.IMPLIES.get(token, []))
+
+
+_OR = re.compile(r"\b(oder|or|bzw\.?|alternativ)\b", re.I)
+_BARE_C = re.compile(r"(?<![\w+#./-])C(?![\w+#./-])")
+_LEVELS = ("A1", "A2", "B1", "B2", "C1", "C2")
+
+
+def _level_ok(term: str, token: str, cv_text: str) -> bool:
+    """Verlangtes Sprachniveau („Deutsch C1“) gegen das Niveau im Lebenslauf. Unbekannt = nicht abwerten."""
+    if token not in _LANG_NAMES:
+        return True
+    need = jobs.level_of(term)
+    if not need:
+        return True
+    have = [jobs.level_of(jobs.lang_clause(line, m.start())) for line in cv_text.split("\n") for p in _PAT_MAP[token] for m in [p.search(line)] if m]
+    have = [h for h in have if h]
+    return not have or max(map(_LEVELS.index, have)) >= _LEVELS.index(need)
 
 
 def load_skills(db: Database) -> dict[str, dict]:
@@ -100,10 +118,15 @@ def code_check(term: str, cv_text: str, skills: dict[str, dict]) -> tuple[str | 
             if sk:
                 states.append(_skill_status(sk))
             else:
-                states.append("cv" if _cv_has(t, cv_text) else None)
+                states.append("cv" if _cv_has(t, cv_text) and _level_ok(term, t, cv_text) else None)
+        if len(toks) > 1 and _OR.search(term):                      # „Java oder Python“: eins davon reicht
+            hit = [(s, t) for s, t in zip(states, toks) if s in ("cv", "skill")]
+            if hit:
+                return hit[0]
+            return ("has_not", "") if all(s == "has_not" for s in states) else (None, "")
         if "has_not" in states:
             return "has_not", ""
-        if all(states):
+        if all(states) and not _BARE_C.search(term):                # „C“ kennt die Begriffsliste nicht: offen lassen
             return ("skill" if "skill" in states else "cv"), ", ".join(toks)
         return None, ""
     t = norm(term)
@@ -148,7 +171,7 @@ def apply_classification(open_items: list[dict], data: dict | None, cv_text: str
         kind = x.get("kind")
         ev = " ".join(str(x.get("cv_evidence") or "").split())[:300]
         sug = " ".join(str(x.get("suggestion") or "").split())[:300]
-        if kind in ("covered", "renamed") and len(norm(ev)) >= EVIDENCE_MIN and norm(ev) in cv_n:
+        if kind in ("covered", "renamed") and len(norm(ev)) >= EVIDENCE_MIN and re.search(rf"(?<!\w){re.escape(norm(ev))}(?!\w)", cv_n):
             it.update(status="cv" if kind == "covered" else "renamed", evidence=ev, suggestion=sug if kind == "renamed" else "")
         elif kind == "similar" and sug:
             it.update(status="similar", evidence="", suggestion=sug)
@@ -177,19 +200,17 @@ def create_questions(db: Database, job_id: int, items: list[dict]) -> int:
     return n
 
 
-def overlay(items: list[dict], skills: dict[str, dict], open_terms: set[str]) -> list[dict]:
-    """Gespeichertes Ergebnis mit dem aktuellen Stand der Skill-DB und offenen Fragen zusammenführen."""
+def overlay(items: list[dict], skills: dict[str, dict], open_terms: set[str], cv_text: str = "") -> list[dict]:
+    """Gespeichertes Ergebnis mit dem aktuellen Stand von Skill-DB, Lebenslauf und offenen Fragen zusammenführen."""
     out = []
     for it in items:
         it = dict(it)
-        if it["status"] in ("similar", "unknown", "has_not"):
-            sk = skills.get(norm(it["term"]))
-            if sk:
-                it["status"], it["evidence"] = _skill_status(sk), sk["evidence"] or sk["name"]
-            elif it["status"] != "has_not" and tokens(it["term"]):
-                st, ev = code_check(it["term"], "", skills)       # Teilbegriffe, die inzwischen beantwortet sind
-                if st:
-                    it["status"], it["evidence"] = st, ev
+        if it["status"] not in ("cv", "renamed"):
+            st, ev = code_check(it["term"], cv_text, skills)
+            if st:
+                it["status"], it["evidence"] = st, ev
+            elif it["status"] in ("skill", "has_not"):            # Antwort wurde geändert oder gelöscht: wieder offen
+                it["status"], it["evidence"] = "unknown", ""
         it["question"] = it["status"] in ("similar", "unknown") and norm(it["term"]) in open_terms
         out.append(it)
     return out
@@ -280,7 +301,7 @@ def answer(db: Database, qid: int, ans: str, evidence: str = "") -> dict:
     return {"ok": True}
 
 
-def review(db: Database) -> dict:
+def review(db: Database, cv_text: str = "") -> dict:
     """Review-Queue: offene Fragen und bewerbungsreife Stellen mit dem aktuellen Stand der Lücken."""
     skills = load_skills(db)
     qs = db.all("""SELECT q.*, j.title FROM questions q LEFT JOIN jobs j ON j.id = q.job_id
@@ -292,7 +313,7 @@ def review(db: Database) -> dict:
                      WHERE j.status = 'ready' ORDER BY j.score DESC, j.id""")
     out = []
     for r in rows:
-        items = overlay(json.loads(r["gaps"])["items"], skills, open_terms)
+        items = overlay(json.loads(r["gaps"])["items"], skills, open_terms, cv_text)
         out.append({"id": r["id"], "title": r["title"], "company": r["company"], "location": r["location"], "url": r["url"],
                     "score": r["score"], "verify": json.loads(r["verify"]) if r["verify"] else None,
                     "items": items, "fit": fit(items), "openQuestions": sum(i["question"] for i in items)})

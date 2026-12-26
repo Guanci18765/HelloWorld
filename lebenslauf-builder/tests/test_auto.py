@@ -1336,6 +1336,88 @@ def _approved_app(db, title="Python-Entwickler", recipient="jobs@alpha.example",
                       (jid, letter, recipient)).lastrowid
 
 
+class RepairTest(unittest.TestCase):
+    """Fehler aus der Gesamtprüfung (Dezember 2026), damit sie nicht zurückkommen."""
+    def setUp(self):
+        self.db = Database(":memory:")
+
+    def test_stale_run_does_not_block(self):
+        pipeline.start_run(self.db)
+        self.assertEqual((pipeline.abort_stale_runs(self.db), pipeline.abort_stale_runs(self.db)), (1, 0))
+        r = self.db.one("SELECT status, error FROM runs")
+        self.assertEqual(r["status"], "failed")
+        self.assertIn("Neustart", r["error"])
+
+    def test_filter_and_dedupe(self):
+        from datetime import date
+        from auto.sources import RawJob
+        job = lambda **k: RawJob(**{**dict(source="rss", external_id="1", url="", title="Python Dev", company="Alpha", location="München", text="x"), **k})
+        f = lambda j: filters.hard_filter(j, {**PROFILE}, date(2026, 12, 15))
+        self.assertEqual(f(job(text="Hybrides Arbeiten, 2 Tage remote pro Woche")), "anderer Ort", "hybrid heißt nicht ortsunabhängig")
+        self.assertIsNone(f(job(text="100 % remote")))
+        h = lambda loc: filters.content_hash(job(location=loc))
+        self.assertNotEqual(h("Köln, Nordrhein-Westfalen"), h("Bonn, Nordrhein-Westfalen"))
+        self.assertEqual(h("20095, Hamburg"), h("Hamburg"))
+
+    def test_gap_code_check(self):
+        from auto import gaps
+        chk = lambda term, cv: gaps.code_check(term, cv, {})[0]
+        self.assertEqual(chk("Java oder Python", "Python seit 2020"), "cv")
+        self.assertIsNone(chk("Java und Python", "Python seit 2020"))
+        self.assertEqual(chk("Deutsch B2", "Deutsch C1"), "cv")
+        self.assertIsNone(chk("Deutsch C1", "Deutsch B1"), "zu niedriges Niveau gilt nicht als erfüllt")
+        item = {"term": "Docker", "importance": "must", "status": "unknown", "evidence": ""}
+        self.assertEqual(gaps.overlay([item], {}, set(), "Docker im Projekt")[0]["status"], "cv", "Lebenslauf inzwischen ergänzt")
+
+    def test_corrupt_keystore_recovers(self):
+        path = Path(tempfile.mkdtemp()) / "secrets.json"
+        path.write_text('{"gemini": "AIza', encoding="utf-8")
+        ks = Keystore(path)
+        self.assertEqual(ks.masked(), {})
+        self.assertTrue(path.with_suffix(".broken").exists(), "beschädigte Datei wird nicht gelöscht")
+        ks.update({"smtp_password": "neu"})
+        self.assertEqual(ks.get("smtp_password"), "neu")
+
+    def test_update_is_all_or_nothing(self):
+        a = _approved_app(self.db)
+        with self.assertRaises(tailor.TailorError):
+            tailor.update(self.db, a, {"coverLetter": "Neu", "recipient": "keine mail"})
+        r = self.db.one("SELECT cover_letter, status FROM applications WHERE id = ?", (a,))
+        self.assertTrue(r["cover_letter"].startswith("Sehr geehrte"))
+        self.assertEqual(r["status"], "approved")
+
+    def test_parallel_send_goes_out_once(self):
+        import threading
+        keys = Keystore(Path(tempfile.mkdtemp()) / "secrets.json")
+        keys.update({"smtp_password": "geheim pw"})
+        db = Database(Path(tempfile.mkdtemp()) / "t.db")
+        a, errors = _approved_app(db), []
+        with MockSMTP() as smtp:
+            cfg = settings.validate({"smtp": {"host": "127.0.0.1", "port": smtp.port, "user": "max", "from": "max@example.org", "starttls": False}}, settings.DEFAULTS)
+            def go():
+                try:
+                    send.send_email(db, cfg, keys, a, lambda i: {"personal": {"name": "Max"}}, lambda cv: time.sleep(0.1) or b"%PDF-1.7")
+                except send.SendError as e:
+                    errors.append(str(e))
+            ts = [threading.Thread(target=go) for _ in range(3)]
+            [t.start() for t in ts]
+            [t.join() for t in ts]
+            self.assertEqual((len(smtp.messages), len(errors)), (1, 2), errors)
+
+    def test_edit_while_sending_stops_mail(self):
+        keys = Keystore(Path(tempfile.mkdtemp()) / "secrets.json")
+        keys.update({"smtp_password": "geheim pw"})
+        a = _approved_app(self.db)
+        def pdf(cv):
+            self.db.execute("UPDATE applications SET cover_letter = 'anders' WHERE id = ?", (a,))
+            return b"%PDF-1.7"
+        with MockSMTP() as smtp:
+            cfg = settings.validate({"smtp": {"host": "127.0.0.1", "port": smtp.port, "user": "max", "from": "max@example.org", "starttls": False}}, settings.DEFAULTS)
+            with self.assertRaisesRegex(send.SendError, "gerade geändert"):
+                send.send_email(self.db, cfg, keys, a, lambda i: {"personal": {"name": "Max"}}, pdf)
+            self.assertEqual(smtp.messages, [])
+
+
 class SendTest(unittest.TestCase):
     def setUp(self):
         self.db = Database(":memory:")
@@ -1564,7 +1646,7 @@ class AuditTest(unittest.TestCase):
         d = audit.dashboard(self.db, self.cfg)
         f = {x["key"]: x["count"] for x in d["funnel"]}
         self.assertEqual(f, {"found": 6, "passed": 5, "relevant": 4, "verified": 2, "ready": 2, "sent": 1, "reply": 1, "interview": 1})
-        self.assertEqual(d["costs"], {"totalUsd": 0.52, "last30Usd": 0.02, "perApplicationUsd": 0.02, "applications": 1})
+        self.assertEqual(d["costs"], {"unpriced": 0, "totalUsd": 0.52, "last30Usd": 0.02, "perApplicationUsd": 0.02, "applications": 1})
         self.assertEqual(d["lastRun"]["counts"], {"new": 3})
         self.assertGreater(d["nextRun"], d["lastRun"]["startedAt"])
         self.assertFalse(audit.schedule_due(self.db, self.cfg), "letzter Lauf vor 5 von 24 Stunden")
@@ -1679,7 +1761,8 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertEqual(self.call("POST", "/api/auto/search", {}, ctype="text/plain")[0], 400)
         st, d = self.call("POST", "/api/auto/search", {})
-        self.assertEqual((st, d), (202, {"started": True}))
+        self.assertEqual((st, d["started"]), (202, True))
+        self.assertEqual(self.call("GET", "/api/auto/runs/latest")[1]["run"]["id"], d["runId"], "Lauf ist sofort sichtbar")
         for _ in range(100):
             run = self.call("GET", "/api/auto/runs/latest")[1]["run"]
             if run and run["status"] != "running":
@@ -1773,7 +1856,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual([s["name"] for s in self.call("GET", "/api/auto/skills")[1]["skills"]], ["Kubernetes"])
         jid = r["jobs"][0]["id"]
         self.assertEqual(self.call("PUT", f"/api/auto/jobs/{jid}/status", {"status": "ready"})[0], 400)
-        self.assertEqual(self.call("PUT", f"/api/auto/jobs/{jid}/status", {"status": "archived"}), (200, {"ok": True}))
+        self.assertEqual(self.call("PUT", f"/api/auto/jobs/{jid}/status", {"status": "archived"}), (200, {"ok": True, "previous": "ready"}))
         self.assertEqual(self.call("PUT", "/api/auto/jobs/9999/status", {"status": "archived"})[0], 404)
         self.assertEqual(len(self.call("GET", "/api/auto/review")[1]["jobs"]), 1)
         st, d = self.call("PUT", "/api/auto/settings", {"providers": {"verify": {"provider": "custom", "model": "llama"}},
@@ -1862,6 +1945,33 @@ class ServerTest(unittest.TestCase):
         self.assertIsInstance(r["findings"], list)
         self.assertEqual(self.call("GET", "/api/auto/dashboard")[1]["audit"]["at"], r["at"])
         self.assertEqual(self.call("POST", "/api/auto/audit", [1])[0], 400)
+
+    def test_8_cv_conflict(self):
+        def put(cv, rev=None):
+            h = {"Content-Type": "application/json", **({"X-CV-Rev": rev} if rev else {})}
+            try:
+                with urllib.request.urlopen(urllib.request.Request(self.base + "/api/cv", json.dumps(cv).encode(), h, method="PUT"), timeout=10) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read())
+        first = put({**CV, "x": 1})[1]["rev"]
+        self.assertEqual(put({**CV, "x": 2}, first)[0], 200)
+        st, d = put({**CV, "x": 3}, first)
+        self.assertEqual((st, d["code"]), (409, "conflict"), "veralteter Stand überschreibt nichts")
+        with urllib.request.urlopen(self.base + "/api/cv", timeout=10) as r:
+            rev, cur = r.headers["X-CV-Rev"], json.loads(r.read())
+        self.assertEqual(cur["x"], 2)
+        self.assertEqual(put(CV, rev)[0], 200)
+
+    def test_9_archive_and_restore(self):
+        jid = self.call("GET", "/api/auto/jobs?status=all")[1]["items"]
+        jid = next(j for j in jid if j["status"] not in ("applied", "archived"))
+        path = f"/api/auto/jobs/{jid['id']}/status"
+        st, d = self.call("PUT", path, {"status": "archived"})
+        self.assertEqual((st, d["previous"]), (200, jid["status"]))
+        self.assertEqual(self.call("PUT", path, {"status": d["previous"]})[0], 200)
+        self.assertEqual(self.call("PUT", path, {"status": d["previous"]})[0], 400, "nur Verworfenes wird zurückgeholt")
+        self.assertEqual(next(j for j in self.call("GET", "/api/auto/jobs?status=all")[1]["items"] if j["id"] == jid["id"])["status"], jid["status"])
 
 
 class ScheduleTest(unittest.TestCase):

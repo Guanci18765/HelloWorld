@@ -982,7 +982,7 @@ def t33(b):
         r = mock.last["body"]; doc = r["messages"][0]["content"][0]
         import base64 as _b
         assert doc["type"] == "document" and doc["source"]["media_type"] == "application/pdf" and _b.b64decode(doc["source"]["data"])[:4] == b"%PDF"
-        assert r["tool_choice"] == {"type": "auto"} and r["tools"][0]["name"] == "cv_import" and r["max_tokens"] == 8000 + 2048 and mock.last["headers"]["x-api-key"] == UKEY
+        assert r["tool_choice"] == {"type": "auto"} and r["tools"][0]["name"] == "cv_import" and r["max_tokens"] == 16000 + 2048 and mock.last["headers"]["x-api-key"] == UKEY
         pg.click("#imp-apply"); assert pg.inner_text("#imp-apply") == "Sicher? Ersetzt Inhalt" and "Mustermann" in txt(pg)
         pg.click("#imp-apply"); pg.wait_for_function("document.querySelector('.cvh-name').textContent === 'Max Import'")
         assert pg.locator(".cvh-photo").count() == 1, "Foto muss erhalten bleiben"
@@ -1166,7 +1166,7 @@ def t37(b):
             pg.set_input_files("#file-input", str(pdf)); pg.wait_for_selector("#imp-preview", timeout=60000)
         doc = mock.last["body"]["messages"][0]["content"][0]
         import base64 as _b
-        assert doc["type"] == "document" and _b.b64decode(doc["source"]["data"])[:4] == b"%PDF" and mock.last["body"]["max_tokens"] == 8000 + 2048
+        assert doc["type"] == "document" and _b.b64decode(doc["source"]["data"])[:4] == b"%PDF" and mock.last["body"]["max_tokens"] == 16000 + 2048
         assert "Seite" not in pg.inner_text("#imp-preview")
         pg.click("#imp-apply"); pg.click("#imp-apply"); pg.wait_for_function("document.querySelector('.cvh-name').textContent === 'Max Import'")
         assert pg.locator(".cvh-photo").count() == 1
@@ -2567,6 +2567,183 @@ def t72(b):
             pg.set_viewport_size({"width": w, "height": 900})
             if w <= 900: pg.evaluate("setView('edit')")
             assert no_hscroll(pg), f"horizontales Scrollen bei {w}px"
+        assert not errs, errs; ctx.close()
+
+
+# ───────── Gesamtprüfung Dezember 2026 ─────────
+@story("US-73", "Kein Datenverlust beim Sync: offline geändert, zwei Geräte, Neuladen direkt nach dem Tippen")
+def t73(b):
+    name = lambda base: json.loads(http("GET", base + "/api/cv")[2])["personal"]["name"]
+    with server() as (base, _):
+        put_cv(base, SEED_CV)
+        ctx, pg, errs = open_app(b, base); pg.wait_for_selector(".cvh-name")
+        pg.route("**/api/cv", lambda r: r.abort() if r.request.method == "PUT" else r.continue_())          # Server weg
+        pg.fill("#pf-name", "Offline Geändert"); pg.click(".save-btn")
+        pg.wait_for_function("document.getElementById('sync-state').classList.contains('bad')")
+        assert "nur in diesem Browser" in pg.inner_text(".toast")
+        pg.set_viewport_size({"width": 1100, "height": 900}); assert pg.is_visible("#sync-state"), "Fehler ist auch auf kleinen Bildschirmen sichtbar"
+        assert name(base) == "Max Mustermann"
+        pg.unroute("**/api/cv"); pg.reload(wait_until="domcontentloaded")
+        poll(lambda: name(base) == "Offline Geändert"); assert "Offline Geändert" in txt(pg), "lokale Änderung gewinnt"
+        pg.fill("#pf-name", "Schnell Getippt"); pg.reload(wait_until="domcontentloaded")                    # ohne Speichern, ohne Pause
+        pg.wait_for_function("document.querySelector('.cvh-name') && document.querySelector('.cvh-name').textContent === 'Schnell Getippt'")
+        poll(lambda: name(base) == "Schnell Getippt"); assert pg.locator("#sync-conflict").count() == 0, "eigener Stand ist kein Konflikt"
+        # zwei Geräte ändern gleichzeitig: niemand wird still überschrieben
+        pg.wait_for_function("!SYNC.dirty")
+        other = json.loads(http("GET", base + "/api/cv")[2]); other["personal"]["name"] = "Anderes Gerät"; put_cv(base, other)
+        pg.fill("#pf-title", "Mein Titel"); pg.click(".save-btn"); pg.wait_for_selector("#sync-conflict")
+        assert name(base) == "Anderes Gerät"
+        pg.click("#sync-theirs"); assert pg.inner_text(".cvh-name") == "Anderes Gerät" and "Mein Titel" not in txt(pg)
+        pg.click(".toast button"); assert "Mein Titel" in txt(pg), "Entscheidung lässt sich zurücknehmen"
+        poll(lambda: name(base) == "Schnell Getippt")
+        pg.wait_for_function("!SYNC.dirty")
+        put_cv(base, other); pg.fill("#pf-title", "Noch ein Titel"); pg.click(".save-btn"); pg.click("#sync-mine")
+        poll(lambda: json.loads(http("GET", base + "/api/cv")[2])["personal"]["title"] == "Noch ein Titel")
+        assert not errs, errs; ctx.close()
+
+
+@story("US-74", "Eingaben gehen nicht verloren: sofort übernehmen, offene Formulare, Löschen, Reihenfolge")
+def t74(b):
+    with server() as (base, _):
+        ctx, pg, errs = open_app(b, base)
+        pg.fill("#pf-email", "a@example.com"); pg.wait_for_function("document.getElementById('cv-page').textContent.includes('a@example.com')")
+        assert pg.evaluate("document.activeElement.id") == "pf-email", "Tippen wird nicht unterbrochen"
+        pg.click("#nb-experience"); pg.click("text=Stelle hinzufügen")
+        assert pg.evaluate("document.activeElement.id") == "ef-jobtitle"
+        pg.click(".inline-editor .add-btn"); assert "mindestens ein Feld" in pg.inner_text(".toast") and pg.evaluate("CV.experience.length") == 0
+        pg.fill("#ef-jobtitle", "Alt"); pg.fill("#ef-start", "01/2019"); pg.fill("#ef-end", "12/2020"); pg.click("#nb-skills")          # einfach weggeklickt
+        assert "Alt" in txt(pg), "offenes Formular wird gesichert"
+        add_entry(pg, "#nb-experience", "Stelle hinzufügen", {"jobtitle": "Neu", "start": "01/2021", "end": "aktuell"})
+        assert pg.evaluate("CV.experience.map(e => e.jobtitle)") == ["Neu", "Alt"], "neueste zuerst"
+        pg.locator('.entry-card [aria-label="Nach unten"]').first.click()
+        assert pg.evaluate("CV.experience.map(e => e.jobtitle)") == ["Alt", "Neu"]
+        pg.evaluate("startEdit('experience', 1)"); pg.fill("#ef-company", "Getippt GmbH")
+        pg.locator(".entry-card .icon-btn.danger").first.click(); assert pg.input_value("#ef-company") == "Getippt GmbH"
+        pg.wait_for_function("pendingDelete === null", timeout=6000); assert pg.input_value("#ef-company") == "Getippt GmbH", "Timer löscht keine Eingabe"
+        pg.locator(".entry-card .icon-btn.danger").first.click(); pg.locator(".entry-card .icon-btn.danger").first.click()
+        assert pg.input_value("#ef-company") == "Getippt GmbH"; pg.press("#ef-company", "Enter")
+        assert pg.evaluate("CV.experience.map(e => [e.jobtitle, e.company])") == [["Neu", "Getippt GmbH"]], "richtiger Eintrag trotz Löschen davor"
+        add_entry(pg, "#nb-references", "Referenz hinzufügen", {"name": "Erika Beispiel"})
+        assert "Erika Beispiel" in txt(pg), "Abschnitt wird mit dem ersten Eintrag sichtbar"
+        add_entry(pg, "#nb-certifications", "Zertifikat hinzufügen", {"name": "AWS", "url": "https://cert.example/1"}); assert "cert.example/1" in txt(pg)
+        pg.click("#nb-skills"); pg.fill("#sk-name", "Python"); pg.press("#sk-name", "Enter"); pg.fill("#sk-name", "python"); pg.press("#sk-name", "Enter")
+        assert pg.evaluate("CV.skills.length") == 1 and "schon in deiner Liste" in pg.inner_text(".toast")
+        pg.click("#reset-btn"); pg.click("#reset-btn"); assert pg.evaluate("isBlankCV(CV)")
+        pg.click(".toast button"); assert "Getippt GmbH" in txt(pg), "Zurücksetzen lässt sich rückgängig machen"
+        assert not errs, errs; ctx.close()
+
+
+@story("US-75", "Dateien von außen: kein eingeschleuster Code, kaputte Daten zerstören nichts")
+def t75(b):
+    bad = {"personal": {"name": "Eva", "email": 5, "photo": "x\" onerror=\"window.pwned=1"}, "summary": "Nur Text", "skills": [None, "x", {"name": "Go", "level": 99}, {"name": "SQL", "level": "2"}],
+           "experience": [{"jobtitle": "<img src=x onerror=window.pwned=1>", "desc": None}, 7], "languages": {"a": 1}, "hobbies": None,
+           "design": {"accent": "red\"><script>window.pwned=1</script>", "font": "x';}", "scale": "abc", "sectionSizes": {"summary": "1em;x"}, "margins": {"top": "<b>"}},
+           "job": {"title": "T", "url": "javascript:window.pwned=1", "requirements": [{"term": "Go", "category": "\"><img src=x onerror=window.pwned=1>"}, None], "tips": "x"}}
+    d = Path(tempfile.mkdtemp()); (d / "bad.json").write_text(json.dumps(bad)); (d / "kaputt.json").write_text('{"personal": ')
+    with server() as (base, _):
+        ctx, pg, errs = open_app(b, base)
+        pg.set_input_files("#file-input", str(d / "bad.json")); pg.wait_for_function("document.querySelector('.cvh-name') && document.querySelector('.cvh-name').textContent === 'Eva'")
+        for n in ("personal", "experience", "skills", "languages", "hobbies", "design", "sections", "job"): pg.click(f"#nb-{n}")
+        pg.evaluate("showATS()"); pg.wait_for_timeout(200)
+        assert pg.evaluate("window.pwned") is None and pg.locator("#cv-page img").count() == 0
+        cv = pg.evaluate("CV")
+        assert cv["skills"] == [{"name": "Go", "level": 5}, {"name": "SQL", "level": 2}] and cv["summary"]["text"] == "Nur Text" and cv["personal"]["email"] == "5"
+        assert (cv["design"]["accent"], cv["design"]["font"], cv["design"]["scale"], cv["job"]["url"]) == ("#1a1a1a", "Roboto", 100, "")
+        pg.keyboard.press("Escape"); pg.set_input_files("#file-input", str(d / "kaputt.json")); pg.wait_for_selector(".toast >> text=keine gültige")
+        assert pg.inner_text(".cvh-name") == "Eva"
+        assert pg.evaluate("c => JSON.stringify(normalizeCV(normalizeCV(c))) === JSON.stringify(normalizeCV(c))", SEED_CV)
+        assert not errs, errs; ctx.close()
+        ctx, pg, errs = open_app(b, base, init_script="localStorage.setItem('cv-builder-v2', '{\"personal\":{\"name\":\"Lokal\"},\"skills\":5,\"design\":null}')")     # alter/beschädigter Browser-Speicher
+        assert pg.locator("#ed-body input").count() > 3 and not errs, errs; ctx.close()
+
+
+@story("US-76", "Review-Queue: Freigeben nimmt Getipptes mit, Verwerfen rückgängig, Ausfälle ohne Anfrageflut")
+def t76(b):
+    sys.path.insert(0, str(ROOT / "tests")); import test_auto as ta
+    with ta.MockBA(ta.BA_OFFERS, ta.BA_DETAILS) as ba, ta.MockGemini() as gem, \
+            server(env={**ba.env, "AUTO_EMBEDDER": "hash", "GEMINI_BASE_URL": gem.url}) as (base, data):
+        H = {"Content-Type": "application/json"}
+        put_cv(base, {**SEED_CV, **{k: v for k, v in ta.CV.items() if k not in ("personal", "hobbies")}})
+        http("PUT", base + "/api/auto/keys", json.dumps({"gemini": "AIza-test-gemini-1234"}).encode(), H)
+        prov = {st: {"provider": "gemini", "model": "gemini-3.8-flash"} for st in ("search", "verify", "extract", "gaps", "tailor", "letter", "audit")}
+        http("PUT", base + "/api/auto/settings", json.dumps({"profile": {**ta.PROFILE, "max_age_days": 100}, "relevance_threshold": 0.1, "providers": prov}).encode(), H)
+        http("POST", base + "/api/auto/search", b"{}", H)
+        review = lambda: json.loads(http("GET", base + "/api/auto/review")[2])["jobs"]
+        poll(lambda: len(review()) == 2, 15)
+        ctx, pg, errs = open_app(b, base); answers = []
+        pg.on("dialog", lambda d: d.accept() if answers and answers.pop() else d.dismiss())
+        pg.wait_for_function("document.getElementById('ng-auto').style.display === ''")
+        pg.click("#nb-review"); pg.wait_for_selector(".rq-job .rq-tailor"); job = pg.locator(".rq-job").first
+        job.locator(".rq-tailor").click(); job.locator(".rq-letter").click(); job.locator(".rq-letter-text").wait_for()
+        mine = "Sehr geehrte Damen und Herren,\n\nselbst geschrieben."
+        job.locator(".rq-letter-text").fill(mine); job.locator(".rq-to").fill("jobs@alpha.example")
+        n = len(gem.requests); job.locator(".rq-letter").click(); assert len(gem.requests) == n, "Neu schreiben fragt vorher"
+        pg.evaluate("autoRerender('review')"); assert job.locator(".rq-letter-text").input_value() == mine
+        pg.click("#nb-dash"); pg.click("#nb-review"); job.locator(".rq-letter-text").wait_for()
+        assert job.locator(".rq-letter-text").input_value() == mine, "Entwurf überlebt den Wechsel der Ansicht"
+        job.locator(".rq-approve").click(); job.locator(".rq-approved").wait_for()
+        app = next(j for j in review() if j["application"])["application"]
+        assert (app["status"], app["coverLetter"], app["recipient"]) == ("approved", mine, "jobs@alpha.example"), app
+        title = pg.locator(".rq-job").last.locator(".af-title").first.inner_text()
+        pg.locator(".rq-job").last.locator(".rq-archive").click(); pg.wait_for_function("document.querySelectorAll('.rq-job').length === 1")
+        pg.click(".toast button"); pg.wait_for_function("document.querySelectorAll('.rq-job').length === 2"); assert title in pg.inner_text("#rq-list")
+        pg.fill("#rq-skill-name", "SAP"); pg.press("#rq-skill-name", "Enter"); pg.locator(".rq-skill", has_text="SAP").wait_for()
+        assert pg.input_value("#rq-skill-name") == ""
+        pg.locator(".rq-skill", has_text="SAP").locator(".rq-del").click(); pg.locator(".rq-skill", has_text="SAP").wait_for(state="detached")
+        pg.click(".toast button"); pg.locator(".rq-skill", has_text="SAP").wait_for()
+        # Server fällt aus: eine Meldung mit Knopf statt Endlosschleife
+        hits = []
+        pg.route("**/api/auto/settings", lambda r: (hits.append(1), r.abort()))
+        pg.evaluate("AUTO.settings = null"); pg.click("#nb-autoset"); pg.wait_for_selector("#as-loaderr"); pg.wait_for_timeout(400)
+        assert len(hits) == 1 and "nicht erreichbar" in pg.inner_text("#as-loaderr"), hits
+        pg.unroute("**/api/auto/settings"); pg.click("#as-retry"); pg.wait_for_selector("#as-text")
+        pg.fill("#as-text", "Nur unten gespeichert"); pg.click(".editor-footer .save-btn"); pg.wait_for_selector("#as-msg.ok")
+        assert json.loads(http("GET", base + "/api/auto/settings")[2])["settings"]["profile"]["text"] == "Nur unten gespeichert"
+        assert pg.evaluate("['dash','feed','review','tracker','job','design','sections'].every(k => { nav(k); return document.querySelector('.editor-footer').hidden; })")
+        assert not errs, errs; ctx.close()
+
+
+@story("US-77", "Stellenanalyse ohne KI: Python und Browser erkennen dasselbe, auch bei Verneinung, Niveau und Überschriften")
+def t77(b):
+    ads = ["Ihr Profil:\n- Python und Docker\n- SAP ist kein Muss\n- Deutsch C1 und Englisch B2\nWünschenswert:\n- Kubernetes\nWir bieten:\n- Java-Schulungen",
+           "Anforderungen\n• Keine SAP-Kenntnisse nötig; Linux zwingend erforderlich\n• Sehr gute Deutsch- und Englischkenntnisse\n• Docker von Vorteil",
+           "What you bring\n* TypeScript (must have)\n* AWS is not required\nNice to have:\n* Go\nthe rest is up to you",
+           "Aufgaben:\nEntwicklung mit C++ und C#\nQualifikation:\nabgeschlossenes Studium der Informatik\nFließend Deutsch"]
+    with server() as (base, _):
+        ctx, pg, errs = open_app(b, base)
+        for ad in ads:
+            out = subprocess.run([sys.executable, "-c", "import sys, json; sys.path.insert(0, %r); import jobs; t = jobs._clean_text(sys.stdin.read()); print(json.dumps(jobs.analyze_simple(t, {})))" % str(ROOT)],
+                                 input=ad, capture_output=True, text=True, encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+            assert out.returncode == 0, out.stderr[-300:]
+            key = lambda d: [(r["term"], r["importance"], r["category"], r.get("level")) for r in d["requirements"]]
+            py, js = key(json.loads(out.stdout)), key(pg.evaluate("t => analyzeSimple(cleanText(t), {})", ad))
+            assert py == js and py, f"{ad[:40]}: {py} / {js}"
+            assert not any(t in ("SAP", "AWS") and imp == "must" for t, imp, *_ in py), py
+        assert not errs, errs; ctx.close()
+
+
+@story("US-78", "Seitenzahl stimmt mit dem PDF überein, Bedienung per Tastatur")
+def t78(b):
+    import io, pypdf
+    with server() as (base, _):
+        ctx, pg, errs = open_app(b, base)
+        for n, lines in ((3, 14), (5, 9), (7, 7)):                       # Einträge, die nicht zerteilt werden, brauchen mehr Platz
+            cv = {**SEED_CV, "experience": [dict(jobtitle=f"Stelle {i}", company="X", start="01/2020", end="02/2021", desc="\n".join(["- Aufgabe im Betrieb"] * lines)) for i in range(n)]}
+            shown = pg.evaluate("c => { CV = normalizeCV(c); renderCV(); return pageCount(); }", cv)
+            pdf = http("POST", base + "/api/pdf", json.dumps(cv).encode(), {"Content-Type": "application/json"})[2]
+            assert shown == len(pypdf.PdfReader(io.BytesIO(pdf)).pages) == pg.locator(".pg-guide").count() + 1, (n, shown)
+        pg.focus(".ats-btn"); pg.keyboard.press("Enter")
+        assert pg.evaluate("document.activeElement.getAttribute('role')") == "dialog"
+        pg.keyboard.press("Shift+Tab"); assert pg.evaluate("document.activeElement.className") == "modal-close"
+        pg.keyboard.press("Tab"); assert pg.evaluate("document.querySelector('.modal-box').contains(document.activeElement)"), "Fokus bleibt im Dialog"
+        pg.keyboard.press("Escape"); assert not pg.is_visible("#ats-modal") and "ats-btn" in pg.evaluate("document.activeElement.className")
+        pg.click("#nb-sections"); t = pg.locator(".tog").nth(1); assert t.get_attribute("aria-checked") == "true"
+        t.focus(); pg.keyboard.press("Space"); assert t.get_attribute("aria-checked") == "false" and "Stelle 1" not in txt(pg)
+        assert pg.evaluate("document.activeElement.classList.contains('tog')"), "Fokus bleibt nach dem Umschalten"
+        pg.click("#nb-personal"); assert pg.get_by_label("Vollständiger Name").count() == 1 and pg.get_attribute("#nb-personal", "aria-current") == "page"
+        before = pg.evaluate("JSON.stringify(CV.design)")
+        pg.evaluate("CV.sections.experience = true; CV.experience = CV.experience.concat(CV.experience); nav('design'); fitOnePage()")
+        assert "nicht auf 1 Seite" in pg.inner_text("#fit-msg") and pg.evaluate("JSON.stringify(CV.design)") == before, "Misslungenes Einpassen ändert nichts"
         assert not errs, errs; ctx.close()
 
 

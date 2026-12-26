@@ -17,7 +17,7 @@ from .settings import STEPS
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 # Bei Ablehnung (stop_reason "refusal") wiederholt die API die Anfrage serverseitig auf einem passenden Modell.
 # Nicht in der Batch API erlaubt.
-FALLBACK_MODELS = {"claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-5"}
+FALLBACK_MODELS = {"claude-sonnet-5-6", "claude-opus-5-6", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-5"}
 _CUSTOM_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
@@ -211,7 +211,7 @@ def make_provider(step: str, settings: dict, keys: Keystore, claude_client=None)
 def make_claude(keys: Keystore, model: str, claude_client=None) -> ClaudeProvider:
     key = keys.get("anthropic") or os.environ.get("ANTHROPIC_API_KEY", "").strip()
     if not key and claude_client is None:
-        raise ProviderError("Kein Anthropic-Key hinterlegt (Suche & Automatik → Anthropic-Key).")
+        raise ProviderError("Kein Anthropic-Key hinterlegt (Suche & Automatik → KI-Anbieter).")
     return ClaudeProvider(key, model, client=claude_client)
 
 

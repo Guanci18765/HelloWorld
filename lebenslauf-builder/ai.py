@@ -23,6 +23,8 @@ MODEL_RE = re.compile(r"^[\w.:/@+-]{1,100}$")
 GEMINI_MODEL_RE = re.compile(r"^[\w.-]{1,80}$")                  # landet im URL-Pfad: kein / oder :
 KEY_RE = re.compile(r"^[\x21-\x7e]{8,300}$")          # druckbare ASCII-Zeichen, keine Leer-/Steuerzeichen
 TIMEOUT = 90
+IMPORT_TIMEOUT = 240                                   # ein langer Lebenslauf füllt das Ausgabelimit fast aus
+IMPORT_TOKENS = 16000
 RETRY_STATUS = {429, 500, 502, 503, 504, 529}
 
 
@@ -122,17 +124,17 @@ def _scrub(text, key):
     return re.sub(r"(sk|key)[-_][A-Za-z0-9_-]{8,}", "•••", text)
 
 
-def _post_once(cfg, url, headers, body):
+def _post_once(cfg, url, headers, body, timeout=TIMEOUT):
     u = urlsplit(url)
     port = u.port or (443 if u.scheme == "https" else 80)
     try:
         ip = jobs.check_public(u.hostname, port) if cfg["check"] and not allow_local() else None
         if ip:
             cls = jobs._PinnedTLS if u.scheme == "https" else jobs._Pinned
-            conn = cls(u.hostname, port, ip, TIMEOUT)
+            conn = cls(u.hostname, port, ip, timeout)
         else:
             cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
-            conn = cls(u.hostname, port, timeout=TIMEOUT)
+            conn = cls(u.hostname, port, timeout=timeout)
         path = (u.path or "/") + (("?" + u.query) if u.query else "")
         conn.request("POST", path, body=json.dumps(body).encode(), headers={"content-type": "application/json", **headers})
         resp = conn.getresponse()
@@ -142,6 +144,8 @@ def _post_once(cfg, url, headers, body):
         conn.close()
     except jobs.JobError:
         raise AiError("Diese API-Adresse ist nicht erlaubt.")
+    except TimeoutError:
+        raise AiError("Der KI-Dienst hat nicht rechtzeitig geantwortet. Versuche es erneut.", retry=True)
     except (OSError, http.client.HTTPException):
         raise AiError("Der KI-Dienst ist nicht erreichbar.")
     try:
@@ -151,11 +155,11 @@ def _post_once(cfg, url, headers, body):
     return status, data, retry_after
 
 
-def _post(cfg, url, headers, body):
+def _post(cfg, url, headers, body, timeout=TIMEOUT):
     """POST mit automatischer Wiederholung bei Überlastung (503/529/…) und Limit (429)."""
     delays = _retry_delays()
     for attempt in range(len(delays) + 1):
-        status, data, retry_after = _post_once(cfg, url, headers, body)
+        status, data, retry_after = _post_once(cfg, url, headers, body, timeout)
         if status not in RETRY_STATUS or attempt == len(delays):
             break
         wait = delays[attempt]
@@ -222,7 +226,10 @@ def anthropic_body(model, system, content, tool, max_tokens):
     return body
 
 
-def call_tool(cfg, system, text, tool, max_tokens=3000, pdf_bytes=None):
+TRUNCATED = "Die Antwort der KI wurde abgeschnitten (Ausgabelimit erreicht). Versuche es mit einem kürzeren Text oder einem anderen Modell."
+
+
+def call_tool(cfg, system, text, tool, max_tokens=3000, pdf_bytes=None, timeout=TIMEOUT):
     """Ruft das Modell mit genau einem Werkzeug auf und gibt dessen Eingabe (dict) zurück."""
     if cfg["provider"] == "anthropic":
         content = []
@@ -231,9 +238,11 @@ def call_tool(cfg, system, text, tool, max_tokens=3000, pdf_bytes=None):
                                                            "data": base64.b64encode(pdf_bytes).decode("ascii")}})
         content.append({"type": "text", "text": text})
         body = anthropic_body(cfg["model"], system, content, tool, max_tokens)
-        data = _post(cfg, cfg["base"] + "/v1/messages", {"x-api-key": cfg["key"], "anthropic-version": "2023-06-01"}, body)
+        data = _post(cfg, cfg["base"] + "/v1/messages", {"x-api-key": cfg["key"], "anthropic-version": "2023-06-01"}, body, timeout)
         if isinstance(data, dict) and data.get("stop_reason") == "refusal":
             raise AiError("Die KI hat die Anfrage abgelehnt. Versuche es mit einem anderen Text oder Modell.")
+        if isinstance(data, dict) and data.get("stop_reason") == "max_tokens":
+            raise AiError(TRUNCATED)
         blocks = data.get("content") if isinstance(data, dict) else None
         for b in blocks or []:
             if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == tool["name"] and isinstance(b.get("input"), dict):
@@ -254,30 +263,36 @@ def call_tool(cfg, system, text, tool, max_tokens=3000, pdf_bytes=None):
                 "tools": [{"functionDeclarations": [{"name": tool["name"], "description": tool["description"],
                                                      "parameters": gemini_schema(tool["input_schema"])}]}],
                 "toolConfig": {"functionCallingConfig": {"mode": "ANY", "allowedFunctionNames": [tool["name"]]}},
-                "generationConfig": {"maxOutputTokens": max_tokens, "temperature": 0}}
+                "generationConfig": {"maxOutputTokens": max_tokens + THINK_RESERVE, "temperature": 0}}
         url = f'{cfg["base"]}/v1beta/models/{quote(cfg["model"], safe="")}:generateContent'
-        data = _post(cfg, url, {"x-goog-api-key": cfg["key"]}, body)
+        data = _post(cfg, url, {"x-goog-api-key": cfg["key"]}, body, timeout)
         return gemini_result(data, tool["name"])
     # OpenAI / OpenAI-kompatibel (Chat Completions)
     body = {"model": cfg["model"],
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": text}],
             "tools": [{"type": "function", "function": {"name": tool["name"], "description": tool["description"], "parameters": tool["input_schema"]}}],
             "tool_choice": {"type": "function", "function": {"name": tool["name"]}}}
-    data = _post(cfg, cfg["base"] + "/chat/completions", {"authorization": "Bearer " + cfg["key"]}, body)
+    data = _post(cfg, cfg["base"] + "/chat/completions", {"authorization": "Bearer " + cfg["key"]}, body, timeout)
     try:
-        msg = data["choices"][0]["message"]
+        choice = data["choices"][0]
+        msg = choice["message"]
     except (KeyError, IndexError, TypeError):
         raise AiError("Unerwartete Antwort der KI.")
+    if not isinstance(msg, dict):
+        raise AiError("Unerwartete Antwort der KI.")
+    if choice.get("finish_reason") == "length":
+        raise AiError(TRUNCATED)
     for tc in msg.get("tool_calls") or []:
         fn = (tc or {}).get("function") or {}
         if fn.get("name") == tool["name"]:
             args = fn.get("arguments")
             if isinstance(args, dict):
                 return args
-            v = _json_from_text(args)
+            v = _json_from_text(args if isinstance(args, str) else "")
             if v is not None:
                 return v
-    v = _json_from_text(msg.get("content"))
+    content = msg.get("content")
+    v = _json_from_text(content if isinstance(content, str) else "")
     if v is not None:
         return v
     raise AiError("Die KI hat kein strukturiertes Ergebnis geliefert (unterstützt das Modell Tool-Aufrufe?).")
@@ -311,6 +326,8 @@ def gemini_result(data, name):
         if isinstance(fb, dict) and fb.get("blockReason"):
             raise AiError("Gemini hat die Anfrage blockiert.")
         raise AiError("Unerwartete Antwort der KI.")
+    if (cands[0] or {}).get("finishReason") == "MAX_TOKENS":
+        raise AiError(TRUNCATED)
     parts = ((cands[0] or {}).get("content") or {}).get("parts") or []
     for p in parts:
         fc = p.get("functionCall") if isinstance(p, dict) else None
@@ -378,8 +395,10 @@ def pdf_text(data):
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted:
             try:
-                reader.decrypt("")
+                opened = bool(reader.decrypt(""))
             except Exception:
+                opened = False
+            if not opened:
                 raise jobs.JobError("pdf_encrypted", "Das PDF ist passwortgeschützt.", 422)
         pages = len(reader.pages)
         if pages > MAX_PAGES:
@@ -396,7 +415,7 @@ def _text(v):
     """Nur Zeichenketten/Zahlen sind Text; Objekte und Listen der KI werden verworfen."""
     if isinstance(v, bool) or not isinstance(v, (str, int, float)):
         return ""
-    return re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", str(v))
+    return re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", str(v)[:jobs.MAX_FIELD])
 
 
 def _line(v, n):
@@ -459,11 +478,11 @@ def import_pdf(cfg, data):
         raise jobs.JobError("not_pdf", "Die Datei ist kein PDF.", 400)
     text, pages = pdf_text(data)
     if cfg["provider"] in ("anthropic", "gemini"):                  # lesen PDFs direkt (auch Scans)
-        raw = call_tool(cfg, IMPORT_SYSTEM, "Übertrage diesen Lebenslauf (PDF) in die Struktur.", IMPORT_TOOL, 8000, pdf_bytes=data)
+        raw = call_tool(cfg, IMPORT_SYSTEM, "Übertrage diesen Lebenslauf (PDF) in die Struktur.", IMPORT_TOOL, IMPORT_TOKENS, pdf_bytes=data, timeout=IMPORT_TIMEOUT)
     else:
         if len(text) < 50:
             raise jobs.JobError("no_text", "Im PDF wurde kein Text gefunden (z. B. ein Scan). Nutze Claude oder Gemini als Anbieter, die lesen auch gescannte PDFs.", 422)
-        raw = call_tool(cfg, IMPORT_SYSTEM, f"<lebenslauf>\n{text[:40000]}\n</lebenslauf>", IMPORT_TOOL, 8000)
+        raw = call_tool(cfg, IMPORT_SYSTEM, f"<lebenslauf>\n{text[:40000]}\n</lebenslauf>", IMPORT_TOOL, IMPORT_TOKENS, timeout=IMPORT_TIMEOUT)
     cv = clean_cv(raw)
     if not (cv["personal"]["name"] or cv["experience"] or cv["education"]):
         raise AiError("Die KI hat im Dokument keinen Lebenslauf erkannt.")
