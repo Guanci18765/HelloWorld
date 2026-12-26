@@ -449,10 +449,10 @@ details.jb-more summary { cursor: pointer; font-size: 12px; color: var(--accent-
 :root {
   --bg: #F4F5F8; --surface: #FFFFFF; --surface2: #F7F8FA;
   --border: #E3E6EC; --border2: #CDD2DB;
-  --text: #14161C; --text2: #4A5160; --text3: #7E8797;
+  --text: #14161C; --text2: #4A5160; --text3: #616A7A;
   --accent: #3346D3; --accent-hover: #2737B5; --accent-bg: #EEF0FD; --accent-text: #2A39B8;
-  --success: #14804A; --success-bg: #EAF6EF;
-  --warning: #B45F06; --warning-bg: #FFF4E5;
+  --success: #137A46; --success-bg: #EAF6EF;
+  --warning: #A35505; --warning-bg: #FFF4E5;
   --danger: #C8322B; --danger-bg: #FDEEEC;
   --radius: 10px; --sidebar-w: 264px; --editor-w: 380px;
   --side: #12141A; --side2: #191C24; --side-text: #C5CAD5; --side-muted: #7D8596; --side-hi: #9AA6FF;
@@ -570,7 +570,22 @@ button, input, select, textarea { font-family: inherit; }
 .tb-btn { white-space: nowrap; flex-shrink: 0; }
 .preview-bar { overflow-x: auto; scrollbar-width: none; }
 .preview-bar::-webkit-scrollbar { display: none; }
-@media (max-width: 1400px) { .preview-bar h3, #sync-state { display: none; } #page-count { margin-left: auto; } }
+@media (max-width: 1400px) { .preview-bar h3, #sync-state:not(.bad) { display: none; } #page-count { margin-left: auto; } }
+@media (min-width: 901px) and (max-width: 1560px) { .preview-bar .lbl { display: none; } }
+#sync-state.bad { color: var(--danger) !important; font-weight: 700; }
+#pdf-btn { position: sticky; right: 0; }
+#sync-conflict { position: fixed; z-index: 250; left: 50%; top: 16px; transform: translateX(-50%); width: min(94vw, 460px); padding: 16px 18px; border-radius: 14px; background: #fff; border: 1px solid var(--border2); box-shadow: 0 20px 50px -12px rgba(0,0,0,.4); font-size: 13.5px; line-height: 1.5; }
+#sync-conflict .save-btn { width: auto; flex: none; margin: 0; }
+.toast button { margin-left: 12px; background: none; border: 0; color: #B9C2FF; font: inherit; font-weight: 700; cursor: pointer; text-decoration: underline; padding: 4px; }
+.sub-label { display: block; font-size: 12px; color: var(--text2); margin: 8px 0 3px; }
+.editor-footer[hidden] { display: none; }
+.icon-btn { flex-shrink: 0; }
+.icon-btn:disabled { opacity: .3; cursor: default; }
+.entry-card.movable .entry-card-title { padding-right: 126px; }
+.modal-box:focus { outline: none; }
+html.no-icons .preview-bar .lbl { display: inline; }
+@media (max-width: 480px) { .sk-lv { display: none; } }
+.no-icons .icon-btn[data-fb]::after { content: attr(data-fb); font-size: 14px; line-height: 1; }
 .preview-panel { background-color: #E4E7ED; background-image: radial-gradient(rgba(20,22,28,.075) 1px, transparent 1.3px); background-size: 18px 18px; }
 .preview-bar { background: rgba(255,255,255,.88); -webkit-backdrop-filter: saturate(1.4) blur(10px); backdrop-filter: saturate(1.4) blur(10px); border-bottom: 1px solid var(--border); padding: 10px 16px; gap: 8px; }
 .preview-bar h3 { font-size: 13.5px; font-weight: 700; color: var(--text); }
@@ -609,9 +624,8 @@ body .mobile-bar button.on i { background: var(--accent-bg); }
   .icon-btn { width: 40px; height: 40px; }
   .tb-btn, .ats-btn, .add-btn, .save-btn, .modal-close { min-height: 44px; }
   .level-btn, .tpl-card { min-height: 42px; }
-  .tog { width: 48px; height: 28px; }
-  .tog-knob { width: 22px; height: 22px; }
-  .tog.on .tog-knob { left: 23px; }
+  .entry-card .entry-card-title { padding-right: 0; }
+  .entry-card-actions { position: static; justify-content: flex-end; margin-top: 6px; }
   .color-dot { width: 36px; height: 36px; }
 }
 @media (max-width: 900px), (pointer: coarse) {
@@ -711,7 +725,7 @@ body .mobile-bar button.on i { background: var(--accent-bg); }
 .toggle-label { font-size: 13px; }
 .toggle-sub { font-size: 11px; color: var(--text3); }
 .tog {
-  width: 38px; height: 22px; border-radius: 99px; background: var(--border2);
+  width: 38px; height: 22px; border-radius: 99px; background: var(--border2); border: 0; padding: 0;
   position: relative; cursor: pointer; transition: background 0.2s; flex-shrink: 0;
 }
 .tog.on { background: var(--accent); }
@@ -721,6 +735,11 @@ body .mobile-bar button.on i { background: var(--accent-bg); }
   transition: left 0.2s; box-shadow: 0 1px 3px rgba(0,0,0,0.2);
 }
 .tog.on .tog-knob { left: 19px; }
+@media (pointer: coarse) {
+  .tog { width: 48px; height: 28px; }
+  .tog-knob { width: 22px; height: 22px; }
+  .tog.on .tog-knob { left: 23px; }
+}
 </style>
 </head>
 <body>
@@ -740,7 +759,7 @@ body .mobile-bar button.on i { background: var(--accent-bg); }
 
       <div class="section-group">
         <div class="section-group-label">Pflicht</div>
-        <button class="nav-btn active" onclick="nav('personal')" id="nb-personal">
+        <button class="nav-btn active" onclick="nav('personal')" id="nb-personal" aria-current="page">
           <i class="ti ti-user ni"></i><span class="nlabel">Persönliche Daten</span>
           <i class="ti ti-check ncheck" id="ck-personal" style="display:none"></i>
         </button>
@@ -797,7 +816,7 @@ body .mobile-bar button.on i { background: var(--accent-bg); }
       <div class="section-group" id="ng-auto" style="display:none">
         <div class="section-group-label">Bewerbungen</div>
         <button class="nav-btn" onclick="nav('dash')" id="nb-dash">
-          <i class="ti ti-chart-funnel ni"></i><span class="nlabel">Übersicht</span>
+          <i class="ti ti-chart-bar ni"></i><span class="nlabel">Übersicht</span>
         </button>
         <button class="nav-btn" onclick="nav('feed')" id="nb-feed">
           <i class="ti ti-list-search ni"></i><span class="nlabel">Job-Feed</span>
@@ -873,9 +892,9 @@ body .mobile-bar button.on i { background: var(--accent-bg); }
       <button class="tb-btn hist-btn" id="undo-btn" data-fb="↶" onclick="undo()" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" disabled><i class="ti ti-arrow-back-up"></i></button>
       <button class="tb-btn hist-btn" id="redo-btn" data-fb="↷" onclick="redo()" title="Wiederholen (Strg+Y)" aria-label="Wiederholen" disabled><i class="ti ti-arrow-forward-up"></i></button>
       <button class="page-badge ok" id="page-count" onclick="nav('design')">1 Seite</button>
-      <span id="sync-state" style="font-size:11px;color:var(--text3);white-space:nowrap"></span>
+      <span id="sync-state" role="status" style="font-size:11px;color:var(--text3);white-space:nowrap"></span>
       <button class="tb-btn" onclick="showATS()"><i class="ti ti-chart-bar"></i> ATS-Check</button>
-      <button class="tb-btn" onclick="saveJSON()"><i class="ti ti-download"></i> Speichern</button>
+      <button class="tb-btn" onclick="saveJSON()" title="Als Datei sichern (JSON)"><i class="ti ti-download"></i> Speichern</button>
       <button class="tb-btn" onclick="loadJSON()" title="Laden: JSON-Sicherung oder altes PDF (per KI)" aria-label="Laden (JSON oder PDF)"><i class="ti ti-upload"></i> <span class="lbl">Laden</span></button>
       <button class="tb-btn" id="reset-btn" onclick="resetCV()" title="Zurücksetzen"><i class="ti ti-restore"></i> <span class="lbl">Zurücksetzen</span></button>
       <button class="tb-btn primary" id="pdf-btn" onclick="downloadPDF()"><i class="ti ti-file-download"></i> PDF</button>
@@ -899,8 +918,8 @@ body .mobile-bar button.on i { background: var(--accent-bg); }
 
 <!-- ATS MODAL -->
 <div id="ats-modal" class="modal-bg" style="display:none" onclick="if(event.target===this)closeATS()">
-  <div class="modal-box">
-    <div class="modal-title">ATS-Kompatibilitätsanalyse</div>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="ats-title" tabindex="-1">
+    <div class="modal-title" id="ats-title">ATS-Kompatibilitätsanalyse</div>
     <div class="modal-sub">So schneidet dein Lebenslauf bei automatischen Bewerber-Screening-Systemen ab</div>
     <div class="ats-big-ring" id="ats-ring">
       <span class="ats-big-score" id="ats-ring-score">0%</span>
@@ -971,9 +990,26 @@ const DEFAULT_CV = {
  }
 };
 const STORE_KEY = 'cv-builder-v2';
-function loadSaved() { try { const r = localStorage.getItem(STORE_KEY); return r ? JSON.parse(r) : null; } catch (e) { return null; } }
-function persist() { try { localStorage.setItem(STORE_KEY, JSON.stringify(CV)); } catch (e) {} pushServer(); histRecord(); spellSchedule(); }
-let CV = loadSaved() || JSON.parse(JSON.stringify(DEFAULT_CV));
+function loadSaved() { try { const r = JSON.parse(localStorage.getItem(STORE_KEY)); return isObj(r) ? normalizeCV(r) : null; } catch (e) { return null; } }
+let CV = JSON.parse(JSON.stringify(DEFAULT_CV));   // gespeicherter Stand kommt beim Start (INIT) dazu
+let savedJson = '', persistHold = false, storeFull = false;
+function storeCV(json) {
+  const put = () => localStorage.setItem(STORE_KEY, json);
+  try { put(); storeFull = false; return; } catch (e) {}
+  try { localStorage.removeItem(HIST_KEY); put(); storeFull = false; return; } catch (e) {}      // Platz schaffen: Verlauf ist verzichtbar
+  if (!storeFull) toast('Der Speicher dieses Browsers ist voll oder gesperrt. Sichere deinen Lebenslauf über „Speichern“ als Datei.');
+  storeFull = true;
+}
+function persist() {
+  if (persistHold) return;
+  const json = JSON.stringify(CV);
+  if (json !== savedJson) {
+    savedJson = json;
+    storeCV(json); SYNC.dirty = true; syncStore(); pushServer();
+    if (ltOn()) { SPELL.items = spellItems(); spellRefresh(); }        // Hinweise zeigen immer auf den aktuellen Stand
+  }
+  histRecord(); spellSchedule();
+}
 
 // ══ VERLAUF: Rückgängig / Wiederholen für den ganzen Lebenslauf (Buttons, Strg+Z / Strg+Y), bleibt nach Neuladen erhalten ══
 const HIST_KEY = STORE_KEY + '-history', HIST_MAX = 50, HIST_KEEP = 20, HIST_MERGE_MS = 1000, SAME_PHOTO = '\u0000same';
@@ -1019,16 +1055,17 @@ function histLoad() {
   } catch (e) {}
   histButtons();
 }
+function histBreak() { HIST.t = 0; }               // nächste Änderung wird immer ein eigener Schritt
 function histReset() { HIST = { undo: [], redo: [], cur: null, t: 0, keys: '', restoring: false }; try { localStorage.removeItem(HIST_KEY); } catch (e) {} histButtons(); }
 function histApply(json) {
   HIST.restoring = true;
   try { CV = normalizeCV(JSON.parse(json)); } catch (e) { HIST.restoring = false; return; }
-  editingEntry = null;
+  resetEditing();
   renderEditor(); renderCV(); updateATS(); restoreChecks();
   HIST.restoring = false; histButtons(); histSave();
 }
-function undo() { if (!HIST.undo.length) return; HIST.keys = ''; HIST.redo.push(HIST.cur); histApply(HIST.undo.pop()); setSync('Rückgängig gemacht'); }
-function redo() { if (!HIST.redo.length) return; HIST.keys = ''; HIST.undo.push(HIST.cur); histApply(HIST.redo.pop()); setSync('Wiederhergestellt'); }
+function undo() { liveFlush(); if (!HIST.undo.length) return; HIST.keys = ''; HIST.redo.push(HIST.cur); histApply(HIST.undo.pop()); setSync('Rückgängig gemacht'); }
+function redo() { liveFlush(); if (!HIST.redo.length) return; HIST.keys = ''; HIST.undo.push(HIST.cur); histApply(HIST.redo.pop()); setSync('Wiederhergestellt'); }
 function histButtons() {
   const u = document.getElementById('undo-btn'), r = document.getElementById('redo-btn');
   if (u) u.disabled = !HIST.undo.length;
@@ -1044,6 +1081,7 @@ document.addEventListener('keydown', e => {
 
 let currentNav = 'personal';
 let editingEntry = null; // {key, idx} or null
+function resetEditing() { editingEntry = null; editSkill = -1; editLang = -1; pendingDelete = null; }
 
 const NAV_META = {
   personal:       { title:'Persönliche Daten',   sub:'Name, Kontakt und Standort' },
@@ -1073,27 +1111,67 @@ const ACCENT_PRESETS = [
 ];
 
 // ══ NAVIGATION ══
+const NO_FOOTER = ['dash', 'feed', 'review', 'tracker', 'job', 'design', 'sections'];   // speichern sofort oder haben eigene Knöpfe
 function nav(key) {
+  liveFlush(); commitOpen(); draftTake(currentNav);
+  if (key !== currentNav) fitMsg = null;
   currentNav = key;
-  editingEntry = null; editSkill = -1; editLang = -1;
+  resetEditing();
+  AUTO.msg = AUTO.mailMsg = RQ.msg = TR.msg = DB.msg = null;       // alte Meldungen gehören zur alten Ansicht
+  AUTO.loadErr = false;
   if (key === 'review') RQ.data = null;
   if (key === 'tracker') TR.data = null;
-  if (key === 'mail') AUTO.mailMsg = null;
   if (key === 'dash') DB.data = null;                  // Automatik-Ansichten beim Öffnen frisch laden
   if (key === 'feed' && !AUTO.busy) AUTO.jobs = null;
-  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.nav-btn').forEach(b => { b.classList.remove('active'); b.removeAttribute('aria-current'); });
   const nb = document.getElementById('nb-'+key);
-  if (nb) nb.classList.add('active');
+  if (nb) { nb.classList.add('active'); nb.setAttribute('aria-current', 'page'); }
+  document.querySelector('.editor-footer').hidden = NO_FOOTER.includes(key);
   const meta = NAV_META[key] || {};
   document.getElementById('ed-title').textContent = meta.title || key;
   document.getElementById('ed-sub').textContent = meta.sub || '';
-  renderEditor();
+  renderEditor(true);
+  document.getElementById('ed-body').scrollTop = 0;
   if (isMobile()) setView('edit');
 }
 
+// ══ EINGABEN BEHALTEN: Neuzeichnen (Timer, Server-Antwort) darf nichts Getipptes löschen ══
+const DRAFTS = {};
+let shownNav = null;
+function draftKey(el) {
+  if (el.id) return '#' + el.id;
+  const box = el.closest('[data-app]') || el.closest('[data-id]');
+  if (box) return (box.dataset.app ? 'app' + box.dataset.app : 'id' + box.dataset.id) + '|' + (el.getAttribute('onclick') || el.className);
+  return (el.getAttribute('onclick') || el.getAttribute('onchange') || '') + (el.type === 'checkbox' ? el.value : '');
+}
+function draftDefault(el) {
+  if (el.type === 'checkbox') return String(el.defaultChecked);
+  if (el.tagName === 'SELECT') { const o = [...el.options].find(x => x.defaultSelected) || el.options[0]; return o ? o.value : ''; }
+  return el.defaultValue;
+}
+const draftValue = el => el.type === 'checkbox' ? String(el.checked) : el.value;
+const draftFields = () => [...document.querySelectorAll('#ed-body :is(input, textarea, select)')].filter(el => !['file', 'range', 'color'].includes(el.type) && draftKey(el));
+function draftTake(key, drop = false) {
+  if (key === 'tracker') return;                     // Auswahl dort wirkt sofort
+  const d = DRAFTS[key] || (DRAFTS[key] = {});
+  draftFields().forEach(el => { const v = draftValue(el), def = draftDefault(el); if (!drop && v !== def) d[draftKey(el)] = { v, def }; else delete d[draftKey(el)]; });
+}
+function draftApply(key) {                        // nur, wenn sich der gespeicherte Wert dahinter nicht geändert hat
+  const d = DRAFTS[key] || {};
+  draftFields().forEach(el => {
+    const x = d[draftKey(el)];
+    if (!x || x.def !== draftDefault(el)) return;
+    if (el.type === 'checkbox') el.checked = x.v === 'true'; else el.value = x.v;
+  });
+}
+
 // ══ EDITOR RENDERER ══
-function renderEditor() {
-  const el = document.getElementById('ed-body');
+function renderEditor(keep = false) {
+  const el = document.getElementById('ed-body'), same = shownNav === currentNav, top = el.scrollTop;
+  const act = document.activeElement, focus = same && act && el.contains(act) ? { key: draftKey(act), tag: act.tagName, a: act.selectionStart, b: act.selectionEnd } : null;
+  const open = same ? [...el.querySelectorAll('details[open][id]')].map(x => x.id) : [];
+  if (same) draftTake(currentNav, !keep);
+  shownNav = currentNav;
   const map = {
     personal:       renderPersonalEditor,
     summary:        renderSummaryEditor,
@@ -1117,6 +1195,44 @@ function renderEditor() {
     dash:           renderDashEditor,
   };
   el.innerHTML = spellBoxHtml() + (map[currentNav] || (() => '<p style="color:var(--text3);padding:20px">In Kürze verfügbar.</p>'))();
+  draftApply(currentNav);
+  if (currentNav === 'autoset' && document.getElementById('as-emp-sum')) {     // abhängige Felder zum behaltenen Anbieter passend zeichnen
+    empChanged();
+    const pv = document.getElementById('as-provider');
+    if (pv.value !== draftDefault(pv)) { autoProviderChanged(); draftApply(currentNav); }
+  }
+  open.forEach(id => { const x = document.getElementById(id); if (x) x.open = true; });
+  if (same) el.scrollTop = top;
+  if (focus && focus.key) {                          // Tastatur-Fokus bleibt, wo er war
+    const x = [...el.querySelectorAll(focus.tag)].find(n => draftKey(n) === focus.key);
+    if (x) { x.focus({ preventScroll: true }); if (focus.a != null) try { x.setSelectionRange(focus.a, focus.b); } catch (e) {} }
+  }
+}
+
+// ── Sofort übernehmen: Tippen landet nach kurzer Pause im Lebenslauf, auch ohne „Speichern“ ──
+const LIVE_RE = /^(pf-(name|title|email|phone|location|linkedin|website)|(sf|hf)-(text|size))$/;
+let liveTimer = null;
+function liveFlush() {
+  if (!liveTimer) return;
+  clearTimeout(liveTimer); liveTimer = null;
+  readFields(); renderCV(); updateATS(); restoreChecks();
+}
+document.addEventListener('input', e => {
+  if (!LIVE_RE.test(e.target.id || '')) return;
+  clearTimeout(liveTimer); liveTimer = setTimeout(liveFlush, 400);
+});
+function commitOpen() {                             // offenes Formular nicht verwerfen, wenn man woanders hinklickt
+  const val = id => (document.getElementById(id) || {}).value;
+  if (editingEntry) {
+    const { key, idx } = editingEntry, old = idx === -1 ? {} : CV[key][idx] || {};
+    if (LIST_FIELDS[key].some(f => val('ef-' + f.id) !== undefined && val('ef-' + f.id).trim() !== (old[f.id] || ''))) { if (commitEntry(key, idx, true)) toast('Eintrag gespeichert.', { ms: 2500 }); }
+  } else if (editSkill >= 0 && val('ske-name') && CV.skills[editSkill]) {
+    const s = CV.skills[editSkill];
+    if (val('ske-name').trim() !== s.name || Number(val('ske-level')) !== s.level) saveSkill(editSkill);
+  } else if (editLang >= 0 && val('lfe-name') && CV.languages[editLang]) {
+    const l = CV.languages[editLang];
+    if (val('lfe-name').trim() !== l.name || val('lfe-level') !== l.level) saveLanguage(editLang);
+  }
 }
 
 // ── Personal ──
@@ -1126,7 +1242,7 @@ function renderPersonalEditor() {
     <div class="fgroup">
       <div class="flabel"><span>Foto</span><span class="fhint">optional, wird quadratisch zugeschnitten</span></div>
       <div style="display:flex;align-items:center;gap:10px">
-        ${p.photo ? `<img src="${p.photo}" alt="" style="width:56px;height:56px;border-radius:50%;object-fit:cover">` : `<div style="width:56px;height:56px;border-radius:50%;background:var(--bg);display:flex;align-items:center;justify-content:center;color:var(--text3)"><i class="ti ti-user"></i></div>`}
+        ${p.photo ? `<img src="${esc(p.photo)}" alt="" style="width:56px;height:56px;border-radius:50%;object-fit:cover">` : `<div style="width:56px;height:56px;border-radius:50%;background:var(--bg);display:flex;align-items:center;justify-content:center;color:var(--text3)"><i class="ti ti-user"></i></div>`}
         <button class="tb-btn" onclick="document.getElementById('photo-input').click()"><i class="ti ti-upload"></i> Foto wählen</button>
         ${p.photo ? `<button class="tb-btn" onclick="removePhoto()">Entfernen</button>` : ''}
         <input type="file" id="photo-input" accept="image/*" style="display:none" onchange="loadPhoto(event)">
@@ -1141,7 +1257,7 @@ function renderPersonalEditor() {
     ${field('pf-location','Standort',p.location,'text','z.B. Berlin, Deutschland')}
     ${field('pf-linkedin','LinkedIn-URL',p.linkedin,'url','https://linkedin.com/in/...')}
     ${field('pf-website','Website / Portfolio',p.website,'url','https://...')}
-    <div class="info-box accent"><i class="ti ti-bulb"></i> Vollständige Kontaktdaten verbessern die ATS-Bewertung um bis zu +25 Punkte.</div>
+    <div class="info-box accent"><i class="ti ti-bulb"></i> Eingaben werden automatisch gespeichert. Vollständige Kontaktdaten verbessern die ATS-Bewertung.</div>
   `;
 }
 
@@ -1228,12 +1344,9 @@ function renderListEditor(key) {
     let h = `<div class="inline-editor">
       <div class="inline-editor-head">
         <span>${idx === -1 ? `Neue ${sing}` : `${sing} bearbeiten`}</span>
-        <button class="icon-btn" onclick="editingEntry=null;renderEditor()"><i class="ti ti-x"></i></button>
+        ${closeBtn('editingEntry=null')}
       </div>`;
-    fields.forEach(f => {
-      if (f.full) { h += field(`ef-${f.id}`, f.label, item[f.id]||'', f.type||'text', f.hint); }
-      else { h += field(`ef-${f.id}`, f.label, item[f.id]||'', f.type||'text', f.hint); }
-    });
+    fields.forEach(f => { h += field(`ef-${f.id}`, f.label, item[f.id]||'', f.type||'text', f.hint); });
     h += `<button class="add-btn" style="border-style:solid;margin-top:8px;background:var(--accent);color:#fff;border-color:var(--accent)" onclick="commitEntry('${key}',${idx})">
       <i class="ti ti-check"></i> ${idx === -1 ? 'Hinzufügen' : 'Speichern'}
     </button></div>`;
@@ -1250,59 +1363,106 @@ function renderListEditor(key) {
 }
 
 function renderEntryCards(key, items, fields, sing) {
+  const move = (i, d, label, ico, fb) => `<button class="icon-btn" data-fb="${fb}" onclick="moveEntry('${key}',${i},${d})" title="${label}" aria-label="${label}" ${items[i + d] ? '' : 'disabled'}><i class="ti ${ico}"></i></button>`;
   return items.map((item, i) => {
     const title = item.jobtitle || item.degree || item.name || `${sing} ${i+1}`;
     const sub2 = item.company || item.school || item.org || item.tech || '';
     const dates = [item.start, item.end].filter(Boolean).join(' – ');
-    return `<div class="entry-card">
+    return `<div class="entry-card${items.length > 1 ? ' movable' : ''}">
       <div class="entry-card-title">${esc(title)}</div>
       ${sub2 ? `<div class="entry-card-sub">${esc(sub2)}${dates ? ' · '+esc(dates) : ''}</div>` : ''}
       <div class="entry-card-actions">
-        <button class="icon-btn" onclick="startEdit('${key}',${i})" title="Bearbeiten"><i class="ti ti-edit"></i></button>
+        ${items.length > 1 ? move(i, -1, 'Nach oben', 'ti-arrow-up', '↑') + move(i, 1, 'Nach unten', 'ti-arrow-down', '↓') : ''}
+        <button class="icon-btn" data-fb="✎" onclick="startEdit('${key}',${i})" title="Bearbeiten" aria-label="Bearbeiten"><i class="ti ti-edit"></i></button>
         ${delBtn(key,i)}
       </div>
     </div>`;
   }).join('');
 }
 
+function closeBtn(js) { return `<button class="icon-btn" data-fb="✕" onclick="${js};renderEditor()" title="Schließen ohne Speichern" aria-label="Schließen ohne Speichern"><i class="ti ti-x"></i></button>`; }
+function focusField(id) { const el = document.getElementById(id); if (el && !isMobile()) el.focus({ preventScroll: true }); }
 function startEdit(key, idx) {
+  if (editingEntry && idx >= 0 && editingEntry.key === key) {          // offenes Formular zuerst sichern; neue Einträge können die Reihenfolge ändern
+    const target = CV[key][idx];
+    if (editingEntry.idx !== idx) { commitOpen(); idx = CV[key].indexOf(target); }
+  }
   editingEntry = { key, idx };
   renderEditor();
   document.getElementById('ed-body').scrollTop = 0;
+  focusField('ef-' + LIST_FIELDS[key][0].id);
+}
+function moveEntry(key, i, d) {
+  if (!CV[key][i + d]) return;
+  if (editingEntry) commitOpen();
+  [CV[key][i], CV[key][i + d]] = [CV[key][i + d], CV[key][i]];
+  resetEditing();
+  renderEditor(true); renderCV(); updateATS();
+}
+// Neue Einträge landen an der zeitlich passenden Stelle (neueste zuerst); ohne lesbares Datum am Ende
+function dateNum(t) {
+  t = String(t || '').trim();
+  if (/^(aktuell|heute|jetzt|laufend|derzeit|present|now|bis heute|seit)/i.test(t)) return 999999;
+  const m = t.match(/^(?:\d{1,2}[./])?(\d{1,2})[./-](\d{4})$/) || t.match(/^()(\d{4})$/);
+  return m ? Number(m[2]) * 100 + Number(m[1] || 0) : null;
+}
+function insertPos(list, obj) {
+  const rank = e => { const a = dateNum(e.end || e.date), b = dateNum(e.start); return a === null && b === null ? null : [a ?? 999999, b ?? 0]; };
+  const r = rank(obj), all = list.map(rank);
+  const older = (x, y) => x[0] !== y[0] ? x[0] < y[0] : x[1] < y[1];
+  if (!r || all.some((x, i) => x && i && all[i - 1] && older(all[i - 1], x))) return list.length;       // eigene Reihenfolge: nichts umsortieren
+  const i = all.findIndex(x => x && older(x, r));
+  return i < 0 ? list.length : i;
 }
 
-function commitEntry(key, idx) {
+function commitEntry(key, idx, quiet = false) {
   const fields = LIST_FIELDS[key] || [];
   const obj = {};
   fields.forEach(f => {
     const el = document.getElementById(`ef-${f.id}`);
     if (el) obj[f.id] = el.value.trim();
   });
-  if (idx === -1) CV[key].push(obj);
-  else CV[key][idx] = obj;
-  editingEntry = null;
+  if (!Object.values(obj).some(Boolean)) {
+    if (!quiet) { toast('Bitte mindestens ein Feld ausfüllen.', { ms: 3000 }); focusField('ef-' + fields[0].id); }
+    return false;
+  }
+  if (idx === -1) CV[key].splice(insertPos(CV[key], obj), 0, obj);
+  else CV[key][idx] = { ...CV[key][idx], ...obj };
+  editingEntry = null; pendingDelete = null;
+  showSection(key);
   markDone(key);
-  renderEditor();
   renderCV();
+  renderEditor();
   updateATS();
+  return true;
+}
+function showSection(key) {                          // erster Eintrag in einem ausgeblendeten Abschnitt: einblenden
+  if (CV[key].length !== 1 || CV.sections[key]) return;
+  CV.sections[key] = true;
+  toast('Der Abschnitt ist jetzt im Lebenslauf sichtbar.', { ms: 3000 });
 }
 
 let pendingDelete = null;
 function delBtn(key, i) {
   const armed = pendingDelete === key + ':' + i;
-  return `<button class="icon-btn danger" style="${armed ? 'width:auto;padding:0 8px;font-size:11px;background:var(--danger-bg);color:var(--danger)' : ''}" onclick="deleteEntry('${key}',${i})" title="Löschen">${armed ? 'Sicher?' : '<i class="ti ti-trash"></i>'}</button>`;
+  return `<button class="icon-btn danger" style="${armed ? 'width:auto;padding:0 8px;font-size:11px;background:var(--danger-bg);color:var(--danger)' : ''}" data-fb="${armed ? '' : '✕'}" onclick="deleteEntry('${key}',${i})" title="Löschen" aria-label="${armed ? 'Wirklich löschen?' : 'Löschen'}">${armed ? 'Sicher?' : '<i class="ti ti-trash"></i>'}</button>`;
 }
 function deleteEntry(key, idx) {
   const id = key + ':' + idx;
   if (pendingDelete !== id) {
     pendingDelete = id;
-    renderEditor();
-    setTimeout(() => { if (pendingDelete === id) { pendingDelete = null; renderEditor(); } }, 3000);
+    renderEditor(true);
+    setTimeout(() => { if (pendingDelete === id) { pendingDelete = null; renderEditor(true); } }, 3000);
     return;
   }
   pendingDelete = null;
   CV[key].splice(idx, 1);
-  renderEditor();
+  const shift = i => i === idx ? -1 : i > idx ? i - 1 : i;      // ein offenes Formular bleibt beim richtigen Eintrag
+  if (editingEntry && editingEntry.key === key && editingEntry.idx >= 0) { editingEntry.idx = shift(editingEntry.idx); if (editingEntry.idx < 0) editingEntry = null; }
+  if (key === 'skills') editSkill = shift(editSkill);
+  if (key === 'languages') editLang = shift(editLang);
+  renderEditor(true);
+  restoreChecks();
   renderCV();
   updateATS();
 }
@@ -1319,19 +1479,19 @@ function langLevelSelect(id, lv) {
   return `<select class="fselect" id="${id}" aria-label="Niveau">${opts.map(o => `<option${o === lv ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
 }
 function takePrefill(key) { const p = prefill && prefill.key === key ? prefill.name : ''; if (p) prefill = null; return p; }
-function editBtn(fn, i) { return `<button class="icon-btn" onclick="${fn}(${i})" title="Bearbeiten" aria-label="Bearbeiten"><i class="ti ti-edit"></i></button>`; }
+function editBtn(fn, i) { return `<button class="icon-btn" data-fb="✎" onclick="${fn}(${i})" title="Bearbeiten" aria-label="Bearbeiten"><i class="ti ti-edit"></i></button>`; }
 function renderSkillsEditor() {
   const rows = CV.skills.map((s, i) => {
     if (i === editSkill) return `<div class="inline-editor" id="sk-edit">
-      <div class="inline-editor-head"><span>Fähigkeit bearbeiten</span><button class="icon-btn" onclick="editSkill=-1;renderEditor()"><i class="ti ti-x"></i></button></div>
+      <div class="inline-editor-head"><span>Fähigkeit bearbeiten</span>${closeBtn('editSkill=-1')}</div>
       ${field('ske-name', 'Bezeichnung', s.name)}
       <div class="fgroup"><div class="flabel">Niveau</div>${skillLevelSelect('ske-level', s.level)}</div>
       <button class="add-btn" style="border-style:solid;background:var(--accent);color:#fff;border-color:var(--accent)" onclick="saveSkill(${i})"><i class="ti ti-check"></i> Speichern</button></div>`;
     const filled = Array(s.level).fill('●').join(''), empty = Array(5 - s.level).fill('○').join('');
     return `<div class="entry-card" style="display:flex;align-items:center;gap:10px;padding:9px 12px">
-      <span style="flex:1;font-size:13px;font-weight:500">${esc(s.name)}</span>
+      <span style="flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px;font-weight:500">${esc(s.name)}</span>
       <span style="font-size:12px;color:var(--accent);letter-spacing:1px">${filled}<span style="color:var(--border2)">${empty}</span></span>
-      <span style="font-size:10px;color:var(--text3);min-width:70px;text-align:right">${LEVEL_LABELS[s.level - 1]}</span>
+      <span class="sk-lv" style="font-size:10px;color:var(--text3);min-width:70px;text-align:right">${LEVEL_LABELS[s.level - 1]}</span>
       ${editBtn('startSkillEdit', i)}${delBtn('skills', i)}
     </div>`;
   }).join('');
@@ -1343,28 +1503,41 @@ function renderSkillsEditor() {
       <div class="fgroup"><div class="flabel">Niveau</div>${skillLevelSelect('sk-level', newSkillLevel)}</div>
       <button class="add-btn" style="border-style:solid;margin-top:4px" onclick="addSkill()"><i class="ti ti-plus"></i> Hinzufügen</button>
     </div>
-    <div class="info-box accent"><i class="ti ti-bulb"></i> ATS-Tipp: Füge Skills direkt aus der Stellenanzeige hinzu – exakte Wortlaut zählt.</div>
+    ${CV.skills.length > 1 ? `<button class="tb-btn" id="sk-sort" style="margin:0 0 12px" onclick="sortSkills()">Nach Niveau sortieren</button>` : ''}
+    <div class="info-box accent"><i class="ti ti-bulb"></i> ATS-Tipp: Füge Skills direkt aus der Stellenanzeige hinzu – der exakte Wortlaut zählt.</div>
   `;
 }
-function startSkillEdit(i) { editSkill = i; renderEditor(); }
+function needName(id) { toast('Bitte eine Bezeichnung eingeben.', { ms: 3000 }); const el = document.getElementById(id); if (el) el.focus(); }
+document.addEventListener('keydown', e => {              // Enter im Formular = Hinzufügen bzw. Speichern
+  if (e.key !== 'Enter' || e.isComposing || !e.target.id) return;
+  const id = e.target.id;
+  if (id === 'sk-name') addSkill(); else if (id === 'lf-name') addLanguage();
+  else if (id === 'ske-name') saveSkill(editSkill); else if (id === 'lfe-name') saveLanguage(editLang);
+  else if (id === 'rq-skill-name') rqAddSkill(); else if (e.target.tagName === 'INPUT' && /^ef-/.test(id) && editingEntry) commitEntry(editingEntry.key, editingEntry.idx);
+  else return;
+  e.preventDefault();
+});
+function sortSkills() { if (editSkill >= 0) commitOpen(); editSkill = -1; CV.skills.sort((a, b) => b.level - a.level); renderEditor(true); renderCV(); updateATS(); }
+function startSkillEdit(i) { if (editSkill >= 0 && editSkill !== i) commitOpen(); editSkill = i; renderEditor(true); focusField('ske-name'); }
 function saveSkill(i) {
   const n = document.getElementById('ske-name').value.trim();
-  if (!n) return;
+  if (!n) return needName('ske-name');
   CV.skills[i] = { ...CV.skills[i], name: n, level: Number(document.getElementById('ske-level').value) || 3 };
-  editSkill = -1; markDone('skills'); renderEditor(); renderCV(); updateATS();
+  editSkill = -1; markDone('skills'); renderEditor(true); renderCV(); updateATS();
 }
 function addSkill() {
   const n = document.getElementById('sk-name').value.trim();
-  if (!n) return;
+  if (!n) return needName('sk-name');
+  if (CV.skills.some(s => s.name.toLowerCase() === n.toLowerCase())) { toast(`„${n}“ steht schon in deiner Liste.`, { ms: 3000 }); return; }
   newSkillLevel = Number(document.getElementById('sk-level').value) || 3;
   CV.skills.push({ name: n, level: newSkillLevel });
-  markDone('skills'); renderEditor(); renderCV(); updateATS();
+  showSection('skills'); markDone('skills'); renderEditor(); renderCV(); updateATS(); focusField('sk-name');
 }
 
 // ── Languages ──
 function renderLanguagesEditor() {
   const rows = CV.languages.map((l, i) => i === editLang ? `<div class="inline-editor" id="lf-edit">
-      <div class="inline-editor-head"><span>Sprache bearbeiten</span><button class="icon-btn" onclick="editLang=-1;renderEditor()"><i class="ti ti-x"></i></button></div>
+      <div class="inline-editor-head"><span>Sprache bearbeiten</span>${closeBtn('editLang=-1')}</div>
       ${field('lfe-name', 'Sprache', l.name)}
       <div class="fgroup"><div class="flabel">Niveau</div>${langLevelSelect('lfe-level', l.level)}</div>
       <button class="add-btn" style="border-style:solid;background:var(--accent);color:#fff;border-color:var(--accent)" onclick="saveLanguage(${i})"><i class="ti ti-check"></i> Speichern</button></div>`
@@ -1382,18 +1555,19 @@ function renderLanguagesEditor() {
       <button class="add-btn" style="border-style:solid;margin-top:4px" onclick="addLanguage()"><i class="ti ti-plus"></i> Hinzufügen</button>
     </div>`;
 }
-function startLangEdit(i) { editLang = i; renderEditor(); }
+function startLangEdit(i) { if (editLang >= 0 && editLang !== i) commitOpen(); editLang = i; renderEditor(true); focusField('lfe-name'); }
 function saveLanguage(i) {
   const n = document.getElementById('lfe-name').value.trim();
-  if (!n) return;
+  if (!n) return needName('lfe-name');
   CV.languages[i] = { ...CV.languages[i], name: n, level: document.getElementById('lfe-level').value };
-  editLang = -1; markDone('languages'); renderEditor(); renderCV(); updateATS();
+  editLang = -1; markDone('languages'); renderEditor(true); renderCV(); updateATS();
 }
 function addLanguage() {
   const n = document.getElementById('lf-name').value.trim();
-  if (!n) return;
+  if (!n) return needName('lf-name');
+  if (CV.languages.some(l => l.name.toLowerCase() === n.toLowerCase())) { toast(`„${n}“ steht schon in deiner Liste.`, { ms: 3000 }); return; }
   CV.languages.push({ name: n, level: document.getElementById('lf-level').value });
-  markDone('languages'); renderEditor(); renderCV(); updateATS();
+  showSection('languages'); markDone('languages'); renderEditor(); renderCV(); updateATS(); focusField('lf-name');
 }
 
 // ── Aus dem ATS-Check direkt zum passenden Eintrag ──
@@ -1425,7 +1599,7 @@ function fixCheck(id) {
 function renderDesignEditor() {
   const d = CV.design;
   const colorDots = ACCENT_PRESETS.map(c =>
-    `<div class="color-dot${d.accent===c?' sel':''}" style="background:${c}" onclick="setAccent('${c}')" title="${c}"></div>`
+    `<button type="button" class="color-dot${d.accent===c?' sel':''}" style="background:${c}" onclick="setAccent('${c}')" title="${c}" aria-label="Akzentfarbe ${c}" aria-pressed="${d.accent===c}"></button>`
   ).join('');
 
   return pageSizeEditorHtml() + `
@@ -1434,15 +1608,15 @@ function renderDesignEditor() {
     <div class="fgroup" style="margin-top:10px">
       <div class="flabel">Eigene Farbe</div>
       <div style="display:flex;gap:8px;align-items:center">
-        <input type="color" id="custom-color" value="${d.accent}" style="width:44px;height:34px;border:1px solid var(--border2);border-radius:var(--radius);cursor:pointer;padding:2px">
+        <input type="color" id="custom-color" aria-label="Eigene Akzentfarbe" value="${esc(d.accent)}" style="width:44px;height:34px;border:1px solid var(--border2);border-radius:var(--radius);cursor:pointer;padding:2px">
         <button class="add-btn" style="border-style:solid;flex:1" onclick="setAccent(document.getElementById('custom-color').value)">Farbe übernehmen</button>
       </div>
     </div>
 
     <div class="sec-divider">Schriftart</div>
     <div class="fgroup">
-      <select class="fselect" id="df-font" onchange="CV.design.font=this.value;renderCV()">
-        ${['Roboto','Arial','Georgia','Trebuchet MS','Verdana','Times New Roman'].map(f =>
+      <select class="fselect" id="df-font" aria-label="Schriftart" onchange="CV.design.font=this.value;renderCV()">
+        ${CV_FONTS.map(f =>
           `<option${d.font===f?' selected':''}>${f}</option>`).join('')}
       </select>
     </div>
@@ -1465,12 +1639,12 @@ function renderSectionsEditor() {
     { key:'summary',        label:'Zusammenfassung',   sub:'Kurzes Profil oben' },
     { key:'experience',     label:'Berufserfahrung',   sub:'Hauptblock' },
     { key:'education',      label:'Ausbildung',        sub:'Bildungsweg' },
-    { key:'skills',         label:'Fähigkeiten',       sub:'Linke Spalte' },
-    { key:'languages',      label:'Sprachen',          sub:'Linke Spalte' },
-    { key:'projects',       label:'Projekte',          sub:'Rechte Spalte' },
-    { key:'certifications', label:'Zertifikate',       sub:'Linke oder rechte Spalte' },
-    { key:'references',     label:'Referenzen',        sub:'Auf Anfrage verfügbar' },
-    { key:'hobbies',        label:'Interessen',        sub:'Linke Spalte unten' },
+    { key:'skills',         label:'Fähigkeiten',       sub:'Mit Niveau' },
+    { key:'languages',      label:'Sprachen',          sub:'Mit Niveau' },
+    { key:'projects',       label:'Projekte',          sub:'Eigene Projekte & Erfolge' },
+    { key:'certifications', label:'Zertifikate',       sub:'Abschlüsse & Kurse' },
+    { key:'references',     label:'Referenzen',        sub:'Ansprechpartner für Rückfragen' },
+    { key:'hobbies',        label:'Interessen',        sub:'Ganz unten im Lebenslauf' },
   ];
 
   let h = `<div class="info-box accent"><i class="ti ti-info-circle"></i><span>Aktiviere oder deaktiviere Abschnitte. Die Regler ändern einzelne Abschnitte. Für alle gleichzeitig: <a href="#" onclick="nav('design');return false">Design &amp; Layout → Seite &amp; Größe</a>.</span></div>`;
@@ -1481,13 +1655,13 @@ function renderSectionsEditor() {
     h += `<div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:8px">
       <div class="toggle-row">
         <div><div class="toggle-label">${s.label}</div><div class="toggle-sub">${s.sub}</div></div>
-        <div class="tog${on?' on':''}" onclick="toggleSection('${s.key}')" title="${on?'Deaktivieren':'Aktivieren'}">
-          <div class="tog-knob"></div>
-        </div>
+        <button type="button" class="tog${on?' on':''}" role="switch" aria-checked="${!!on}" aria-label="${s.label} anzeigen" onclick="toggleSection('${s.key}')" title="${on?'Ausblenden':'Einblenden'}">
+          <span class="tog-knob"></span>
+        </button>
       </div>
       ${on ? `<div class="size-row" style="margin-top:8px">
-        <label>Schriftgröße</label>
-        <input type="range" min="50" max="150" value="${sz}" oninput="setSectionSize('${s.key}',this.value);document.getElementById('sz-${s.key}').textContent=this.value+'%'">
+        <label for="sr-${s.key}">Schriftgröße</label>
+        <input type="range" id="sr-${s.key}" min="50" max="150" value="${sz}" oninput="setSectionSize('${s.key}',this.value);document.getElementById('sz-${s.key}').textContent=this.value+'%'">
         <span class="sval" id="sz-${s.key}">${sz}%</span>
       </div>` : ''}
     </div>`;
@@ -1509,30 +1683,25 @@ function setSectionSize(key, val) {
 function saveSection() {
   const s = currentNav;
   if (s === 'ai') { aiSave(false); return; }
-  if (editingEntry) { commitEntry(editingEntry.key, editingEntry.idx); return; }
+  if (s === 'autoset') { if (AUTO.settings && !AUTO.saving) autoSaveSettings(); return; }
+  if (s === 'mail') { if (AUTO.settings) mailSave(); return; }
+  if (editingEntry) { if (commitEntry(editingEntry.key, editingEntry.idx)) savedToast(); return; }
+  if (editSkill >= 0) { saveSkill(editSkill); if (editSkill < 0) savedToast(); return; }
+  if (editLang >= 0) { saveLanguage(editLang); if (editLang < 0) savedToast(); return; }
   if (s === 'skills' && document.getElementById('sk-name')?.value.trim()) { addSkill(); return; }
   if (s === 'languages' && document.getElementById('lf-name')?.value.trim()) { addLanguage(); return; }
-  if (s === 'personal') {
-    ['name','title','email','phone','location','linkedin','website'].forEach(k => {
-      const el = document.getElementById(`pf-${k}`);
-      if (el) CV.personal[k] = el.value.trim();
-    });
-    markDone('personal');
-  } else if (s === 'summary') {
-    const t = document.getElementById('sf-text');
-    const sz = document.getElementById('sf-size');
-    if (t) CV.summary.text = t.value.trim();
-    if (sz) CV.summary.fontSize = parseInt(sz.value);
-    if (CV.summary.text) markDone('summary');
-  } else if (s === 'hobbies') {
-    const t = document.getElementById('hf-text');
-    const sz = document.getElementById('hf-size');
-    if (t) CV.hobbies.text = t.value.trim();
-    if (sz) CV.hobbies.fontSize = parseInt(sz.value);
-    if (CV.hobbies.text) markDone('hobbies');
-  }
-  renderCV();
-  updateATS();
+  clearTimeout(liveTimer); liveTimer = null;
+  readFields(); renderCV(); updateATS(); restoreChecks();
+  savedToast();
+}
+function savedToast() { toast('Gespeichert.', { ms: 2000 }); }
+function readFields() {                              // nur Felder, die gerade im Editor stehen
+  readPersonalFields();
+  [['sf', CV.summary], ['hf', CV.hobbies]].forEach(([id, o]) => {
+    const t = document.getElementById(id + '-text'), sz = document.getElementById(id + '-size');
+    if (t) o.text = t.value.trim();
+    if (sz) o.fontSize = parseInt(sz.value, 10);
+  });
 }
 
 function markDone(key) {
@@ -1563,7 +1732,7 @@ function renderCV() {
   ].filter(Boolean).map(([i, t]) => `<div class="cvh-c">${icon(i)}<span>${esc(t)}</span></div>`).join('');
 
   const header = `<div class="cvh">
-    ${p.photo ? `<img class="cvh-photo" src="${p.photo}" alt="">` : ''}
+    ${p.photo ? `<img class="cvh-photo" src="${esc(p.photo)}" alt="">` : ''}
     <div class="cvh-main"><div class="cvh-name">${esc(p.name) || 'Dein Name'}</div>${p.title ? `<div class="cvh-title">${esc(p.title)}</div>` : ''}</div>
     <div class="cvh-contacts">${contacts}</div>
   </div>`;
@@ -1590,7 +1759,7 @@ function renderCV() {
   if (sec.projects && CV.projects.length)
     parts.push(S('projects', 'Projekte', CV.projects.map(x => entry(x.name, dateRange(x.start, x.end), joinDot(x.tech, x.url), x.desc)).join('')));
   if (sec.certifications && CV.certifications.length)
-    parts.push(S('certifications', 'Zertifikate', CV.certifications.map(c => entry(c.name, c.date, c.org, '')).join('')));
+    parts.push(S('certifications', 'Zertifikate', CV.certifications.map(c => entry(c.name, c.date, joinDot(c.org, c.url), '')).join('')));
   if (sec.references && CV.references.length)
     parts.push(S('references', 'Referenzen', CV.references.map(r => entry(r.name, '', joinDot(r.position, r.company, r.email, r.phone), '')).join('')));
   if (sec.hobbies && CV.hobbies.text)
@@ -1601,7 +1770,7 @@ function renderCV() {
   page.style.setProperty('--cv-scale', cvScale() / 100);
   page.dataset.spacing = cvSpacing();
   applyMargins(page);
-  const hasContent = !!(p.name || CV.experience.length || CV.education.length);
+  const hasContent = !isBlankCV(CV);
   const body = hasContent ? header + parts.join('') : `<div class="cv-placeholder">✦ Fang an, Daten einzugeben —<br>dein Lebenslauf erscheint hier in Echtzeit.</div>`;
   const sp = '<tr><td><div class="pg-sp"></div></td></tr>';           // Druck: 12 mm Abstand oben/unten auf jeder Seite
   page.innerHTML = `<table class="pg-tbl" role="presentation"><thead>${sp}</thead><tbody><tr><td>${body}</td></tr></tbody><tfoot>${sp}</tfoot></table><div id="cv-end"></div>`;
@@ -1712,16 +1881,19 @@ function updateATS() {
   const ring = document.getElementById('ats-gauge-ring');
   if (ring) { ring.style.strokeDashoffset = (119.38 * (1 - score / 100)).toFixed(2); ring.style.stroke = col; }
   const hint = document.getElementById('ats-hint');
-  if (hint) hint.textContent = score < 50 ? 'Ausbaufähig' : score < 75 ? 'Auf gutem Weg' : 'Stark';
+  if (hint) hint.textContent = isBlankCV(CV) ? 'Fülle die Abschnitte aus' : scoreLabel(score);
   const sub = document.getElementById('ats-sub');
   if (sub) sub.textContent = o.job == null ? '' : `Allgemein ${o.generic} % · Stelle ${o.job} %`;
 }
 
+const scoreLabel = s => s < 50 ? 'Ausbaufähig' : s < 75 ? 'Auf gutem Weg' : 'Stark';
+let atsReturn = null;
 function showATS() {
+  liveFlush();
   const { results } = calcATS();
   const o = calcOverall(), score = o.overall;
   const ringColor = score < 50 ? '#dc2626' : score < 75 ? '#d97706' : '#16a34a';
-  const ringLabel = score < 50 ? 'Verbesserungsbedarf' : score < 75 ? 'Gut' : 'Sehr gut';
+  const ringLabel = scoreLabel(score);
   document.getElementById('ats-ring').style.borderColor = ringColor;
   document.getElementById('ats-ring').style.color = ringColor;
   document.getElementById('ats-ring-score').textContent = score + '%';
@@ -1738,18 +1910,38 @@ function showATS() {
       </div>
     </div>`).join('');
 
+  const box = document.querySelector('#ats-modal .modal-box');
+  if (!atsOpen()) atsReturn = document.activeElement;
   document.getElementById('ats-modal').style.display = 'flex';
+  box.scrollTop = 0; box.focus({ preventScroll: true });
 }
-
-function closeATS() { document.getElementById('ats-modal').style.display = 'none'; }
+function atsOpen() { return document.getElementById('ats-modal').style.display !== 'none'; }
+function closeATS() {
+  if (!atsOpen()) return;
+  document.getElementById('ats-modal').style.display = 'none';
+  if (atsReturn && atsReturn.isConnected) atsReturn.focus({ preventScroll: true });
+  atsReturn = null;
+}
+document.addEventListener('keydown', e => {              // Dialog: Escape schließt, Tab bleibt drin
+  if (!atsOpen()) return;
+  if (e.key === 'Escape') { e.preventDefault(); closeATS(); return; }
+  if (e.key !== 'Tab') return;
+  const box = document.querySelector('#ats-modal .modal-box'), f = [...box.querySelectorAll('button, a[href]')].filter(x => x.offsetParent);
+  const a = document.activeElement, first = f[0], last = f[f.length - 1];
+  if (!box.contains(a)) { e.preventDefault(); first.focus(); }
+  else if (e.shiftKey && (a === first || a === box)) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && a === last) { e.preventDefault(); first.focus(); }
+});
 
 // ══ IMPORT / EXPORT ══
 function saveJSON() {
+  liveFlush();
   const blob = new Blob([JSON.stringify(CV, null, 2)], { type:'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'lebenslauf.json';
   a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 15000);
 }
 
 function loadJSON() { document.getElementById('file-input').click(); }
@@ -1763,28 +1955,31 @@ function handleLoad(e) {
   reader.onload = ev => {
     try {
       const data = JSON.parse(ev.target.result);
-      if (!data || typeof data !== 'object' || !data.personal || !Array.isArray(data.experience)) throw new Error('format');
-      CV = normalizeCV(data);
-      renderEditor();
-      renderCV();
-      updateATS();
-      // restore checkmarks
-      ['personal','summary','experience','education','skills','languages','projects','certifications','references','hobbies'].forEach(k => {
-        const has = CV[k] && (Array.isArray(CV[k]) ? CV[k].length > 0 : (CV[k].text || CV[k].name));
-        if (has) markDone(k);
-      });
-      toast('Lebenslauf geladen.');
-    } catch { toast('Fehler beim Laden der Datei.'); }
+      if (!isObj(data) || !isObj(data.personal) || !Array.isArray(data.experience)) throw new Error('format');
+      const next = normalizeCV(data);
+      liveFlush(); resetEditing(); histBreak();
+      CV = next;
+      renderEditor(); renderCV(); updateATS(); restoreChecks();
+      toast('Lebenslauf geladen.', { label: 'Rückgängig', action: undo });
+    } catch { toast('Diese Datei ist keine gültige Lebenslauf-Sicherung (JSON). Dein aktueller Stand bleibt unverändert.'); }
   };
+  reader.onerror = () => toast('Die Datei konnte nicht gelesen werden.');
   reader.readAsText(file);
 }
 
-function toast(msg) {
+function toast(msg, { ms = 8000, label = '', action = null } = {}) {
+  document.querySelectorAll('.toast').forEach(x => x.remove());
   const t = document.createElement('div');
+  t.className = 'toast'; t.setAttribute('role', 'status');
   t.textContent = msg;
-  t.style.cssText = 'position:fixed;bottom:calc(76px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:#14161C;color:#fff;padding:11px 16px;border-radius:12px;font-size:13px;font-weight:500;z-index:300;max-width:min(90%,420px);text-align:center;box-shadow:0 12px 30px -8px rgba(0,0,0,.35)';
+  if (action) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = label; b.onclick = () => { t.remove(); action(); };
+    t.appendChild(b);
+  }
+  t.style.cssText = `position:fixed;bottom:calc(${isMobile() ? 146 : 76}px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:max-content;background:#14161C;color:#fff;padding:11px 16px;border-radius:12px;font-size:13px;font-weight:500;z-index:300;max-width:min(90%,420px);text-align:center;box-shadow:0 12px 30px -8px rgba(0,0,0,.35)`;
   document.body.appendChild(t);
-  setTimeout(() => t.remove(), 8000);
+  setTimeout(() => t.remove(), ms);
 }
 function pdfTitle() {
   const n = (CV.personal.name || '').replace(/[^\wäöüÄÖÜß -]+/g, '').trim().replace(/\s+/g, '_');
@@ -1806,17 +2001,18 @@ function esc(s) {
 }
 
 function field(id, label, value='', type='text', hint='') {
+  const head = `<div class="flabel"><label for="${id}">${label}</label>${hint?`<span class="fhint">${hint}</span>`:''}</div>`;
   if (type === 'textarea') {
-    return `<div class="fgroup"><div class="flabel"><span>${label}</span>${hint?`<span class="fhint">${hint}</span>`:''}</div><textarea class="ftextarea" id="${id}" rows="4">${esc(value)}</textarea></div>`;
+    return `<div class="fgroup">${head}<textarea class="ftextarea" id="${id}" rows="4">${esc(value)}</textarea></div>`;
   }
-  return `<div class="fgroup"><div class="flabel"><span>${label}</span>${hint?`<span class="fhint">${hint}</span>`:''}</div><input class="finput" type="${type}" id="${id}" value="${esc(value)}" placeholder="${hint?hint:''}"${/^pf-(name|email|phone|location|linkedin|website)$/.test(id) ? ' spellcheck="false"' : ''}></div>`;
+  return `<div class="fgroup">${head}<input class="finput" type="${type}" id="${id}" value="${esc(value)}" placeholder="${hint?hint:''}"${/^pf-(name|email|phone|location|linkedin|website)$/.test(id) ? ' spellcheck="false"' : ''}></div>`;
 }
 
 function sizeCtrl(id, label, val, min=8, max=16) {
   return `<div class="fgroup">
-    <div class="flabel">${label}</div>
+    <div class="flabel"><label for="${id}">${label}</label></div>
     <div class="size-row">
-      <label>Klein</label>
+      <span>Klein</span>
       <input type="range" min="${min}" max="${max}" value="${val}" id="${id}" oninput="document.getElementById('${id}-out').textContent=this.value+'px'">
       <span class="sval" id="${id}-out">${val}px</span>
     </div>
@@ -1836,15 +2032,19 @@ function loadPhoto(e) {
   r.onload = ev => {
     const img = new Image();
     img.onload = () => {
-      const sz = Math.min(img.width, img.height), c = document.createElement('canvas');
+      const sz = Math.min(img.width, img.height), c = document.createElement('canvas'), g = c.getContext('2d');
       c.width = c.height = 300;
-      c.getContext('2d').drawImage(img, (img.width - sz) / 2, (img.height - sz) / 2, sz, sz, 0, 0, 300, 300);
+      g.fillStyle = '#fff'; g.fillRect(0, 0, 300, 300);                // transparente PNGs: weißer statt schwarzer Hintergrund
+      g.drawImage(img, (img.width - sz) / 2, (img.height - sz) / 2, sz, sz, 0, 0, 300, 300);
       CV.personal.photo = c.toDataURL('image/jpeg', 0.88);
       renderEditor(); renderCV();
     };
+    img.onerror = () => toast('Dieses Bild kann der Browser nicht lesen. Bitte JPG oder PNG verwenden.');
     img.src = ev.target.result;
   };
+  r.onerror = () => toast('Die Bilddatei konnte nicht gelesen werden.');
   r.readAsDataURL(f);
+  e.target.value = '';
 }
 function removePhoto() { readPersonalFields(); CV.personal.photo = ''; renderEditor(); renderCV(); }
 
@@ -1868,8 +2068,10 @@ function resetCV() {
     return;
   }
   resetArmed = false; b.innerHTML = label;
+  liveFlush(); resetEditing(); histBreak();
   CV = JSON.parse(JSON.stringify(DEFAULT_CV));
   renderEditor(); renderCV(); updateATS(); restoreChecks();
+  toast('Lebenslauf zurückgesetzt.', { label: 'Rückgängig', action: undo });
 }
 
 // ══ SEITE & GRÖSSE: Gesamtgröße, Abstände, Seitenzähler, Auf 1 Seite einpassen ══
@@ -1925,24 +2127,45 @@ function printShift() {
   const page = document.getElementById('cv-page');
   return page ? Math.max(0, marginTop() * MM - (parseFloat(getComputedStyle(page).paddingTop) || 0)) : 0;
 }
-function pageCount(h) {
-  h = (h == null ? contentHeight() : h) + printShift();
-  const first = PAGE_H - marginBottom() * MM, next = PAGE_H - (marginTop() + marginBottom()) * MM;
-  return h <= first ? 1 : 1 + Math.ceil((h - first) / next);
+// Wo beginnt im Druck eine neue Seite? Einträge werden nicht zerteilt und rutschen als Ganzes weiter.
+// Ergebnis: Positionen in der Vorschau (px), an denen Seite 2, 3 … beginnt
+function pageStarts() {
+  const page = document.getElementById('cv-page'), app = document.getElementById('app');
+  const total = contentHeight(), shift = printShift(), next = PAGE_H - (marginTop() + marginBottom()) * MM, starts = [];
+  if (!page || next <= 0) return starts;
+  const hidden = !page.offsetParent && app;
+  if (hidden) app.classList.add('measuring');
+  const box = page.getBoundingClientRect(), k = box.width / page.offsetWidth || 1;
+  const blocks = [...page.querySelectorAll('.cvs-t, .cve, .cvg-i')].map(el => {
+    const r = el.getBoundingClientRect(), mate = el.classList.contains('cvs-t') && el.nextElementSibling;      // Überschrift bleibt beim ersten Eintrag
+    const first = mate && (mate.matches('.cve') ? mate : mate.querySelector('.cvg-i'));
+    return [(r.top - box.top) / k, ((first || el).getBoundingClientRect().bottom - box.top) / k];
+  });
+  if (hidden) app.classList.remove('measuring');
+  let end = PAGE_H - marginBottom() * MM - shift;                   // Ende der aktuellen Seite in Vorschau-Koordinaten
+  const flow = y => { while (y > end + 0.5) { starts.push(end); end += next; } };
+  for (const [top, bottom] of blocks) {
+    flow(top);
+    if (bottom > end + 0.5) {
+      if (bottom - top <= next && top > (starts.length ? starts[starts.length - 1] : 0)) { starts.push(top); end = top + next; }
+      else flow(bottom);
+    }
+  }
+  flow(total);
+  return starts;
 }
+function pageCount() { return 1 + pageStarts().length; }
 function drawPageGuides() {
   const page = document.getElementById('cv-page');
   if (!page) return 1;
   page.querySelectorAll('.pg-guide').forEach(g => g.remove());
-  const n = isBlankCV(CV) ? 1 : pageCount();
-  let y = PAGE_H - marginBottom() * MM - printShift();
-  for (let i = 2; i <= n; i++) {
+  const starts = isBlankCV(CV) ? [] : pageStarts(), n = 1 + starts.length;
+  starts.forEach((y, k) => {
     const g = document.createElement('div');
     g.className = 'pg-guide'; g.setAttribute('aria-hidden', 'true'); g.style.top = y + 'px';
-    g.innerHTML = `<span>Seite ${i}</span>`;
+    g.innerHTML = `<span>Seite ${k + 2}</span>`;
     page.appendChild(g);
-    y += PAGE_H - (marginTop() + marginBottom()) * MM;
-  }
+  });
   const b = document.getElementById('page-count');
   if (b) {
     b.textContent = n === 1 ? '1 Seite' : `${n} Seiten`;
@@ -1979,14 +2202,24 @@ function longestSections() {
     .sort((a, b) => b.h - a.h).slice(0, 2).map(x => x.t.charAt(0) + x.t.slice(1).toLowerCase());
 }
 function fitOnePage() {
-  if (isBlankCV(CV)) return;
-  if (pageCount() === 1) { fitMsg = { type: 'ok', text: 'Passt bereits auf 1 Seite.' }; renderEditor(); return true; }
-  const before = { scale: CV.design.scale, spacing: CV.design.spacing, margins: { ...(CV.design.margins || {}) } };
+  if (isBlankCV(CV)) { fitMsg = { type: 'info', text: 'Noch nichts einzupassen: Fülle zuerst deinen Lebenslauf aus.' }; renderEditor(); return; }
+  const before = CV.design;
+  persistHold = true;                                // Zwischenschritte nicht speichern
+  CV.design = { ...before };
+  let ok = false;
+  try { ok = fitTry(); } finally { persistHold = false; }
+  if (!ok) CV.design = before;
+  renderCV(); renderEditor();
+  return ok;
+}
+function fitTry() {
+  if (pageCount() === 1) { fitMsg = { type: 'ok', text: 'Passt bereits auf 1 Seite.' }; return true; }
+  const before = { margins: { ...(CV.design.margins || {}) } };
   const mb = marginBottom(), small = Math.min(mb, 8);
   // 1) Nur den unteren Rand verkleinern (Text bleibt gleich groß), z. B. wenn wenige Pixel überstehen
   for (let m = mb - 1; m >= small; m -= 1) {
     CV.design.margins = { ...before.margins, bottom: m }; renderCV();
-    if (pageCount() === 1) { fitMsg = { type: 'ok', text: `Eingepasst: unterer Rand ${m} mm, Text unverändert.` }; renderEditor(); return true; }
+    if (pageCount() === 1) { fitMsg = { type: 'ok', text: `Eingepasst: unterer Rand ${m} mm, Text unverändert.` }; return true; }
   }
   // 2) Größe und Abstände, mit ursprünglichem, danach mit kleinerem Rand
   for (const margins of [before.margins, { ...before.margins, bottom: small, top: Math.min(marginTop(), 8) }]) {
@@ -1998,17 +2231,15 @@ function fitOnePage() {
         if (pageCount() === 1) {
           const r = margins === before.margins ? '' : `, Ränder oben/unten ${marginTop()}/${marginBottom()} mm`;
           fitMsg = { type: 'ok', text: `Eingepasst: Größe ${s} %, Abstände ${SPACINGS[sp]}${r}.` };
-          renderEditor(); return true;
+          return true;
         }
       }
     }
   }
   const need = pageCount();
   const longest = longestSections();
-  CV.design.scale = before.scale; CV.design.spacing = before.spacing; CV.design.margins = before.margins;
-  renderCV();
   fitMsg = { type: 'err', text: `Passt auch bei kleinster lesbarer Größe nicht auf 1 Seite (es wären ${need} Seiten). Kürze am besten ${longest.join(' oder ')}, oder blende unter „Abschnitte verwalten“ Abschnitte aus.` };
-  renderEditor(); return false;
+  return false;
 }
 function pageSizeEditorHtml() {
   const sp = cvSpacing();
@@ -2016,7 +2247,7 @@ function pageSizeEditorHtml() {
     <div id="page-state">${pageStateHtml()}</div>
     <div class="fgroup"><div class="flabel"><span>Gesamtgröße</span><span class="fhint">gilt für den ganzen Lebenslauf</span></div>
       <div class="size-row">
-        <input type="range" id="cv-scale-range" min="${SCALE_MIN}" max="${SCALE_MAX}" step="0.5" value="${cvScale()}" oninput="setScale(this.value)">
+        <input type="range" id="cv-scale-range" min="${SCALE_MIN}" max="${SCALE_MAX}" step="0.5" value="${cvScale()}" oninput="setScale(this.value)" aria-label="Gesamtgröße">
         <input class="finput num-in" type="number" id="cv-scale-num" min="${SCALE_MIN}" max="${SCALE_MAX}" step="0.5" value="${cvScale()}" oninput="setScale(this.value)" aria-label="Gesamtgröße in Prozent">
         <span class="sval" id="scale-out" style="min-width:0">%</span></div></div>
     <div class="fgroup"><div class="flabel"><span>Abstände</span></div>
@@ -2025,15 +2256,15 @@ function pageSizeEditorHtml() {
       <button class="save-btn" id="fit-btn" onclick="fitOnePage()">Auf 1 Seite einpassen</button>
       <button class="add-btn" id="eq-btn" style="border-style:solid" onclick="equalizeSections()">Alle gleich groß</button>
     </div>
+    ${fitMsg ? `<div class="msg ${fitMsg.type}" id="fit-msg" role="status">${esc(fitMsg.text)}</div>` : ''}
     <div class="jb-sub" style="margin-top:6px">„Alle gleich groß“ setzt Einzelgrößen aus „Abschnitte verwalten“ zurück.</div>
     <div class="sec-divider">Seitenränder</div>
     ${Object.entries(MARGINS).map(([k, l]) => `<div class="fgroup"><div class="flabel"><span>${l}</span><span class="fhint" id="m-${k}-out">${marginLabel(k)}</span></div>
       <div class="size-row"><label>0</label>
-        <input type="range" id="m-${k}" min="0" max="${MARGIN_MAX}" step="0.5" value="${cvMargin(k) ?? (k === 'side' ? sideAuto() : MARGIN_DEF)}" oninput="setMargin('${k}', this.value)">
+        <input type="range" id="m-${k}" aria-label="Rand ${l}" min="0" max="${MARGIN_MAX}" step="0.5" value="${cvMargin(k) ?? (k === 'side' ? sideAuto() : MARGIN_DEF)}" oninput="setMargin('${k}', this.value)">
         <span class="sval">${MARGIN_MAX}</span></div></div>`).join('')}
     <button class="add-btn" id="m-reset" style="border-style:solid" onclick="resetMargins()">Ränder auf Standard</button>
-    <div class="jb-sub" style="margin-top:6px">Gilt für Vorschau und PDF. Unter ca. 5 mm schneiden manche Drucker den Rand ab.</div>
-    ${fitMsg ? `<div class="msg ${fitMsg.type}" id="fit-msg">${esc(fitMsg.text)}</div>` : ''}`;
+    <div class="jb-sub" style="margin-top:6px">Gilt für Vorschau und PDF. Unter ca. 5 mm schneiden manche Drucker den Rand ab.</div>`;
 }
 
 // ══ BROWSER-MODUS (ohne Server, z. B. GitHub Pages): KI direkt mit eigenem Key ══
@@ -2514,7 +2745,7 @@ async function detectMode() {
   if (d && d.byok) { MODE = 'server'; JOB_STATUS = d; serverLoad(); }
   else { MODE = 'web'; JOB_STATUS = null; setSync('Lokal gespeichert'); }
   document.getElementById('ng-auto').style.display = MODE === 'server' && d.auto === true ? '' : 'none';
-  if (currentNav === 'job' || currentNav === 'ai') renderEditor();
+  if (currentNav === 'job' || currentNav === 'ai') renderEditor(true);
 }
 
 // ══ KI-EINSTELLUNGEN (BYOK) – Key bleibt im Browser, wird nie mit dem Lebenslauf gespeichert ══
@@ -2595,7 +2826,7 @@ async function aiSave(test) {
   if (currentNav === 'ai') renderEditor();
 }
 function aiDelete() {
-  if (!aiDelArmed) { aiDelArmed = true; renderEditor(); setTimeout(() => { if (aiDelArmed) { aiDelArmed = false; if (currentNav === 'ai') renderEditor(); } }, 3000); return; }
+  if (!aiDelArmed) { aiDelArmed = true; renderEditor(true); setTimeout(() => { if (aiDelArmed) { aiDelArmed = false; if (currentNav === 'ai') renderEditor(true); } }, 3000); return; }
   aiDelArmed = false; AI = { provider: AI.provider, key: '', model: '', baseUrl: '', remember: true };
   saveAiSettings(); aiMsg = { type: 'ok', text: 'API-Key gelöscht.' }; restoreChecks(); renderEditor();
 }
@@ -2603,16 +2834,53 @@ function aiDelete() {
 // ══ IMPORT ALTER LEBENSLÄUFE (PDF → KI → Struktur) ══
 let IMPORT = { busy: false, msg: null, result: null, fileName: '', applyArmed: false };
 let IMPORT_UNDO = null;
+// Jeder Stand von außen (Datei, Server, Browser-Speicher) läuft hier durch: nur bekannte Felder mit erwarteten Typen.
+const PHOTO_RE = /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+const CV_FONTS = ['Roboto', 'Arial', 'Georgia', 'Trebuchet MS', 'Verdana', 'Times New Roman'];
+const nStr = v => typeof v === 'string' ? v : typeof v === 'number' && isFinite(v) ? String(v) : '';
+function nNum(v, lo, hi, def) {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN;
+  return isFinite(n) ? Math.min(hi, Math.max(lo, n)) : def;
+}
+const nPick = (o, keys, fn) => Object.fromEntries(Object.keys(o).filter(k => keys.includes(k)).map(k => [k, fn(o[k], k)]));
+function normalizeJob(j) {
+  if (!isObj(j)) return null;
+  const out = Object.fromEntries(Object.entries(j).filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v)));
+  if ('requirements' in j) out.requirements = arr(j.requirements).filter(r => isObj(r) && nStr(r.term).trim()).slice(0, SH.maxReq).map(r => ({
+    ...Object.fromEntries(Object.entries(r).filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v))),
+    term: nStr(r.term), variants: arr(r.variants).map(nStr).filter(Boolean),
+    category: SH.categories.includes(r.category) ? r.category : 'skill', importance: r.importance === 'must' ? 'must' : 'nice' }));
+  else out.requirements = [];
+  out.tips = arr(j.tips).map(nStr).filter(Boolean);
+  out.reconciled = isObj(j.reconciled) ? nPick(j.reconciled, Object.keys(j.reconciled), v => nNum(v, 0, 999, 0)) : null;
+  if (isObj(j.ctx)) out.ctx = { ...cleanMatch(j.ctx), checkedAt: nStr(j.ctx.checkedAt) };
+  ['title', 'company', 'location', 'seniority', 'summary', 'url', 'aiError', 'aiModel', 'textSig', 'analyzedAt'].forEach(k => { if (k in out) out[k] = nStr(out[k]); });
+  if (out.url && !/^https?:\/\//i.test(out.url)) out.url = '';
+  return out;
+}
 function normalizeCV(d) {
-  const base = JSON.parse(JSON.stringify(DEFAULT_CV));
-  const out = { ...base, ...d };
-  out.personal = { ...base.personal, ...(d.personal || {}) };
-  out.summary = { ...base.summary, ...(typeof d.summary === 'object' && d.summary ? d.summary : {}) };
-  out.hobbies = { ...base.hobbies, ...(typeof d.hobbies === 'object' && d.hobbies ? d.hobbies : {}) };
-  out.design = { ...base.design, ...(d.design || {}) };
-  out.sections = { ...base.sections, ...(d.sections || {}) };
-  ['experience', 'education', 'skills', 'languages', 'projects', 'certifications', 'references'].forEach(k => { if (!Array.isArray(out[k])) out[k] = []; });
-  if (out.job === undefined) out.job = null;
+  const base = JSON.parse(JSON.stringify(DEFAULT_CV)), out = { ...base };
+  d = isObj(d) ? d : {};
+  const p = isObj(d.personal) ? d.personal : {}, ds = isObj(d.design) ? d.design : {}, sec = isObj(d.sections) ? d.sections : {};
+  out.job = normalizeJob(d.job);
+  out.personal = { ...base.personal, ...nPick(p, Object.keys(base.personal), nStr) };
+  if (!PHOTO_RE.test(out.personal.photo)) out.personal.photo = '';
+  for (const k of ['summary', 'hobbies']) {
+    const o = isObj(d[k]) ? d[k] : { text: d[k] };
+    out[k] = { text: nStr(o.text), fontSize: nNum(o.fontSize, 6, 20, base[k].fontSize), enabled: o.enabled !== false };
+  }
+  Object.entries(LIST_FIELDS).forEach(([k, fs]) => {
+    out[k] = arr(d[k]).filter(isObj).map(x => nPick(x, fs.map(f => f.id), nStr)).filter(x => Object.values(x).some(Boolean));
+  });
+  out.skills = arr(d.skills).filter(x => isObj(x) && nStr(x.name).trim()).map(x => ({ name: nStr(x.name), level: toLevel(x.level) }));
+  out.languages = arr(d.languages).filter(x => isObj(x) && nStr(x.name).trim()).map(x => ({ name: nStr(x.name), level: nStr(x.level) }));
+  out.design = { ...base.design,
+    accent: /^#[0-9a-f]{6}$/i.test(ds.accent) ? ds.accent : base.design.accent, font: CV_FONTS.includes(ds.font) ? ds.font : base.design.font,
+    template: /^[a-z-]{1,20}$/i.test(ds.template) ? ds.template : base.design.template, headerStyle: /^[a-z-]{1,20}$/i.test(ds.headerStyle) ? ds.headerStyle : base.design.headerStyle,
+    showPhoto: ds.showPhoto !== false, scale: nNum(ds.scale, 50, 150, 100), spacing: ['normal', 'compact', 'tight'].includes(ds.spacing) ? ds.spacing : 'normal',
+    sectionSizes: isObj(ds.sectionSizes) ? nPick(ds.sectionSizes, Object.keys(base.sections), v => nNum(v, 50, 150, 100)) : {} };
+  if (isObj(ds.margins)) out.design.margins = nPick(ds.margins, ['top', 'bottom', 'side'], v => nNum(v, 0, 40, null));
+  out.sections = { ...base.sections, ...nPick(sec, Object.keys(base.sections), Boolean) };
   return out;
 }
 function pickPdf(e) { const f = e.target.files[0]; e.target.value = ''; if (f) startImport(f); }
@@ -2665,6 +2933,7 @@ function applyImport() {
     return;
   }
   const c = IMPORT.result.cv;
+  resetEditing(); histBreak();
   IMPORT_UNDO = JSON.parse(JSON.stringify(CV));
   const next = normalizeCV(JSON.parse(JSON.stringify(CV)));
   next.personal = { ...c.personal, photo: CV.personal.photo || '' };
@@ -2676,13 +2945,14 @@ function applyImport() {
     const v = k === 'summary' || k === 'hobbies' ? next[k].text : next[k];
     if (v && v.length) next.sections[k] = true;
   });
-  CV = next;
+  CV = normalizeCV(next);
   IMPORT = { busy: false, msg: { type: 'ok', text: 'Übernommen. Du kannst jetzt alle Abschnitte bearbeiten.' }, result: null, fileName: '', applyArmed: false };
   renderCV(); updateATS(); restoreChecks(); renderEditor();
 }
 function discardImport() { IMPORT = { busy: false, msg: null, result: null, fileName: '', applyArmed: false }; renderEditor(); }
 function undoImport() {
   if (!IMPORT_UNDO) return;
+  resetEditing();
   CV = IMPORT_UNDO; IMPORT_UNDO = null;
   IMPORT.msg = { type: 'ok', text: 'Import rückgängig gemacht.' };
   renderCV(); updateATS(); restoreChecks(); renderEditor();
@@ -2983,7 +3253,6 @@ async function analyzeJob(mode) {
       renderCV(); updateATS(); restoreChecks();
     }
   } catch (e) {
-    JOB_STATUS = null;
     jobMsg = { type: 'err', text: 'Der Server ist nicht erreichbar. Die Analyse braucht den Docker-Server.' };
   }
   jobBusy = false;
@@ -3126,6 +3395,10 @@ async function spellRun() {
 }
 function spellRefresh() { const b = document.getElementById('lt-box'); if (b) b.outerHTML = spellBoxHtml(); }
 function applySpell(i, all = false) {
+  const want = SPELL.items[i];
+  liveFlush(); commitOpen();                           // offene Eingaben zuerst sichern; danach neu zuordnen
+  i = SPELL.items.findIndex(x => x === want || (x.sec === want.sec && x.k === want.k && x.off === want.off && x.wrong === want.wrong && x.before === want.before));
+  if (i < 0) { renderEditor(); return; }
   const list = (all ? SPELL.items.filter(it => it.sec === SPELL.items[i].sec) : [SPELL.items[i]]).slice().sort((a, b) => b.off - a.off);
   for (const it of list) {
     const t = it.o[it.k];
@@ -3173,7 +3446,7 @@ function spellSettingHtml() {
 function aiAvailable() { return !!AI.key || (MODE !== 'web' && !!(JOB_STATUS && JOB_STATUS.ai)); }
 async function checkContext(auto = false) {
   if (ctxBusy || !CV.job || !aiAvailable()) return;
-  const m = jobMatch(true);
+  const m = jobMatch(true), stamp = CV.job.analyzedAt;
   if (!m) return;
   const reqs = m.items.map(i => ({ term: i.term, variants: arr(i.variants), category: i.category, found: i.found }));
   const cv = cvForAi();
@@ -3190,7 +3463,8 @@ async function checkContext(auto = false) {
       if (r.ok) d = cleanMatch(x); else ctxMsg = { type: 'err', text: 'Kontextabgleich nicht möglich: ' + (x.error || 'HTTP ' + r.status), retry: !!x.retry };
     }
   } catch (e) { ctxMsg = { type: 'err', text: 'Kontextabgleich nicht möglich.' }; }
-  if (d && CV.job) {
+  const same = CV.job && CV.job.analyzedAt === stamp;          // inzwischen andere Stelle analysiert: Ergebnis gehört nicht dazu
+  if (d && same) {
     CV.job.ctx = { items: d.items, checkedAt: new Date().toISOString() };
     const after = jobMatch();
     const extra = after.items.filter(i => i.ctx).length, doubts = after.items.filter(i => i.doubt).length;
@@ -3198,12 +3472,14 @@ async function checkContext(auto = false) {
     persist(); renderCV(); updateATS();
   }
   ctxBusy = false;
-  if (currentNav === 'job') renderEditor();
+  if (!same) ctxMsg = null;
+  if (currentNav === 'job') renderEditor(true);
+  if (!same && CV.job && CV.job.ai && !CV.job.ctx) checkContext(true);
 }
 function removeJob() {
   if (!jobRemoveArmed) {
     jobRemoveArmed = true; renderEditor();
-    setTimeout(() => { if (jobRemoveArmed) { jobRemoveArmed = false; if (currentNav === 'job') renderEditor(); } }, 3000);
+    setTimeout(() => { if (jobRemoveArmed) { jobRemoveArmed = false; if (currentNav === 'job') renderEditor(true); } }, 3000);
     return;
   }
   jobRemoveArmed = false; CV.job = null; jobMsg = null;
@@ -3227,7 +3503,7 @@ const mq = window.matchMedia('(max-width: 900px)');
 function isMobile() { return mq.matches; }
 function setView(v) {
   document.getElementById('app').dataset.view = v;
-  document.querySelectorAll('.mobile-bar button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  document.querySelectorAll('.mobile-bar button').forEach(b => { b.classList.toggle('on', b.dataset.v === v); b.setAttribute('aria-selected', b.dataset.v === v); });
   if (v === 'prev') requestAnimationFrame(fitPreview);
   if (v === 'edit') { const eb = document.getElementById('ed-body'); if (eb) eb.scrollTop = 0; }
 }
@@ -3244,35 +3520,51 @@ function fitPreview() {
 }
 
 // ══ SERVER-SYNC (nur wenn api/ erreichbar ist, z.B. Docker) ══
-let syncOn = false, syncTimer = null;
-function setSync(t) { const el = document.getElementById('sync-state'); if (el) el.textContent = t; }
-function isBlankCV(c) { return !c || !c.personal || !(c.personal.name || (c.experience || []).length || (c.education || []).length || (c.skills || []).length || (c.projects || []).length); }
+let syncOn = false, syncTimer = null, pushing = false, pushFails = 0;
+// dirty: hier geändert, aber noch nicht vom Server bestätigt · rev: Server-Stand, auf dem wir aufbauen · sent: zuletzt gesendete Stände
+const SYNC_KEY = STORE_KEY + '-sync';
+let SYNC = { dirty: false, rev: '', sent: [] }, syncConflict = null;
+try { const s = JSON.parse(localStorage.getItem(SYNC_KEY)); if (isObj(s)) SYNC = { dirty: !!s.dirty, rev: nStr(s.rev), sent: arr(s.sent).filter(x => typeof x === 'string') }; } catch (e) {}
+function syncStore() { try { localStorage.setItem(SYNC_KEY, JSON.stringify(SYNC)); } catch (e) {} }
+function setSync(t, bad = false) { const el = document.getElementById('sync-state'); if (el) { el.textContent = t; el.classList.toggle('bad', bad); } }
+function isBlankCV(c) {
+  if (!isObj(c) || !isObj(c.personal)) return true;
+  return !(['name', 'title', 'email', 'phone', 'location', 'linkedin', 'website', 'photo'].some(k => c.personal[k])
+    || ['experience', 'education', 'skills', 'languages', 'projects', 'certifications', 'references'].some(k => arr(c[k]).length)
+    || (c.summary && c.summary.text) || (c.hobbies && c.hobbies.text));
+}
 // ══ AUTOMATISIERUNG (nur Server-Modus): Job-Feed und Suchprofil, Spezifikation docs/AUTOMATION_SPEC.md ══
 const AUTO = { expectChecks: 0, jobs: null, threshold: 0, filter: 'active', run: null, busy: false, msg: null, settings: null, keys: {}, saving: false, poll: null, checks: null, cpoll: null };
 async function autoApi(method, path, body) {
-  const r = await fetch('api/auto/' + path, { method, cache: 'no-store',
-    headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  let r;
+  try {
+    r = await fetch('api/auto/' + path, { method, cache: 'no-store',
+      headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  } catch (e) { throw new Error('Der Server ist nicht erreichbar. Läuft das Programm noch?'); }
   let d = {}; try { d = await r.json(); } catch (e) {}
   if (!r.ok) throw new Error((isObj(d) && d.error) || 'Fehler (HTTP ' + r.status + ')');
   return d;
 }
-function autoRerender(key) { if (currentNav === key) renderEditor(); }
+function autoRerender(key) { if (currentNav === key) renderEditor(true); }
+let feedSeq = 0;
 async function feedLoad() {
+  const seq = ++feedSeq;                               // nur die Antwort auf die letzte Anfrage zählt (schneller Filterwechsel)
   try {
     const [j, r, st, c] = await Promise.all([autoApi('GET', 'jobs?status=' + AUTO.filter), autoApi('GET', 'runs/latest'),
       AUTO.settings ? null : autoApi('GET', 'settings'), autoApi('GET', 'checks')]);
+    if (seq !== feedSeq) return;
     AUTO.jobs = arr(j.items); AUTO.threshold = +j.threshold || 0; AUTO.run = r.run || null; AUTO.checks = c;
     if (st) { AUTO.settings = st.settings; AUTO.keys = st.keys || {}; }
     if (AUTO.run && AUTO.run.status === 'running') feedPoll();
     checksPoll();
-  } catch (e) { AUTO.jobs = AUTO.jobs || []; AUTO.msg = { type: 'err', text: e.message }; }
+  } catch (e) { if (seq !== feedSeq) return; AUTO.jobs = AUTO.jobs || []; AUTO.msg = { type: 'err', text: e.message }; }
   autoRerender('feed');
 }
-function feedPoll() {
+function feedPoll(runId = 0) {                         // runId: der gerade gestartete Lauf; ältere Ergebnisse zählen nicht
   clearInterval(AUTO.poll);
   AUTO.poll = setInterval(async () => {
     let r = null; try { r = (await autoApi('GET', 'runs/latest')).run; } catch (e) {}
-    if (r && r.status !== 'running') {
+    if (r && r.status !== 'running' && r.id >= runId) {
       clearInterval(AUTO.poll); AUTO.poll = null; AUTO.busy = false; AUTO.run = r; AUTO.jobs = null;
       if (r.status === 'done') AUTO.expectChecks = Date.now();     // Server startet danach die KI-Prüfung
       autoRerender('feed');
@@ -3387,8 +3679,9 @@ function renderFeedEditor() {
 }
 async function feedSearch() {
   AUTO.busy = true; AUTO.msg = null; autoRerender('feed');
-  try { await autoApi('POST', 'search', {}); } catch (e) { AUTO.msg = { type: 'err', text: e.message }; AUTO.busy = false; autoRerender('feed'); return; }
-  feedPoll();
+  let d;
+  try { d = await autoApi('POST', 'search', {}); } catch (e) { AUTO.msg = { type: 'err', text: e.message }; AUTO.busy = false; autoRerender('feed'); return; }
+  feedPoll(+d.runId || 0);
 }
 async function feedVote(id, vote) {
   try { await autoApi('PUT', `jobs/${id}/feedback`, { vote }); AUTO.msg = null; await feedLoad(); }
@@ -3397,9 +3690,14 @@ async function feedVote(id, vote) {
 const splitList = v => String(v || '').split(/[\n,;]/).map(x => x.trim()).filter(Boolean);
 function renderAutoSettingsEditor() {
   if (!AUTO.settings) {
-    autoApi('GET', 'settings').then(d => { AUTO.settings = d.settings; AUTO.keys = d.keys || {}; autoRerender('autoset'); autoRerender('mail'); })
-      .catch(e => { AUTO.msg = { type: 'err', text: e.message }; autoRerender('autoset'); autoRerender('mail'); });
-    return AUTO.msg ? `<div class="msg err">${esc(AUTO.msg.text)}</div>` : '<p class="jb-sub">Lade …</p>';
+    if (AUTO.loadErr) return `<div class="msg err" id="as-loaderr">${esc(AUTO.loadErr)}${retryBtn('as-retry', 'AUTO.loadErr=false;renderEditor()')}</div>`;
+    if (!AUTO.loading) {
+      AUTO.loading = true;
+      autoApi('GET', 'settings').then(d => { AUTO.settings = d.settings; AUTO.keys = d.keys || {}; })
+        .catch(e => { AUTO.loadErr = e.message; })
+        .finally(() => { AUTO.loading = false; autoRerender('autoset'); autoRerender('mail'); });
+    }
+    return '<p class="jb-sub">Lade …</p>';
   }
   const s = AUTO.settings, p = s.profile;
   const opt = (v, l, cur) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${l}</option>`;
@@ -3505,7 +3803,7 @@ async function autoSaveSettings() {
       radius_km: num('as-radius', 30), remote: v('as-remote'), salary_min: num('as-salary', null), exclude: splitList(v('as-exclude')),
       offer_types: empOfferTypes(emp), max_age_days: num('as-age', 14), employment: emp },
     sources: { ba: document.getElementById('as-ba').checked, arbeitnow: document.getElementById('as-arbeitnow').checked,
-      adzuna: document.getElementById('as-adzuna').checked, rss: splitList(v('as-rss').replace(/,/g, '\n')) },
+      adzuna: document.getElementById('as-adzuna').checked, rss: v('as-rss').split(/\s+/).filter(Boolean) },
     relevance_threshold: Math.min(100, Math.max(0, num('as-threshold', 55))) / 100, embedding_model: v('as-model'),
     schedule_hours: +v('as-schedule'),
   };
@@ -3525,10 +3823,10 @@ async function autoSaveSettings() {
     AUTO.settings = res.settings; AUTO.jobs = null;
     AUTO.msg = { type: 'ok', text: 'Gespeichert.' + (rf.filtered ? ` ${rf.filtered} gefundene Stelle${rf.filtered === 1 ? '' : 'n'} wegen Art der Stelle aussortiert.` : '')
       + (rf.restored ? ` ${rf.restored} Stelle${rf.restored === 1 ? '' : 'n'} wieder im Feed.` : '') };
-    AUTO.saving = false; autoRerender('autoset');
+    AUTO.saving = false; if (currentNav === 'autoset') renderEditor(); else delete DRAFTS.autoset;
   } catch (e) {                          // Eingaben bleiben stehen, nur Knopf und Meldung ändern sich
     AUTO.saving = false;
-    if (currentNav !== 'autoset') { AUTO.msg = { type: 'err', text: e.message }; return; }
+    if (currentNav !== 'autoset') { toast('Suche & Automatik nicht gespeichert: ' + e.message); return; }
     btn.disabled = false; btn.textContent = 'Speichern'; msg.className = 'msg err'; msg.textContent = e.message;
   }
 }
@@ -3550,6 +3848,7 @@ function renderDashEditor() {
       <span class="db-label">${esc(f.label)}</span><span class="db-bar" style="width:${Math.round(f.count / max * 100) * 0.6}%"></span><span class="db-n">${f.count}</span></div>`).join('') + '</div>';
   h += `<div class="jb-card" id="db-costs"><div class="jb-title">KI-Kosten</div>
     <div class="jb-sub">Gesamt ${usd(c.totalUsd)} · letzte 30 Tage ${usd(c.last30Usd)} · pro Bewerbung ${usd(c.perApplicationUsd)}${c.applications ? ` (${c.applications} Bewerbung${c.applications === 1 ? '' : 'en'})` : ''}</div>
+    ${c.unpriced ? `<div class="jb-sub" id="db-unpriced">Davon ${c.unpriced} Aufruf${c.unpriced === 1 ? '' : 'e'} ohne bekannten Preis, die Summe kann also höher sein.</div>` : ''}
     <div class="jb-sub">Gemini im kostenlosen Kontingent und lokale Modelle zählen mit 0 $.</div></div>`;
   const lr = d.lastRun;
   h += `<div class="jb-card" id="db-schedule"><div class="jb-title">Suche</div>
@@ -3580,16 +3879,18 @@ const testInboxLink = (url, label = 'Test-Postfach öffnen') => safeUrl(url)
   ? `<a class="tm-open" href="${esc(url)}" target="_blank" rel="noopener noreferrer"><i class="ti ti-external-link"></i> ${label}</a>` : '';
 const testBanner = t => t && t.enabled ? `<div class="msg ok tm-banner">Test-Modus an: E-Mails gehen nur ins Test-Postfach, nicht an echte Empfänger. ${testInboxLink(t.webUrl)}</div>` : '';
 const msgHtml = (m, id) => m ? `<div class="msg ${m.type}" id="${id}">${esc(m.text)}${m.link ? ' ' + testInboxLink(m.link, 'Im Test-Postfach ansehen') : ''}</div>` : '';
+const subLabel = (id, t) => `<label class="sub-label" for="${id}">${t}</label>`;
+function showMsg(id) { const el = document.getElementById(id); if (el && el.textContent) el.scrollIntoView({ block: 'nearest' }); }
 function renderMailEditor() {
   if (!AUTO.settings) return renderAutoSettingsEditor();          // lädt Einstellungen, dann neu zeichnen
   const s = AUTO.settings, t = s.test_mail;
   return `${testBanner({ enabled: t.enabled, webUrl: t.web_url })}
     <div class="fgroup" id="as-mail"><div class="flabel"><span>Postfach</span><span class="fhint">dein eigenes Konto (SMTP)</span></div>
-      <input class="finput" id="as-smtp-host" spellcheck="false" value="${esc(s.smtp.host)}" placeholder="SMTP-Server, z. B. smtp.gmx.net">
-      <input class="finput" id="as-smtp-port" type="number" min="1" max="65535" value="${s.smtp.port}" style="margin-top:6px" title="587 = STARTTLS, 465 = SSL">
-      <input class="finput" id="as-smtp-user" spellcheck="false" autocomplete="off" value="${esc(s.smtp.user)}" placeholder="Benutzer (meist deine E-Mail-Adresse)" style="margin-top:6px">
-      <input class="finput" id="as-smtp-pass" type="password" autocomplete="new-password" placeholder="${AUTO.keys.smtp_password ? 'Passwort gespeichert, leer lassen = behalten' : 'Passwort bzw. App-Passwort'}" style="margin-top:6px">
-      <input class="finput" id="as-smtp-from" spellcheck="false" value="${esc(s.smtp.from)}" placeholder="Absender, z. B. vorname.nachname@gmx.de" style="margin-top:6px">
+      ${subLabel('as-smtp-host', 'SMTP-Server')}<input class="finput" id="as-smtp-host" spellcheck="false" value="${esc(s.smtp.host)}" placeholder="z. B. smtp.gmx.net">
+      ${subLabel('as-smtp-port', 'Port (587 = STARTTLS, 465 = SSL)')}<input class="finput" id="as-smtp-port" type="number" min="1" max="65535" value="${s.smtp.port}">
+      ${subLabel('as-smtp-user', 'Benutzer')}<input class="finput" id="as-smtp-user" spellcheck="false" autocomplete="off" value="${esc(s.smtp.user)}" placeholder="meist deine E-Mail-Adresse">
+      ${subLabel('as-smtp-pass', 'Passwort bzw. App-Passwort')}<input class="finput" id="as-smtp-pass" type="password" autocomplete="new-password" placeholder="${AUTO.keys.smtp_password ? 'Passwort gespeichert, leer lassen = behalten' : ''}">
+      ${subLabel('as-smtp-from', 'Absender')}<input class="finput" id="as-smtp-from" spellcheck="false" value="${esc(s.smtp.from)}" placeholder="z. B. vorname.nachname@gmx.de">
       <label class="jb-sub" style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" id="as-smtp-tls" ${s.smtp.starttls ? 'checked' : ''}> STARTTLS (Port 587; Port 465 nutzt immer SSL)</label>
       <div class="flabel" style="margin-top:8px"><span>Wochenlimit</span><span class="fhint">höchstens so viele E-Mails in 7 Tagen</span></div>
       <input class="finput" id="as-weekly" type="number" min="0" max="200" value="${s.weekly_limit}">
@@ -3598,9 +3899,9 @@ function renderMailEditor() {
     <div class="fgroup" id="as-test"><div class="flabel"><span>Test-Postfach</span><span class="fhint">Probe-Modus mit Mailpit</span></div>
       <label class="jb-sub" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="as-test-on" ${t.enabled ? 'checked' : ''}> Test-Modus: alle E-Mails gehen ins Test-Postfach statt an echte Empfänger</label>
       <div class="jb-sub" style="margin-top:4px">Ohne Login, ohne Wochenlimit, ohne Auto-Versand. Die Bewerbung bleibt freigegeben und zählt nicht als gesendet. Start des Postfachs: <code>docker compose --profile test up -d</code></div>
-      <input class="finput" id="as-test-host" spellcheck="false" value="${esc(t.host)}" placeholder="Server, mit Docker Compose: mailpit" style="margin-top:6px" title="Docker Compose: mailpit · python server.py: localhost">
-      <input class="finput" id="as-test-port" type="number" min="1" max="65535" value="${t.port}" style="margin-top:6px" title="SMTP-Port von Mailpit (Standard 1025)">
-      <input class="finput" id="as-test-web" spellcheck="false" value="${esc(t.web_url)}" placeholder="Web-Oberfläche, z. B. http://localhost:8025" style="margin-top:6px">
+      ${subLabel('as-test-host', 'Server (Docker Compose: mailpit, sonst localhost)')}<input class="finput" id="as-test-host" spellcheck="false" value="${esc(t.host)}" placeholder="mailpit">
+      ${subLabel('as-test-port', 'SMTP-Port (Standard 1025)')}<input class="finput" id="as-test-port" type="number" min="1" max="65535" value="${t.port}">
+      ${subLabel('as-test-web', 'Web-Oberfläche')}<input class="finput" id="as-test-web" spellcheck="false" value="${esc(t.web_url)}" placeholder="http://localhost:8025">
       <div class="rq-actions" style="margin-top:8px">${testInboxLink(t.web_url)}
         <button class="add-btn" id="mail-test" style="width:auto;flex:none;margin:0;border-style:solid" onclick="mailTest()" ${t.enabled ? '' : 'disabled title="Erst Test-Modus einschalten und speichern"'}><i class="ti ti-send"></i> Testmail senden</button></div></div>
     <button class="save-btn" id="mail-save" onclick="mailSave()">Speichern</button>
@@ -3614,6 +3915,7 @@ async function mailTest() {
     AUTO.mailMsg = { type: 'ok', text: `Testmail an ${r.to} ist im Test-Postfach.`, link: r.webUrl };
   } catch (e) { AUTO.mailMsg = { type: 'err', text: e.message }; }
   autoRerender('mail');
+  showMsg('mail-msg');
 }
 async function mailSave() {
   const v = id => document.getElementById(id).value;
@@ -3626,14 +3928,15 @@ async function mailSave() {
   try {
     if (pass) AUTO.keys = (await autoApi('PUT', 'keys', { smtp_password: pass })).keys;
     AUTO.settings = (await autoApi('PUT', 'settings', patch)).settings; AUTO.mailMsg = { type: 'ok', text: 'Gespeichert.' }; TR.data = null; RQ.data = null;
-    autoRerender('mail');
+    if (currentNav === 'mail') renderEditor(); else delete DRAFTS.mail;
   } catch (e) {                          // Eingaben bleiben stehen
+    if (currentNav !== 'mail') { toast('E-Mail-Versand nicht gespeichert: ' + e.message); return; }
     btn.disabled = false; btn.textContent = 'Speichern'; msg.className = 'msg err'; msg.textContent = e.message;
   }
 }
 
 // ── Review-Queue (Etappe 4) ──
-const RQ = { data: null, skills: [], msg: null, busy: null };
+const RQ = { data: null, skills: [], msg: null, busy: new Set() };
 async function reviewLoad() {
   try {
     const [r, sk] = await Promise.all([autoApi('GET', 'review'), autoApi('GET', 'skills')]);
@@ -3659,7 +3962,7 @@ function renderReviewEditor() {
     (questions.length ? questions.map(q => `<div class="rq-q" data-id="${q.id}">
       <div class="af-title">${esc(q.term)}</div>
       <div class="jb-sub">${q.kind === 'similar' ? 'Ähnliches in deinem Lebenslauf: ' + esc(q.suggestion) + '. Reicht das?' : 'Steht nicht in deinem Lebenslauf. Hast du das?'}${q.jobTitle ? ' · aus „' + esc(q.jobTitle) + '“' : ''}</div>
-      <input class="finput rq-ev" maxlength="300" placeholder="Beleg (optional), z. B. Projekt, Kurs oder Job">
+      <input class="finput rq-ev" aria-label="Beleg" maxlength="300" placeholder="Beleg (optional), z. B. Projekt, Kurs oder Job">
       <div class="rq-btns"><button class="chip ok rq-has" onclick="rqAnswer(${q.id}, 'has')">Habe ich</button>${q.kind === 'similar' ? `<button class="chip rq-sim" onclick="rqAnswer(${q.id}, 'similar')">Ähnliches reicht</button>` : ''}<button class="chip miss rq-hasnot" onclick="rqAnswer(${q.id}, 'has_not')">Habe ich nicht</button><button class="chip muted rq-skip" onclick="rqAnswer(${q.id}, 'skip')">Überspringen</button></div>
     </div>`).join('') : '<p class="jb-sub" id="rq-noq">Keine offenen Fragen.</p>') + '</div>';
   h += `<div class="jb-card" id="rq-list"><div class="jb-title">Bewerbungsreife Stellen (${jobs.length})</div>` +
@@ -3680,13 +3983,13 @@ function renderReviewEditor() {
   h += `<div class="jb-card" id="rq-skills"><div class="jb-title">Skill-Datenbank (${RQ.skills.length})</div>` +
     RQ.skills.map(sk => `<div class="rq-skill" data-id="${sk.id}"><div class="af-main"><b>${esc(sk.name)}</b> · ${label[sk.status] || esc(sk.status)}${sk.evidence ? ` <span class="jb-sub">(${esc(sk.evidence)})</span>` : ''}</div>
       <button class="af-vote rq-del" aria-label="Löschen" title="Löschen" onclick="rqDeleteSkill(${sk.id})">✕</button></div>`).join('') +
-    `<div class="rq-add"><input class="finput" id="rq-skill-name" maxlength="120" placeholder="Skill, z. B. Linux">
-      <select class="fselect" id="rq-skill-status"><option value="has">hat</option><option value="has_not">hat nicht</option></select>
+    `<div class="rq-add"><input class="finput" id="rq-skill-name" aria-label="Neuer Skill" maxlength="120" placeholder="Skill, z. B. Linux">
+      <select class="fselect" id="rq-skill-status" aria-label="Status"><option value="has">hat</option><option value="has_not">hat nicht</option></select>
       <button class="add-btn" id="rq-skill-add" style="width:auto;margin:0;border-style:solid" onclick="rqAddSkill()">Hinzufügen</button></div></div>`;
   return h;
 }
 function rqApp(j) {
-  const a = j.application, busy = RQ.busy === j.id;
+  const a = j.application, busy = RQ.busy.has(j.id);
   const btn = (cls, label, fn, solid) => `<button class="${solid ? 'save-btn' : 'add-btn'} ${cls}" style="width:auto;flex:none;margin:0;${solid ? '' : 'border-style:solid'}" ${busy ? 'disabled' : ''} onclick="${fn}">${label}</button>`;
   if (!a) return `<div class="rq-actions">${btn('rq-tailor', busy ? 'Passe an …' : '<i class="ti ti-wand"></i> Lebenslauf anpassen', `rqTailor(${j.id})`, true)}</div>`;
   const ok = a.patches.map((p, i) => [p, i]).filter(([p]) => p.applied), bad = a.patches.filter(p => !p.applied);
@@ -3697,20 +4000,20 @@ function rqApp(j) {
   if (bad.length) h += `<details class="jb-sub rq-rejected"><summary>${bad.length} ${bad.length === 1 ? 'Vorschlag' : 'Vorschläge'} nicht übernommen</summary>${bad.map(p => `<div>„${esc(p.new || '')}“: ${esc(p.error || '')}</div>`).join('')}</details>`;
   h += `<div class="jb-h">Anschreiben</div>`;
   if (a.coverLetter) {
-    h += `<textarea class="ftextarea rq-letter-text" rows="8" maxlength="4000">${esc(a.coverLetter)}</textarea>`;
+    h += `<textarea class="ftextarea rq-letter-text" aria-label="Anschreiben" rows="8" maxlength="4000">${esc(a.coverLetter)}</textarea>`;
     if (a.letterWarnings.length) h += `<div class="msg err rq-warn">Nicht belegt: ${esc(a.letterWarnings.join(', '))}. Bitte prüfen oder entfernen.</div>`;
   }
   h += `<div class="rq-actions">${a.coverLetter ? btn('rq-letter-save', 'Anschreiben speichern', `rqSaveLetter(${j.id}, ${a.id})`) : ''}${btn('rq-letter', busy ? 'Schreibe …' : (a.coverLetter ? 'Neu schreiben' : 'Anschreiben erstellen'), `rqLetter(${j.id})`)}</div>`;
   const sugg = a.suggestedRecipients.filter(e => e.toLowerCase() !== (a.recipient || '').toLowerCase());
   h += `<div class="jb-h">Versand</div>
-    <input class="finput rq-to" type="email" maxlength="320" spellcheck="false" value="${esc(a.recipient)}" placeholder="Empfänger (E-Mail), leer = Bewerbung über ein Portal">
+    <input class="finput rq-to" aria-label="Empfänger" type="email" maxlength="320" spellcheck="false" value="${esc(a.recipient)}" placeholder="Empfänger (E-Mail), leer = Bewerbung über ein Portal">
     ${sugg.length ? `<div class="rq-chips">Aus der Anzeige: ${sugg.map(e => `<button class="chip muted rq-sugg" data-email="${esc(e)}" onclick="rqFillTo(${a.id}, this.dataset.email)">${esc(e)}</button>`).join('')}</div>` : ''}
-    <input class="finput rq-subject" maxlength="200" value="${esc(a.subject)}" placeholder="Betreff" style="margin-top:6px">
+    <input class="finput rq-subject" aria-label="Betreff" maxlength="200" value="${esc(a.subject)}" placeholder="Betreff" style="margin-top:6px">
     <div class="rq-actions">${btn('rq-mail-save', 'Empfänger und Betreff speichern', `rqSaveMail(${j.id}, ${a.id})`)}</div>
     ${a.error ? `<div class="msg err rq-senderr">${esc(a.error)}</div>` : ''}`;
   h += `<div class="rq-actions rq-final">${a.status === 'approved'
-    ? `<span class="chip ok rq-approved">Freigegeben</span>${btn('rq-unapprove', 'Freigabe zurückziehen', `rqUpdate(${j.id}, ${a.id}, { status: 'draft' })`)}`
-    : btn('rq-approve', 'Freigeben', `rqUpdate(${j.id}, ${a.id}, { status: 'approved' })`, true)}
+    ? `<span class="chip ok rq-approved">Freigegeben</span>${btn('rq-unapprove', 'Freigabe zurückziehen', `rqUnapprove(${j.id}, ${a.id})`)}`
+    : btn('rq-approve', 'Freigeben', `rqApprove(${j.id}, ${a.id})`, true)}
     ${btn('rq-pdf', '<i class="ti ti-download"></i> PDF', `rqPdf(${j.id})`)}${btn('rq-tailor', busy ? 'Passe an …' : 'Neu anpassen', `rqTailor(${j.id})`)}</div>`;
   const test = !!(RQ.data.testMail && RQ.data.testMail.enabled);
   if (a.status === 'approved') h += `<div class="rq-actions rq-sendbox">${a.recipient || test ? btn('rq-send', busy ? 'Sende …' : (test ? '<i class="ti ti-flask"></i> Ans Test-Postfach senden' : '<i class="ti ti-send"></i> Per E-Mail senden'), `rqSend(${j.id}, ${a.id})`, true) : ''}
@@ -3718,16 +4021,37 @@ function rqApp(j) {
     <span class="jb-sub">${test ? 'Test-Modus: geht nur ins Test-Postfach' + (a.recipient ? ' (Empfänger dort: ' + esc(a.recipient) + ')' : '') + ', mit PDF und Anschreiben. Die Bewerbung bleibt freigegeben.'
       : a.recipient ? 'Geht an ' + esc(a.recipient) + ', mit PDF und Anschreiben.' : 'Portal: PDF herunterladen, in der Anzeige bewerben, dann „Manuell beworben“.'}</span></div>`;
   return h + '</div>';
-  return h;
 }
 async function rqBusy(jobId, fn) {
-  RQ.busy = jobId; autoRerender('review');
+  if (RQ.busy.has(jobId)) return;
+  RQ.busy.add(jobId); autoRerender('review');
   try { await fn(); RQ.msg = null; } catch (e) { RQ.msg = { type: 'err', text: e.message }; }
-  RQ.busy = null; await reviewLoad();
+  RQ.busy.delete(jobId); await reviewLoad();
+  if (RQ.msg && RQ.msg.type === 'err') showMsg('rq-msg');
 }
-const rqTailor = id => rqBusy(id, () => autoApi('POST', `jobs/${id}/tailor`, {}));
-const rqLetter = id => rqBusy(id, () => autoApi('POST', `jobs/${id}/letter`, {}));
+const rqFind = id => arr(RQ.data && RQ.data.jobs).find(j => j.id === id) || {};
+function rqTailor(id) {
+  const a = rqFind(id).application;
+  if (a && (a.coverLetter || a.patches.some(p => p.applied)) && !confirm('Lebenslauf neu anpassen? Die bisherigen Änderungen werden ersetzt, die Freigabe wird zurückgezogen.')) return;
+  return rqBusy(id, () => autoApi('POST', `jobs/${id}/tailor`, {}));
+}
+function rqLetter(id) {
+  const a = rqFind(id).application;
+  if (a && a.coverLetter && !confirm('Anschreiben neu schreiben? Der aktuelle Text wird ersetzt.')) return;
+  return rqBusy(id, () => autoApi('POST', `jobs/${id}/letter`, {}));
+}
 const rqUpdate = (jobId, appId, body) => rqBusy(jobId, () => autoApi('PUT', 'applications/' + appId, body));
+// Was im Formular steht, zählt: Freigeben und Senden nehmen ungespeicherte Änderungen mit
+function rqTyped(jobId, appId) {
+  const a = rqFind(jobId).application || {}, box = document.querySelector(`.rq-app[data-app="${appId}"]`), out = {};
+  const letter = box.querySelector('.rq-letter-text'), to = box.querySelector('.rq-to').value.trim(), subject = box.querySelector('.rq-subject').value.trim();
+  if (letter && letter.value.trim() !== (a.coverLetter || '').trim()) out.coverLetter = letter.value;
+  if (to !== (a.recipient || '')) out.recipient = to;
+  if (subject !== (a.subject || '')) out.subject = subject;
+  return out;
+}
+const rqApprove = (jobId, appId) => rqUpdate(jobId, appId, { ...rqTyped(jobId, appId), status: 'approved' });
+const rqUnapprove = (jobId, appId) => rqUpdate(jobId, appId, { ...rqTyped(jobId, appId), status: 'draft' });
 function rqMailFields(appId) {
   const box = document.querySelector(`.rq-app[data-app="${appId}"]`);
   return { recipient: box.querySelector('.rq-to').value.trim(), subject: box.querySelector('.rq-subject').value.trim() };
@@ -3739,14 +4063,27 @@ async function rqSend(jobId, appId) {
   if (!test && !confirmSend(f.recipient)) return;
   TR.data = null;
   let sent = null;
-  await rqBusy(jobId, async () => { await autoApi('PUT', 'applications/' + appId, f); sent = (await autoApi('POST', `applications/${appId}/send`, {})).testMail; });
+  const body = { ...f, ...rqTyped(jobId, appId) };
+  if ('coverLetter' in body) body.status = 'approved';                  // geänderter Text bleibt freigegeben: Senden ist die Bestätigung
+  await rqBusy(jobId, async () => {
+    const a = await autoApi('PUT', 'applications/' + appId, body);
+    if (!['draft', 'approved'].includes(a.status)) return;              // Auto-Versand war schneller
+    sent = (await autoApi('POST', `applications/${appId}/send`, {})).testMail;
+  });
   if (sent) { RQ.msg = { type: 'ok', text: `Probe an ${sent.to} ist im Test-Postfach.`, link: sent.webUrl }; autoRerender('review'); }
 }
-function rqManual(jobId, appId) { TR.data = null; return rqBusy(jobId, () => autoApi('POST', `applications/${appId}/manual`, {})); }
+function rqManual(jobId, appId) {
+  const body = rqTyped(jobId, appId); TR.data = null;
+  if ('coverLetter' in body) delete body.coverLetter;                    // manuell beworben: Text wird nicht mehr verschickt
+  return rqBusy(jobId, async () => {
+    if (Object.keys(body).length) await autoApi('PUT', 'applications/' + appId, body);
+    await autoApi('POST', `applications/${appId}/manual`, {});
+  });
+}
 const confirmSend = to => confirm(`Bewerbung jetzt an ${to} senden?`);
 function rqSaveLetter(jobId, appId) {
   const t = document.querySelector(`.rq-app[data-app="${appId}"] .rq-letter-text`);
-  return rqUpdate(jobId, appId, { coverLetter: t ? t.value : '' });
+  return rqUpdate(jobId, appId, { ...rqTyped(jobId, appId), coverLetter: t ? t.value : '' });
 }
 async function rqPdf(jobId) {
   const j = RQ.data.jobs.find(x => x.id === jobId), appId = j.application.id, company = j.company || 'Stelle';
@@ -3767,12 +4104,27 @@ function rqAnswer(id, answer) {
   const ev = document.querySelector(`.rq-q[data-id="${id}"] .rq-ev`);
   return rqRun(() => autoApi('PUT', 'questions/' + id, { answer, evidence: ev ? ev.value.trim() : '' }));
 }
-function rqArchive(id) { AUTO.jobs = null; return rqRun(() => autoApi('PUT', `jobs/${id}/status`, { status: 'archived' })); }
-function rqDeleteSkill(id) { return rqRun(() => autoApi('DELETE', 'skills/' + id)); }
+function rqArchive(id) {
+  const title = rqFind(id).title || 'Stelle'; AUTO.jobs = null;
+  return rqRun(async () => {
+    const { previous } = await autoApi('PUT', `jobs/${id}/status`, { status: 'archived' });
+    toast(`„${title}“ verworfen.`, { label: 'Rückgängig', action: () => rqRun(() => autoApi('PUT', `jobs/${id}/status`, { status: previous })) });
+  });
+}
+function rqDeleteSkill(id) {
+  const s = RQ.skills.find(x => x.id === id);
+  return rqRun(async () => {
+    await autoApi('DELETE', 'skills/' + id);
+    if (s) toast(`„${s.name}“ gelöscht.`, { label: 'Rückgängig', action: () => rqRun(() => autoApi('PUT', 'skills', { name: s.name, status: s.status, evidence: s.evidence || '' })) });
+  });
+}
 function rqAddSkill() {
   const name = document.getElementById('rq-skill-name').value.trim(), status = document.getElementById('rq-skill-status').value;
   if (!name) return;
-  return rqRun(() => autoApi('PUT', 'skills', { name, status, evidence: '' }));
+  return rqRun(async () => {
+    await autoApi('PUT', 'skills', { name, status, evidence: '' });
+    const el = document.getElementById('rq-skill-name'); if (el) el.value = '';
+  });
 }
 
 // ── Tracker (Etappe 6) ──
@@ -3806,30 +4158,96 @@ async function trStage(id, status) {
   await trackerLoad();
 }
 
+// ══ SYNC mit dem Server: Änderungen gehen nie verloren. Lokal Ungespeichertes gewinnt, bei zwei Ständen entscheidet der Mensch ══
+const emptyState = c => isBlankCV(c) && !(c && c.job);
+function sig(t) { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); } return (a >>> 0).toString(36) + (b >>> 0).toString(36); }
+function adoptServer(d, rev, keepHistory = false) {
+  resetEditing();
+  if (keepHistory) histBreak(); else histReset();
+  CV = d; savedJson = JSON.stringify(CV); storeCV(savedJson);
+  SYNC = { dirty: false, rev, sent: [] }; syncStore();
+  renderEditor(); renderCV(); updateATS(); restoreChecks();
+}
 async function serverLoad() {
   try {
     const r = await fetch('api/cv', { cache: 'no-store' });
-    if (r.status !== 200 && r.status !== 404) return;
-    let d = null;
-    if (r.status === 200) d = await r.json();
+    if (r.status !== 200 && r.status !== 404) return setSync('Sync ✗', true);
+    const raw = r.status === 200 ? await r.json() : null, rev = r.headers.get('X-CV-Rev') || '';
+    const d = isObj(raw) ? normalizeCV(raw) : null;
+    liveFlush();
     syncOn = true; setSync('Sync ✓');
-    if (!isBlankCV(d) && JSON.stringify(d) !== JSON.stringify(CV)) { histReset(); CV = d; renderEditor(); renderCV(); updateATS(); restoreChecks(); }
-    else if (!isBlankCV(CV)) pushServer();   // Server leer, lokal vorhanden: hochladen statt überschreiben
-  } catch (e) {}
+    const json = JSON.stringify(CV), remote = JSON.stringify(d);
+    if (emptyState(d)) {                                 // Server leer, lokal vorhanden: hochladen statt überschreiben
+      SYNC.rev = rev; SYNC.dirty = !emptyState(CV); syncStore();
+      if (SYNC.dirty) pushServer(0);
+    } else if (remote === json) { SYNC.rev = rev; SYNC.dirty = false; syncStore(); }
+    else if (!SYNC.dirty || (emptyState(CV) && !SYNC.rev)) adoptServer(d, rev);
+    else if ((SYNC.rev && SYNC.rev === rev) || SYNC.sent.includes(sig(remote))) { SYNC.rev = rev; syncStore(); pushServer(0); }     // Server hat unseren alten Stand
+    else showConflict(d, rev);
+  } catch (e) { setSync('Sync ✗', true); }
 }
-function pushServer() {
-  if (!syncOn) return;
+function pushServer(delay = 500) {
+  if (!syncOn || syncConflict) return;
   clearTimeout(syncTimer);
-  syncTimer = setTimeout(async () => {
-    try {
-      const r = await fetch('api/cv', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(CV) });
-      setSync(r.ok ? 'Sync ✓' : 'Sync ✗');
-    } catch (e) { setSync('Sync ✗'); }
-  }, 500);
+  syncTimer = setTimeout(pushNow, delay);
+}
+function cvPut(json, keepalive = false) {
+  SYNC.sent = [...SYNC.sent, sig(json)].slice(-5); syncStore();
+  return fetch('api/cv', { method: 'PUT', keepalive, headers: { 'Content-Type': 'application/json', ...(SYNC.rev ? { 'X-CV-Rev': SYNC.rev } : {}) }, body: json });
+}
+async function pushNow() {                 // immer nur eine Übertragung, damit ein alter Stand keinen neuen überholt
+  if (pushing) return;
+  const json = JSON.stringify(CV);
+  let retry = 0;
+  pushing = true;
+  try {
+    const r = await cvPut(json);
+    let d = {}; try { d = await r.json(); } catch (e) {}
+    if (r.ok) {
+      SYNC.rev = nStr(d.rev); SYNC.dirty = json !== savedJson; syncStore();
+      if (pushFails) toast('Server wieder erreichbar, alles gespeichert.', { ms: 3000 });
+      pushFails = 0; setSync('Sync ✓');
+      if (SYNC.dirty) retry = 200;
+    } else if (r.status === 409) { await loadConflict(); }
+    else { pushFailed('Der Server hat den Lebenslauf nicht angenommen' + (d.error ? ': ' + d.error : ` (HTTP ${r.status}).`)); if (r.status >= 500) retry = 1; }
+  } catch (e) { pushFailed('Server nicht erreichbar. Änderungen sind nur in diesem Browser gespeichert.'); retry = 1; }
+  pushing = false;
+  if (retry) pushServer(retry > 1 ? retry : Math.min(60000, 2500 * 2 ** pushFails));
+}
+function pushFailed(text) { if (!pushFails++) toast(text); setSync('Sync ✗', true); }
+window.addEventListener('pagehide', () => {
+  liveFlush();
+  if (!syncOn || !SYNC.dirty || syncConflict || new Blob([savedJson]).size > 60000) return;     // zu groß: „dirty“ sorgt fürs Hochladen beim nächsten Öffnen
+  cvPut(savedJson, true).catch(() => {});
+});
+async function loadConflict() {
+  const r = await fetch('api/cv', { cache: 'no-store' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const d = normalizeCV(await r.json()), rev = r.headers.get('X-CV-Rev') || '', remote = JSON.stringify(d);
+  if (remote === savedJson) { SYNC.rev = rev; SYNC.dirty = false; syncStore(); setSync('Sync ✓'); }
+  else if (SYNC.sent.includes(sig(remote))) { SYNC.rev = rev; syncStore(); pushServer(0); }       // unser eigener, früher abgeschickter Stand
+  else showConflict(d, rev);
+}
+function showConflict(d, rev) {
+  syncConflict = { d, rev }; setSync('Zwei Stände', true);
+  let el = document.getElementById('sync-conflict');
+  if (!el) { el = document.createElement('div'); el.id = 'sync-conflict'; el.setAttribute('role', 'alertdialog'); el.setAttribute('aria-label', 'Zwei Stände'); document.body.appendChild(el); }
+  el.innerHTML = `<b>Dein Lebenslauf wurde auch woanders geändert.</b> Welche Version soll gelten?
+    <div class="rq-actions"><button class="save-btn" id="sync-mine" onclick="resolveConflict(true)">Diese hier behalten</button>
+    <button class="tb-btn" id="sync-theirs" onclick="resolveConflict(false)">Version vom Server laden</button></div>`;
+}
+function resolveConflict(mine) {
+  const c = syncConflict; syncConflict = null;
+  document.getElementById('sync-conflict').remove();
+  if (mine) { liveFlush(); SYNC.rev = c.rev; SYNC.dirty = true; syncStore(); pushServer(0); return; }
+  liveFlush(); adoptServer(c.d, c.rev, true); setSync('Sync ✓');
+  toast('Version vom Server geladen.', { label: 'Rückgängig', action: undo });
 }
 
 // ══ PDF (Server: echter Text, ATS-tauglich · ohne Server: Druckdialog) ══
 async function downloadPDF() {
+  liveFlush();
+  if (isBlankCV(CV)) { toast('Dein Lebenslauf ist noch leer. Fülle zuerst ein paar Felder aus.', { ms: 4000 }); return; }
   if (MODE === 'web') { toast('Im Druckdialog „Als PDF speichern“ wählen. Erscheinen trotzdem Datum oder Adresse: unter „Weitere Einstellungen“ die Kopf- und Fußzeilen abwählen.'); printCV(); return; }
   const btn = document.getElementById('pdf-btn'), label = btn.innerHTML;
   btn.textContent = 'Erstelle PDF …'; btn.disabled = true;
@@ -3842,13 +4260,15 @@ async function downloadPDF() {
     a.download = pdfTitle() + '.pdf';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 15000);
-  } catch (e) { printCV(); }
+  } catch (e) { toast('Das PDF vom Server hat nicht geklappt. Wähle im Druckdialog „Als PDF speichern“.'); printCV(); }
   finally { btn.innerHTML = label; btn.disabled = false; }
 }
 
 // ══ INIT ══
+CV = loadSaved() || CV;
+savedJson = JSON.stringify(CV);
 histLoad();
-SPELL.items = spellItems();
+if (ltOn()) SPELL.items = spellItems();
 renderEditor();
 renderCV();
 updateATS();
