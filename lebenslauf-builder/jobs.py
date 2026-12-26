@@ -1,5 +1,7 @@
 """Stellenanzeigen: SSRF-sicher abrufen, Text extrahieren, mit Claude analysieren.
 Ohne API-Key (oder bei KI-Fehlern) läuft eine einfache Analyse mit eingebauter Begriffsliste."""
+import gzip
+import html
 import http.client
 import ipaddress
 import json
@@ -8,10 +10,11 @@ import re
 import socket
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 BROWSER_LOCK = threading.Lock()      # Chromium (PDF + JS-Seiten) immer nur einmal gleichzeitig
 MAX_HTML = 2_000_000
@@ -34,6 +37,14 @@ def allow_private():
 
 
 # ───────── Abruf (SSRF-Schutz) ─────────
+_BLOCKED_NETS = [ipaddress.ip_network(n) for n in ("64:ff9b::/96", "64:ff9b:1::/48", "2002::/16", "fec0::/10", "::/96")]
+
+
+def _is_public(ip):
+    """Öffentliche Adresse? Auch keine Multicast- und keine IPv6-Adressen, die auf eine interne IPv4-Adresse zeigen können."""
+    return ip.is_global and not ip.is_multicast and not (ip.version == 6 and any(ip in n for n in _BLOCKED_NETS))
+
+
 def check_public(host, port):
     """Löst den Host auf und lehnt alles ab, was nicht öffentlich im Internet liegt."""
     try:
@@ -45,7 +56,7 @@ def check_public(host, port):
         ip = ipaddress.ip_address(info[4][0])
         if getattr(ip, "ipv4_mapped", None):
             ip = ip.ipv4_mapped
-        if not allow_private() and not ip.is_global:
+        if not allow_private() and not _is_public(ip):
             raise JobError("blocked", "Diese Adresse ist nicht erlaubt (nur öffentliche Webseiten).", 400)
         ips.append(str(ip))
     ips.sort(key=lambda s: ":" in s)
@@ -87,13 +98,22 @@ class _PinnedTLS(http.client.HTTPSConnection):
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
 
+def _path(u):
+    """Pfad und Abfrage für die Anfrage; Umlaute und Leerzeichen kodiert."""
+    return quote((u.path or "/") + (("?" + u.query) if u.query else ""), safe="/%:=&?~+!$,;'@()*[]|")
+
+
 def fetch_html(url, hops=5):
-    """Lädt eine Seite; jede Weiterleitung wird erneut geprüft, die Verbindung geht an die geprüfte IP."""
+    return fetch_page(url, hops)[0]
+
+
+def fetch_page(url, hops=5):
+    """Lädt eine Seite, gibt (HTML, endgültige Adresse) zurück. Jede Weiterleitung wird erneut geprüft, die Verbindung geht an die geprüfte IP."""
     for _ in range(hops + 1):
         u, port = parse_url(url)
         ip = check_public(u.hostname, port)
         conn = (_PinnedTLS if u.scheme == "https" else _Pinned)(u.hostname, port, ip, 12)
-        path = (u.path or "/") + (("?" + u.query) if u.query else "")
+        path = _path(u)
         try:
             conn.request("GET", path, headers={
                 "User-Agent": UA, "Accept": "text/html,application/xhtml+xml,text/plain;q=0.8",
@@ -118,34 +138,77 @@ def fetch_html(url, hops=5):
         m = re.search(r"charset=([\w-]+)", ctype) or re.search(rb"<meta[^>]+charset=[\"']?([\w-]+)", raw[:3000], re.I)
         cs = m.group(1) if m and isinstance(m.group(1), str) else (m.group(1).decode("ascii", "ignore") if m else "utf-8")
         try:
-            return raw.decode(cs, errors="replace")
+            return raw.decode(cs, errors="replace"), url
         except LookupError:
-            return raw.decode("utf-8", errors="replace")
+            return raw.decode("utf-8", errors="replace"), url
     raise JobError("fetch_failed", "Zu viele Weiterleitungen.", hint=HINT_PASTE)
 
 
+MAX_ASSET = 5_000_000
+_DROP_REQ = {"host", "content-length", "accept-encoding", "connection"}
+_DROP_RESP = {"content-encoding", "content-length", "transfer-encoding", "connection"}
+
+
+def _load_asset(url, method, headers, body, hops=5):
+    """Lädt eine Unteranfrage der gerenderten Seite selbst: Weiterleitungen und DNS-Antworten kann Chromium so nicht
+    an der Prüfung vorbei auf interne Adressen lenken. Gibt (Status, Header, Inhalt) zurück."""
+    for _ in range(hops + 1):
+        u, port = parse_url(url)
+        conn = (_PinnedTLS if u.scheme == "https" else _Pinned)(u.hostname, port, check_public(u.hostname, port), 8)
+        try:
+            conn.request(method, _path(u), body=body, headers={
+                **{k: v for k, v in headers.items() if k.lower() not in _DROP_REQ and not k.startswith(":")},
+                "Accept-Encoding": "identity", "Connection": "close"})
+            resp = conn.getresponse()
+            loc = resp.getheader("Location")
+            if resp.status in (301, 302, 303, 307, 308) and loc:
+                if method != "GET":
+                    raise JobError("fetch_failed", "Weiterleitung nicht erlaubt.")
+                target = urljoin(url, loc)
+                if urlsplit(target).netloc != u.netloc:      # Anmeldedaten nie an einen anderen Host weitergeben
+                    headers = {k: v for k, v in headers.items() if k.lower() not in ("cookie", "authorization")}
+                url = target
+                continue
+            raw = resp.read(MAX_ASSET + 1)
+            if len(raw) > MAX_ASSET:
+                raise JobError("fetch_failed", "Datei zu groß.")
+            if (resp.getheader("Content-Encoding") or "").lower() == "gzip":
+                raw = gzip.decompress(raw)
+            out = {}
+            for k, v in resp.getheaders():
+                if k.lower() not in _DROP_RESP:
+                    out[k.lower()] = f"{out[k.lower()]}\n{v}" if k.lower() in out else v
+            return resp.status, out, raw
+        finally:
+            conn.close()
+    raise JobError("fetch_failed", "Zu viele Weiterleitungen.")
+
+
 def render_html(url):
-    """Seiten, die ihren Inhalt erst per JavaScript laden: mit Chromium rendern (jede Anfrage wird geprüft)."""
+    """Seiten, die ihren Inhalt erst per JavaScript laden: mit Chromium rendern. Chromium selbst hat keinen Netzzugang,
+    jede Anfrage läuft geprüft über _load_asset."""
     u, port = parse_url(url)
     check_public(u.hostname, port)
     from playwright.sync_api import sync_playwright
 
     def guard(route):
         try:
-            rq = urlsplit(route.request.url)
-            if rq.scheme in ("http", "https"):
-                check_public(rq.hostname, rq.port or (443 if rq.scheme == "https" else 80))
-            elif rq.scheme not in ("data", "blob", "about"):
+            rq = route.request
+            if urlsplit(rq.url).scheme in ("data", "blob", "about"):
+                return route.continue_()
+            if rq.method not in ("GET", "POST") or rq.resource_type in ("image", "media", "font"):
                 return route.abort()
-            route.continue_()
+            status, headers, body = _load_asset(rq.url, rq.method, rq.headers, rq.post_data_buffer)
+            route.fulfill(status=status, headers=headers, body=body)
         except Exception:
             route.abort()
 
     with BROWSER_LOCK, sync_playwright() as p:
         browser = p.chromium.launch(args=["--no-sandbox", "--disable-dev-shm-usage"])
         try:
-            ctx = browser.new_context(locale="de-DE", user_agent=UA)
+            ctx = browser.new_context(locale="de-DE", user_agent=UA, service_workers="block")
             ctx.route("**/*", guard)
+            ctx.route_web_socket("**/*", lambda ws: ws.close())
             page = ctx.new_page()
             page.goto(url, wait_until="domcontentloaded", timeout=20000)
             try:
@@ -171,7 +234,7 @@ class _Extract(HTMLParser):
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         if tag == "title":
-            self.in_title = True
+            self.in_title = not self.skip        # <title> in Icons (SVG) ist nicht der Seitentitel
             return
         if tag == "meta":
             k = (a.get("property") or a.get("name") or "").lower()
@@ -190,6 +253,8 @@ class _Extract(HTMLParser):
             return
         if tag == "li":
             self.parts.append("\n• ")
+        elif tag in ("td", "th"):
+            self.parts.append(" ")
         elif tag in _BLOCK:
             self.parts.append("\n")
 
@@ -215,19 +280,27 @@ class _Extract(HTMLParser):
             self.parts.append(data)
 
 
+BULLET = r"^(?:[•·▪●◦‣■□➢✓✔]\s*|[*–—-]\s+)"
+
+
 def _clean_text(text):
-    lines = [re.sub(r"[ \t\u00a0]+", " ", l).strip() for l in str(text).replace("\r", "\n").split("\n")]
+    """Zeilen säubern, Aufzählungszeichen vereinheitlichen („- “, „▪“, … → „• “) (identisch im Browser: cleanText)."""
+    text = re.sub("[\u00ad\u200b\ufeff]", "", unicodedata.normalize("NFC", str(text)))
     out = []
-    for l in lines:
+    for l in text.replace("\r", "\n").split("\n"):
+        l = re.sub(BULLET, "• ", re.sub(r"[ \t\u00a0]+", " ", l).strip()).strip()
+        if l and out and out[-1] == "•":                 # <li><p>Text</p></li>: Zeichen und Text gehören zusammen
+            out.pop()
+            l = l if l.startswith("•") else "• " + l
         if l and (not out or out[-1] != l):
             out.append(l)
     return "\n".join(out)
 
 
-def html_to_text(html):
+def html_to_text(source):
     p = _Extract()
     try:
-        p.feed(html)
+        p.feed(source)
         p.close()
     except Exception:
         pass
@@ -269,15 +342,17 @@ def _find_job(node):
 def _jsonld_job(blobs):
     for b in blobs:
         try:
-            jp = _find_job(json.loads(b))
+            jp = _find_job(json.loads(b, strict=False))        # viele Seiten schreiben Zeilenumbrüche unmaskiert
         except ValueError:
             continue
         if not jp:
             continue
         desc = _flat(jp.get("description"))
+        if "&lt;" in desc:                                       # doppelt maskiertes HTML
+            desc = html.unescape(desc)
         if "<" in desc:
             desc = html_to_text(desc)[0]
-        title, org = _flat(jp.get("title")), _flat(jp.get("hiringOrganization"))
+        title, org = html.unescape(_flat(jp.get("title"))), html.unescape(_flat(jp.get("hiringOrganization")))
         loc = _flat(jp.get("jobLocation"))
         extra = [f"{lbl}: {_flat(jp.get(k))}" for lbl, k in (
             ("Beschäftigung", "employmentType"), ("Fähigkeiten", "skills"), ("Qualifikationen", "qualifications"),
@@ -288,8 +363,8 @@ def _jsonld_job(blobs):
     return None
 
 
-def extract_job(html):
-    page_text, p = html_to_text(html)
+def extract_job(source):
+    page_text, p = html_to_text(source)
     ld = _jsonld_job(p.ld)
     meta = {"title": (p.meta.get("og:title") or p.title or "").strip()[:140], "company": (p.meta.get("og:site_name") or "").strip()[:80]}
     if ld:
@@ -308,12 +383,13 @@ def get_job_text(url=None, text=None):
         return t[:MAX_TEXT], {"via": "text", "title": "", "company": ""}
     if not url or not str(url).strip():
         raise JobError("bad_url", "Bitte einen Link oder den Anzeigentext angeben.", 400)
-    body, meta = extract_job(fetch_html(url))
+    page, final_url = fetch_page(url)
+    body, meta = extract_job(page)
     via = "static"
     if len(body) < MIN_TEXT:                      # evtl. JavaScript-Seite
         rendered = ""
         try:
-            rendered = render_html(url)
+            rendered = render_html(final_url)
         except JobError:
             raise
         except Exception:
@@ -405,7 +481,7 @@ def _nk(t):
 
 # „Python-Kenntnisse“, „Kenntnisse in SQL“, „Python 3“ → Kern des Begriffs (identisch im Browser: stem)
 STEM = (r"^(erfahrung(en)? (mit|in|im)|kenntnisse (in|im|von)|knowledge of|experience (with|in)|sehr gute|gute|fundierte)\s+"
-        r"|[-\s]?(kenntnisse|kenntnis|erfahrung(en)?|skills?|knowledge|experience|grundlagen)$|\s+v?\d+(\.\d+)*$")
+        r"|[-\s]?(kenntnisse|kenntnis|erfahrung(en)?|skills?|knowledge|experience|grundlagen)$|\s+v?\d{1,2}(\.\d+)*$")
 
 
 def stem(t):
@@ -492,7 +568,7 @@ MATCH_SYSTEM = (
     "lass die Anforderung weg. Anforderungen mit Status „gefunden“: verdict='doubt' nur, wenn das Wort im Lebenslauf eindeutig "
     "etwas anderes meint als in der Anzeige. Gib nur Anforderungen mit context oder doubt zurück, jede höchstens einmal."
 )
-_EMAIL = r"[\w.+-]+@[\w-]+(\.[\w-]+)+"
+_EMAIL = r"[\wäöüÄÖÜß.+-]{1,64}@[\wäöüÄÖÜß-]{1,63}(\.[\wäöüÄÖÜß-]{1,63})+"
 _URL = r"(https?://|www\.)\S+"
 _PHONE = r"(?<![\w+])(\+\d{1,3}|0\d{2,4})[\s/()-]*\d{3,}([\s/-]?\d{2,})*"
 
@@ -530,7 +606,7 @@ def clean_match(raw):
 
 def match_cv(cfg, cv, reqs):
     import ai
-    cv = strip_contact(str(cv or ""))[:12000]
+    cv = strip_contact(str(cv or "")[:20000])[:12000]
     clean = clean_analysis({"requirements": reqs})["requirements"]
     found = {_s(r.get("term"), 60).lower(): bool(r.get("found")) for r in reqs if isinstance(r, dict)}
     for r in clean:
@@ -540,9 +616,12 @@ def match_cv(cfg, cv, reqs):
     return clean_match(ai.call_tool(cfg, MATCH_SYSTEM, match_prompt(cv, clean), MATCH_TOOL, max_tokens=2500))
 
 
+MAX_FIELD = 20_000      # Obergrenze vor dem Säubern: die Muster sollen nie über Megabytes laufen
+
+
 def _s(v, n):
     """Wie ai._line: nur Text/Zahlen, ohne HTML/Skripte, eine Zeile, max. n Zeichen (identisch im Browser: sLine)."""
-    v = str(v) if isinstance(v, (str, int, float)) and not isinstance(v, bool) else ""
+    v = str(v)[:MAX_FIELD] if isinstance(v, (str, int, float)) and not isinstance(v, bool) else ""
     s = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", v)
     s = re.sub(r"<[^>]*>", " ", s).replace("<", "").replace(">", "")
     return re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f\x7f]+", " ", s)).strip()[:n]
@@ -587,7 +666,7 @@ KNOWN = [
     _k("Ruby", "skill"), _k("Kotlin", "skill"), _k("Swift", "skill"), _k("Scala", "skill"), _k("SQL", "skill"),
     _k("Bash", "skill"), _k("PowerShell", "skill"), _k("Haskell", "skill"), _k("MATLAB", "skill"), _k("HTML", "skill"),
     _k("CSS", "skill"), _k("React", "tool"), _k("Angular", "tool"), _k("Vue", "tool", "Vue.js"), _k("Node.js", "tool", "nodejs"),
-    _k("Django", "tool"), _k("Flask", "tool"), _k("FastAPI", "tool"), _k("Spring", "tool", "Spring Boot"), _k(".NET", "tool", "dotnet"),
+    _k("Django", "tool"), _k("Flask", "tool"), _k("FastAPI", "tool"), _k("Spring", "tool", "Spring Boot"), _k(".NET", "tool", "dotnet", "ASP.NET", "VB.NET"),
     _k("Laravel", "tool"), _k("TensorFlow", "tool"), _k("PyTorch", "tool"), _k("scikit-learn", "tool", "sklearn"),
     _k("Pandas", "tool"), _k("NumPy", "tool"), _k("Git", "tool"), _k("GitHub", "tool"), _k("GitLab", "tool"),
     _k("Docker", "tool"), _k("Kubernetes", "tool", "k8s"), _k("Jenkins", "tool"), _k("CI/CD", "tool", "CI CD", "Continuous Integration", "Continuous Delivery", "Continuous Deployment",
@@ -600,13 +679,13 @@ KNOWN = [
     _k("Elasticsearch", "tool"), _k("Power BI", "tool"), _k("Tableau", "tool"), _k("Excel", "tool"), _k("SAP", "tool"),
     _k("Figma", "tool"), _k("REST", "skill", "REST-API", "RESTful"), _k("GraphQL", "skill"), _k("Microservices", "skill", "Microservice"),
     _k("Selenium", "tool"), _k("Cypress", "tool"), _k("TCP/IP", "skill"), _k("DNS", "skill"), _k("DHCP", "skill"), _k("VPN", "skill"),
-    _k("Firewall", "skill"), _k("Cisco", "tool"), _k("Netzwerke", "domain", "Netzwerk", "Networking"),
+    _k("Firewall", "skill", "Firewalls"), _k("Cisco", "tool"), _k("Netzwerke", "domain", "Netzwerk", "Networking"),
     _k("IT-Sicherheit", "domain", "IT Security", "Cybersecurity", "Informationssicherheit"),
     _k("Machine Learning", "domain", "ML", "maschinelles Lernen"), _k("Künstliche Intelligenz", "domain", "KI", "AI"),
-    _k("LLM", "domain", "Large Language Model"), _k("Datenanalyse", "domain", "Data Analysis"),
+    _k("LLM", "domain", "LLMs", "Large Language Model", "Large Language Models"), _k("Datenanalyse", "domain", "Data Analysis"),
     _k("Embedded", "domain"), _k("IoT", "domain"), _k("Cloud", "domain"), _k("Frontend", "domain", "Front-End"),
     _k("Backend", "domain", "Back-End"), _k("Fullstack", "domain", "Full-Stack"), _k("Android", "domain"), _k("iOS", "domain"),
-    _k("IT-Support", "domain", "IT Support", "Helpdesk", "Service Desk", "1st Level", "2nd Level"), _k("Systemadministration", "domain", "Sysadmin", "Administration"),
+    _k("IT-Support", "domain", "IT Support", "Helpdesk", "Service Desk", "1st Level", "2nd Level"), _k("Systemadministration", "domain", "Sysadmin"),
     _k("Softwareentwicklung", "domain", "Software Engineering", "Software Development"), _k("Datenbanken", "domain", "Datenbank", "Database"),
     _k("Automatisierung", "domain", "Automation"), _k("Scripting", "skill", "Skripting"), _k("Testing", "skill", "Tests", "Testautomatisierung", "Test Automation", "automatisierte Tests", "automated testing",
         "Unit-Tests", "Unit Testing", "Integrationstests", "End-to-End-Tests", "E2E-Tests", "Akzeptanztests", "User-Story-Tests"),
@@ -650,43 +729,60 @@ IMPLIES = {
     "Infrastructure as Code": ["Terraform", "Ansible", "Pulumi", "CloudFormation"],
 }
 LANGS = [("Deutsch", "German"), ("Englisch", "English"), ("Französisch", "French"), ("Spanisch", "Spanish"), ("Türkisch", "Turkish")]
-_MUST_H = re.compile(r"(anforderung|dein profil|ihr profil|qualifikation|das bringst|das bringen sie|voraussetzung|requirements?|qualifications?|you bring|must[- ]have|your profile|about you)", re.I)
+_MUST_H = re.compile(r"(anforderung|dein profil|ihr profil|qualifikation|das bringst|das bringen sie|(du|sie) mitbring|mitbringen soll|das zeichnet|was wir (uns )?(von dir |von ihnen )?(wünschen|erwarten)|dein skillset|voraussetzung|requirements?|qualifications?|you bring|must[- ]have|your profile|about you|who you are|what we.?re looking for)", re.I)
 _NICE_H = re.compile(r"(wünschenswert|von vorteil|nice[- ]to[- ]have|bonus|preferred|idealerweise)", re.I)
-_OTHER_H = re.compile(r"(wir bieten|benefits|das bieten wir|über uns|about us|what we offer|bewerbung|kontakt|aufgaben|responsibilit|what you.?ll do|deine rolle|your role)", re.I)
+_OTHER_H = re.compile(r"(wir bieten|benefits|das bieten wir|über uns|about us|what we offer|unser angebot|unsere leistungen|deine vorteile|ihre vorteile|das erwartet (dich|sie)|was (dich|sie) erwartet|what.?s in it for you|bewerbung|kontakt|aufgaben|responsibilit|what you.?ll do|deine rolle|your role)", re.I)
 _MUST_W = re.compile(r"(erforderlich|zwingend|vorausgesetzt|\bmuss\b|required|\bmust\b|fundierte|sehr gute|verhandlungssicher|fließend|fluent)", re.I)
 
 
 _RELAX = {"language", "degree", "domain", "soft"}      # deutsche Komposita: "Englischkenntnisse", "Informatikstudium"
+# Sprache gemeint, nicht Land oder Herkunft: „Deutschland“, „Deutsche Bank“, „englische Kunden“, „German market“ zählen nicht
+LANG_TAIL = (r"(?!land|y\b|e[nrsm]?\b(?![^.;\n]{0,30}sprach)"
+             r"|\s+(?:market|compan|customer|client|office|law|subsidiar|economy|mittelstand))")
+CASED = ["REST", "React", "Excel", "Swift", "Spring", "Flask"]      # als normales Wort klein: „the rest“, „excel at“, „react to“
+FORM_TAIL = r"(?:(?=-?kenntniss)|(?![\w+#]))"
+_LANG_FORMS = {x.lower() for pair in LANGS for x in pair}
 
 
 def _form_re(f, relax=False):
-    tail = "" if relax and len(f) >= 6 else r"(?![\w+#])"
+    if f.lower() in _LANG_FORMS:
+        tail = LANG_TAIL
+    else:
+        tail = "" if relax and len(f) >= 6 else FORM_TAIL
+    if f in CASED:
+        return re.compile(rf"(?<![\w+#.])(?:{f}|{f.upper()}){tail}")
     return re.compile(r"(?<![\w+#.])" + re.escape(f) + tail, re.I)
+
+
+def _heading(line):
+    """Abschnitt, den eine kurze Zeile ohne Aufzählungszeichen einleitet, sonst None. „Docker von Vorteil“ ist keine Überschrift."""
+    if len(line) >= 90 or line.startswith("•"):
+        return None
+    nice = _NICE_H.search(line)
+    if nice and (line.rstrip().endswith(":") or (nice.start() == 0 and len(line.split()) <= 4)):
+        return "nice"
+    if _MUST_H.search(line) and not nice:
+        return "must"
+    return "other" if _OTHER_H.search(line) and not nice else None
 
 
 def analyze_simple(text, meta):
     forms = [(t, c, [t] + v) for t, c, v in KNOWN] + [(l, "language", [l, e]) for l, e in LANGS]
     pats = {t: [_form_re(f, c in _RELAX) for f in fs] for t, c, fs in forms}
     state, found, order = "other", {}, []
-    title_l = (meta.get("title") or "").lower()
+    title = meta.get("title") or ""
     for line in text.split("\n"):
-        short = len(line) < 90 and not line.startswith("•")
-        if short and _MUST_H.search(line):
-            state = "must"
-        elif short and _NICE_H.search(line):
-            state = "nice"
-        elif short and _OTHER_H.search(line):
-            state = "other"
-        must_line = state == "must" or bool(_MUST_W.search(line))
+        state = _heading(line) or state
         for term, cat, fs in forms:
-            if any(p.search(line) for p in pats[term]):
+            hits = [m.start() for m in (p.search(line) for p in pats[term]) if m and not _negated(line, m.start())]
+            if hits:
                 if term not in found:
                     found[term] = {"term": term, "variants": [f for f in fs[1:]], "category": cat, "importance": "nice"}
                     order.append(term)
-                if must_line and state != "nice":
+                if any(_hit_must(line, state, h) for h in hits):
                     found[term]["importance"] = "must"
     for term in order:
-        if title_l and any(p.search(title_l) for p in pats[term]):
+        if title and any(p.search(title) for p in pats[term]):
             found[term]["importance"] = "must"
     reqs = sorted((found[t] for t in order), key=lambda r: (r["importance"] != "must", CATEGORIES_ORDER.get(r["category"], 9)))
     first = next((l for l in text.split("\n") if 5 < len(l) < 120), "")
@@ -694,7 +790,12 @@ def analyze_simple(text, meta):
 
 
 # ───────── Verankerung: die KI schlägt vor, Regeln entscheiden (stabiler Score) ─────────
-_NICE_POST = re.compile(r"(is a plus|are a plus|a plus\b|ein plus|von vorteil|wünschenswert|nice[- ]to[- ]have|bonus|optional|an advantage)", re.I)
+_NICE_POST = re.compile(r"(is a plus|are a plus|a plus\b|ein plus|von vorteil|wünschenswert|nice[- ]to[- ]have|bonus|optional|an advantage|\bpreferred\b)", re.I)
+# „kein Muss“ → wünschenswert; „nicht erforderlich“ → gar keine Anforderung
+_NOT_MUST = re.compile(r"(kein muss|keine (voraussetzung|bedingung)|nicht (unbedingt|zwingend)|not mandatory|not a must)", re.I)
+_NEG = re.compile(r"(\bkeine?n?\s+(?:[^\s.;]+\s+){0,2}?[^\s.;]*(?:kenntnis|erfahrung)[^.;]{0,60}?(?:nötig|notwendig|erforderlich|vorausgesetzt)"
+                  r"|nicht\s+(?:erforderlich|notwendig|nötig|vorausgesetzt|benötigt)|\bno\s[^.;]{0,50}\s(?:required|needed|necessary)\b"
+                  r"|\bnot\s+(?:required|needed|necessary)\b)", re.I)
 _NICE_PRE = re.compile(r"(preferabl|ideally|idealerweise|optimalerweise|bevorzugt)", re.I)
 
 
@@ -706,13 +807,9 @@ def _scan(text):
     state, soft, out = "other", False, []
     for line in text.split("\n"):
         short = len(line) < 90 and not line.startswith("•")
-        if short and _MUST_H.search(line):
-            state = "must"
-        elif short and _NICE_H.search(line):
-            state = "nice"
-        elif short and _OTHER_H.search(line):
-            state = "other"
-        head = len(line.strip()) < 40 and not line.startswith("•") and (line.rstrip().endswith(":") or bool(_MUST_H.search(line) or _NICE_H.search(line) or _OTHER_H.search(line)))
+        title = _heading(line)
+        state = title or state
+        head = len(line.strip()) < 40 and not line.startswith("•") and (line.rstrip().endswith(":") or title is not None)
         if head or (short and SOFT_H.search(line)):
             soft = bool(SOFT_H.search(line))
         out.append((line, state, state == "must" or bool(_MUST_W.search(line)), soft))
@@ -722,7 +819,7 @@ def _scan(text):
 # Sprachniveaus (GER/CEFR), Reihenfolge = Vorrang. Identisch im Browser: SH.levelWords
 LEVEL_WORDS = [
     (r"\b([abc][12])\b", ""),
-    (r"muttersprach|native|mother tongue", "C2"),
+    (r"muttersprach|(?<!cloud-)(?<!cloud )native|mother tongue", "C2"),
     (r"verhandlungssicher|fließend|fliessend|fluent|sehr gut|excellent|very good|proficient|business", "C1"),
     (r"\bgut|\bgood", "B2"),
     (r"grundkenntnis|basic|elementary|beginner", "A2"),
@@ -739,18 +836,33 @@ LEVEL_SEP = r"\s(?:und|and|sowie|oder|or)\s|\s?[/&|]\s?"
 
 
 def lang_clause(line, h):
-    """Satzteil für das Sprachniveau: „Deutsch C1 und Englisch B2“ nennt zwei Niveaus. Gilt nur, wenn der engere Teil
-    selbst eins nennt („sehr gute Deutsch- und Englischkenntnisse“ gilt für beide). Identisch im Browser: langClause."""
+    """Satzteil, der das Niveau der Sprache an Stelle h nennt („Deutsch C1 und Englisch B2“). Ohne eigenes Niveau gilt ein
+    folgendes („Deutsch und Englisch fließend“) oder ein vorangestelltes Wort („sehr gute Deutsch- und Englischkenntnisse“),
+    aber kein GER-Code der Sprache davor. Identisch im Browser: langClause."""
     clause = _clause(line, h)
-    pos, start, end = h - (max(line.rfind(",", 0, h), line.rfind(";", 0, h)) + 1), 0, len(clause)
-    for m in re.finditer(LEVEL_SEP, clause, re.I):
-        if m.end() <= pos:
-            start = m.end()
-        elif m.start() >= pos:
-            end = m.start()
-            break
-    part = clause[start:end]
-    return part if level_of(part) else clause
+    pos = h - (max(line.rfind(",", 0, h), line.rfind(";", 0, h)) + 1)
+    seps = list(re.finditer(LEVEL_SEP, clause, re.I))
+    start = max([m.end() for m in seps if m.end() <= pos] or [0])
+    end = min([m.start() for m in seps if m.start() >= pos] or [len(clause)])
+    for part in (clause[start:end], clause[end:]):
+        if level_of(part):
+            return part
+    return re.sub(r"\b[abc][12]\b", " ", clause[:start], flags=re.I)
+
+
+_SEG = re.compile(r";|(?<=[a-zäöüß)]{3})[.!]\s+(?=[A-ZÄÖÜ])")
+
+
+def _segment(line, h):
+    """Satz oder Teil zwischen Semikolons um die Fundstelle: (Text, Position der Fundstelle darin)."""
+    start = max([m.end() for m in _SEG.finditer(line) if m.end() <= h] or [0])
+    end = min([m.start() for m in _SEG.finditer(line) if m.start() >= h] or [len(line)])
+    return line[start:end], h - start
+
+
+def _negated(line, h):
+    """„Keine SAP-Kenntnisse nötig“, „SAP is not required“ (identisch im Browser: negated)."""
+    return bool(_NEG.search(_clause(*_segment(line, h))))
 
 
 def level_of(text):
@@ -773,7 +885,7 @@ def canon_language(r):
 
 
 # Studienrichtungen: Alternativen in einer Zeile („Informatik, Data Science oder vergleichbar“) → eine Gruppe, eins reicht
-STUDY_LINE = re.compile(r"(studium|studiengang|studies|studying|degree|abschluss|enrolled|immatrikul|eingeschrieben|course of study)", re.I)
+STUDY_LINE = re.compile(r"(studium|studiengang|studies|studying|degree|abschluss|enrolled|immatrikul|eingeschrieben|course of study|bachelor|master(studi|abschluss| of | in |-?titel)|\bb\.?\s?sc\b|\bm\.?\s?sc\b)", re.I)
 DEGREE_LEVEL = r"^(bachelor|master|diplom|phd|promotion|doktor|abitur|ausbildung|mba|b\.?\s?sc|m\.?\s?sc|b\.?\s?a|m\.?\s?a)\.?"
 
 
@@ -787,12 +899,14 @@ def split_level(r):
 
 def _hit_must(line, state, h):
     """Muss an dieser Fundstelle? „preferably X“ wirkt ab dem Signalwort, „… is a plus“ nicht auf Satzteile mit Muss-Wort."""
-    if state == "nice":
+    seg, pos = _segment(line, h)
+    clause = _clause(seg, pos)
+    pre = _NICE_PRE.search(seg)
+    if state == "nice" or _NOT_MUST.search(clause) or (pre and pre.start() < pos):
         return False
-    pre = _NICE_PRE.search(line)
-    if pre and pre.start() < h:
-        return False
-    return not _NICE_POST.search(line) or bool(_MUST_W.search(_clause(line, h)))
+    if _NICE_POST.search(seg):
+        return bool(_MUST_W.search(clause))
+    return state == "must" or bool(_MUST_W.search(seg))
 
 
 MAX_VAR = 16
@@ -822,8 +936,8 @@ def anchor_requirements(reqs, text, meta):
     """Nur Begriffe mit Beleg im Anzeigentext, bekannte Begriffe immer dabei, Must/Nice und Reihenfolge nach festen Regeln
     (identisch im Browser: anchorReqs). Gibt (Liste, {dropped, added}) zurück."""
     lines = _scan(text)
-    title_l = (meta.get("title") or next((l for l in text.split("\n") if 5 < len(l) < 120), "")).lower()
-    simple = analyze_simple(text, {"title": title_l})["requirements"]
+    title = meta.get("title") or next((l for l in text.split("\n") if 5 < len(l) < 120), "")
+    simple = analyze_simple(text, {"title": title})["requirements"]
     canon = []
     for r in map(lambda x: to_catalog(canon_language(split_level(x))), reqs):   # Doppelte zusammenfassen, Schreibweisen behalten
         q = next((q for q in canon if _keys(r) & _keys(q)), None)
@@ -841,24 +955,24 @@ def anchor_requirements(reqs, text, meta):
         field = r["category"] in ("degree", "domain") and not re.match(DEGREE_LEVEL + r"$", r["term"], re.I)
         pats = [_form_re(f, r["category"] in _RELAX) for f in [r["term"]] + list(r.get("variants") or []) if f.strip()]
         imp, first = None, None
-        for i, (line, state, must_line, soft) in enumerate(lines):
-            hits = [m.start() for m in (p.search(line) for p in pats) if m]
+        for i, (line, state, _, soft) in enumerate(lines):
+            hits = [m.start() for m in (p.search(line) for p in pats) if m and not _negated(line, m.start())]
             if not hits:
                 continue
             first = i if first is None else first
             only_soft = only_soft and soft
-            if field and study is None and line.lower() != title_l and STUDY_LINE.search(line):
+            if field and study is None and line.lower() != title.lower() and STUDY_LINE.search(line):
                 study = i
             if r["category"] == "language" and not lvl:
-                lvl = next((level_of(_clause(line, h)) for h in hits if level_of(_clause(line, h))), "")
-            if must_line and any(_hit_must(line, state, h) for h in hits):
+                lvl = next((lv for lv in (level_of(lang_clause(line, h)) for h in hits) if lv), "")
+            if any(_hit_must(line, state, h) for h in hits):
                 imp = "must"
             elif imp is None:
                 imp = "nice"
         if first is None:
             dropped += 1
             continue
-        if title_l and any(p.search(title_l) for p in pats):
+        if title and any(p.search(title) for p in pats):
             imp = "must"
         item = {k: v for k, v in r.items() if k not in ("level", "group")}
         item["importance"] = imp

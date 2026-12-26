@@ -982,7 +982,7 @@ def t33(b):
         r = mock.last["body"]; doc = r["messages"][0]["content"][0]
         import base64 as _b
         assert doc["type"] == "document" and doc["source"]["media_type"] == "application/pdf" and _b.b64decode(doc["source"]["data"])[:4] == b"%PDF"
-        assert r["tool_choice"] == {"type": "auto"} and r["tools"][0]["name"] == "cv_import" and r["max_tokens"] == 8000 + 2048 and mock.last["headers"]["x-api-key"] == UKEY
+        assert r["tool_choice"] == {"type": "auto"} and r["tools"][0]["name"] == "cv_import" and r["max_tokens"] == 16000 + 2048 and mock.last["headers"]["x-api-key"] == UKEY
         pg.click("#imp-apply"); assert pg.inner_text("#imp-apply") == "Sicher? Ersetzt Inhalt" and "Mustermann" in txt(pg)
         pg.click("#imp-apply"); pg.wait_for_function("document.querySelector('.cvh-name').textContent === 'Max Import'")
         assert pg.locator(".cvh-photo").count() == 1, "Foto muss erhalten bleiben"
@@ -1166,7 +1166,7 @@ def t37(b):
             pg.set_input_files("#file-input", str(pdf)); pg.wait_for_selector("#imp-preview", timeout=60000)
         doc = mock.last["body"]["messages"][0]["content"][0]
         import base64 as _b
-        assert doc["type"] == "document" and _b.b64decode(doc["source"]["data"])[:4] == b"%PDF" and mock.last["body"]["max_tokens"] == 8000 + 2048
+        assert doc["type"] == "document" and _b.b64decode(doc["source"]["data"])[:4] == b"%PDF" and mock.last["body"]["max_tokens"] == 16000 + 2048
         assert "Seite" not in pg.inner_text("#imp-preview")
         pg.click("#imp-apply"); pg.click("#imp-apply"); pg.wait_for_function("document.querySelector('.cvh-name').textContent === 'Max Import'")
         assert pg.locator(".cvh-photo").count() == 1
