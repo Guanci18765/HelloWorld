@@ -721,6 +721,17 @@ body .mobile-bar button.on i { background: var(--accent-bg); }
   transition: left 0.2s; box-shadow: 0 1px 3px rgba(0,0,0,0.2);
 }
 .tog.on .tog-knob { left: 19px; }
+
+.so-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 8px; }
+.so-card.dragging { border-color: var(--accent); box-shadow: 0 8px 22px rgba(20,22,28,.18); position: relative; z-index: 2; }
+.so-card .toggle-row { gap: 6px; }
+.so-name { flex: 1; min-width: 0; }
+.so-grip { width: 28px; height: 36px; flex-shrink: 0; margin-left: -6px; display: flex; align-items: center; justify-content: center; color: var(--text3); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.so-card.dragging .so-grip { cursor: grabbing; color: var(--accent); }
+.so-grip svg { width: 12px; height: 18px; fill: currentColor; }
+.so-move { font-size: 16px; }
+.so-move:disabled { opacity: .3; cursor: default; }
+@media (max-width: 900px) { .so-grip { width: 36px; height: 44px; } .so-move { width: 40px; height: 40px; } }
 </style>
 </head>
 <body>
@@ -1057,7 +1068,7 @@ const NAV_META = {
   references:     { title:'Referenzen',           sub:'Ansprechpartner für Rückfragen' },
   hobbies:        { title:'Interessen & Hobbys',  sub:'Persönliches Profil abrunden' },
   design:         { title:'Design & Layout',      sub:'Seitengröße, Abstände, Farbe und Schrift' },
-  sections:       { title:'Abschnitte verwalten', sub:'Ein-/ausblenden & Größe anpassen' },
+  sections:       { title:'Abschnitte verwalten', sub:'Reihenfolge, Sichtbarkeit & Größe' },
   job:            { title:'Stellenanzeige',       sub:'Link analysieren, ATS-Passung zur Stelle prüfen' },
   ai:             { title:'KI & Import',          sub:'Eigener API-Key und Import alter Lebensläufe (PDF)' },
   feed:           { title:'Job-Feed',             sub:'Gefundene Stellen nach Relevanz, mit 👍/👎 lernt die Suche' },
@@ -1460,38 +1471,92 @@ function setTpl(t) { CV.design.template = t; renderEditor(); renderCV(); }
 function setHeader(h) { CV.design.headerStyle = h; renderEditor(); renderCV(); }
 
 // ── Sections manager ──
+const SECTION_LABELS = {
+  summary: 'Zusammenfassung', experience: 'Berufserfahrung', education: 'Ausbildung', skills: 'Fähigkeiten', languages: 'Sprachen',
+  projects: 'Projekte', certifications: 'Zertifikate', references: 'Referenzen', hobbies: 'Interessen',
+};
+const SECTION_KEYS = Object.keys(SECTION_LABELS);   // Standard-Reihenfolge
+function sectionOrder() {                           // gespeicherte Reihenfolge; Unbekanntes raus, Fehlendes hinten dran
+  const own = arr(CV.design.sectionOrder).filter(k => SECTION_KEYS.includes(k));
+  return [...new Set([...own, ...SECTION_KEYS])];
+}
+function setSectionOrder(order) {
+  if (order.join() !== sectionOrder().join()) { CV.design.sectionOrder = order; renderCV(); }
+  renderEditor();
+}
+function resetSectionOrder() { setSectionOrder([...SECTION_KEYS]); }
+function moveSection(key, dir) {
+  const order = sectionOrder(), i = order.indexOf(key), j = i + dir;
+  if (j < 0 || j >= order.length) return;
+  [order[i], order[j]] = [order[j], order[i]];
+  setSectionOrder(order);
+  const card = document.querySelector(`.so-card[data-key="${key}"]`);
+  const btn = card.querySelector(`.so-move[data-dir="${dir}"]:not(:disabled)`) || card.querySelector('.so-move:not(:disabled)');
+  btn.focus({ preventScroll: true });
+  card.scrollIntoView({ block: 'nearest' });
+}
+function dragSection(e) {                           // Maus und Touch; verschoben werden die Nachbarn, damit der Griff im DOM bleibt
+  if (e.button) return;
+  e.preventDefault();
+  const grip = e.currentTarget, card = grip.closest('.so-card'), list = card.parentElement, scroller = document.getElementById('ed-body');
+  const EDGE = 48, mid = el => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
+  let y = e.clientY, frame = 0;
+  const place = () => {
+    for (let n; (n = card.nextElementSibling) && y > mid(n);) list.insertBefore(n, card);
+    for (let n; (n = card.previousElementSibling) && y < mid(n);) card.after(n);
+  };
+  const tick = () => {                              // am Rand der Liste automatisch weiterscrollen
+    const r = scroller.getBoundingClientRect();
+    const by = y < r.top + EDGE ? -8 : y > r.bottom - EDGE ? 8 : 0;
+    if (by) { scroller.scrollTop += by; place(); }
+    frame = requestAnimationFrame(tick);
+  };
+  const move = ev => { if (ev.pointerId === e.pointerId) { y = ev.clientY; place(); } };
+  const end = ev => {
+    if (ev.pointerId !== e.pointerId) return;
+    cancelAnimationFrame(frame);
+    grip.removeEventListener('pointermove', move);
+    ['pointerup', 'pointercancel'].forEach(t => grip.removeEventListener(t, end));
+    if (!list.isConnected) return;
+    if (ev.type === 'pointerup') setSectionOrder([...list.children].map(c => c.dataset.key));
+    else renderEditor();
+  };
+  grip.setPointerCapture(e.pointerId);
+  grip.addEventListener('pointermove', move);
+  ['pointerup', 'pointercancel'].forEach(t => grip.addEventListener(t, end));
+  card.classList.add('dragging');
+  frame = requestAnimationFrame(tick);
+}
+function sectionHasContent(key) { return Array.isArray(CV[key]) ? CV[key].length > 0 : !!CV[key].text; }
+
 function renderSectionsEditor() {
-  const secs = [
-    { key:'summary',        label:'Zusammenfassung',   sub:'Kurzes Profil oben' },
-    { key:'experience',     label:'Berufserfahrung',   sub:'Hauptblock' },
-    { key:'education',      label:'Ausbildung',        sub:'Bildungsweg' },
-    { key:'skills',         label:'Fähigkeiten',       sub:'Linke Spalte' },
-    { key:'languages',      label:'Sprachen',          sub:'Linke Spalte' },
-    { key:'projects',       label:'Projekte',          sub:'Rechte Spalte' },
-    { key:'certifications', label:'Zertifikate',       sub:'Linke oder rechte Spalte' },
-    { key:'references',     label:'Referenzen',        sub:'Auf Anfrage verfügbar' },
-    { key:'hobbies',        label:'Interessen',        sub:'Linke Spalte unten' },
-  ];
+  const order = sectionOrder();
+  const grip = '<svg viewBox="0 0 12 18" aria-hidden="true"><circle cx="3" cy="3" r="1.6"/><circle cx="9" cy="3" r="1.6"/><circle cx="3" cy="9" r="1.6"/><circle cx="9" cy="9" r="1.6"/><circle cx="3" cy="15" r="1.6"/><circle cx="9" cy="15" r="1.6"/></svg>';
+  let h = `<div class="info-box accent"><i class="ti ti-info-circle"></i><span>Ziehe Abschnitte am Griff oder nutze die Pfeile, um die Reihenfolge im Lebenslauf zu ändern. Die Regler ändern die Größe einzelner Abschnitte. Für alle gleichzeitig: <a href="#" onclick="nav('design');return false">Design &amp; Layout → Seite &amp; Größe</a>.</span></div><div id="so-list">`;
 
-  let h = `<div class="info-box accent"><i class="ti ti-info-circle"></i><span>Aktiviere oder deaktiviere Abschnitte. Die Regler ändern einzelne Abschnitte. Für alle gleichzeitig: <a href="#" onclick="nav('design');return false">Design &amp; Layout → Seite &amp; Größe</a>.</span></div>`;
-
-  secs.forEach(s => {
-    const on = CV.sections[s.key];
-    const sz = CV.design.sectionSizes[s.key] || 100;
-    h += `<div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:8px">
+  order.forEach((key, i) => {
+    const label = SECTION_LABELS[key], on = CV.sections[key];
+    const sz = CV.design.sectionSizes[key] || 100;
+    const sub = !on ? 'Ausgeblendet' : sectionHasContent(key) ? '' : 'Noch leer, erscheint nicht';
+    const arrow = (dir, sign, word) => `<button class="icon-btn so-move" data-dir="${dir}" onclick="moveSection('${key}',${dir})" title="${word}" aria-label="${label} ${word}" ${order[i + dir] ? '' : 'disabled'}>${sign}</button>`;
+    h += `<div class="so-card" data-key="${key}">
       <div class="toggle-row">
-        <div><div class="toggle-label">${s.label}</div><div class="toggle-sub">${s.sub}</div></div>
-        <div class="tog${on?' on':''}" onclick="toggleSection('${s.key}')" title="${on?'Deaktivieren':'Aktivieren'}">
+        <div class="so-grip" onpointerdown="dragSection(event)" title="Ziehen zum Verschieben">${grip}</div>
+        <div class="so-name"><div class="toggle-label">${label}</div>${sub ? `<div class="toggle-sub">${sub}</div>` : ''}</div>
+        ${arrow(-1, '↑', 'nach oben')}${arrow(1, '↓', 'nach unten')}
+        <div class="tog${on?' on':''}" onclick="toggleSection('${key}')" title="${on?'Deaktivieren':'Aktivieren'}">
           <div class="tog-knob"></div>
         </div>
       </div>
       ${on ? `<div class="size-row" style="margin-top:8px">
         <label>Schriftgröße</label>
-        <input type="range" min="50" max="150" value="${sz}" oninput="setSectionSize('${s.key}',this.value);document.getElementById('sz-${s.key}').textContent=this.value+'%'">
-        <span class="sval" id="sz-${s.key}">${sz}%</span>
+        <input type="range" min="50" max="150" value="${sz}" oninput="setSectionSize('${key}',this.value);document.getElementById('sz-${key}').textContent=this.value+'%'">
+        <span class="sval" id="sz-${key}">${sz}%</span>
       </div>` : ''}
     </div>`;
   });
+  h += '</div>';
+  if (order.join() !== SECTION_KEYS.join()) h += '<button class="add-btn" id="so-reset" style="border-style:solid" onclick="resetSectionOrder()">Standard-Reihenfolge</button>';
   return h;
 }
 
@@ -1576,25 +1641,25 @@ function renderCV() {
   </div>`;
   const grid = items => `<div class="cvg">${items.map(([n, l]) => `<div class="cvg-i"><span>${esc(n)}</span><span class="cvg-l">${esc(l)}</span></div>`).join('')}</div>`;
 
-  const parts = [];
+  const parts = {};
   if (sec.summary && CV.summary.text)
-    parts.push(S('summary', 'Profil', `<div class="cve-desc" style="font-size:${CV.summary.fontSize / 11}em;line-height:1.6">${esc(CV.summary.text)}</div>`));
+    parts.summary = S('summary', 'Profil', `<div class="cve-desc" style="font-size:${CV.summary.fontSize / 11}em;line-height:1.6">${esc(CV.summary.text)}</div>`);
   if (sec.experience && CV.experience.length)
-    parts.push(S('experience', 'Berufserfahrung', CV.experience.map(e => entry(e.jobtitle, dateRange(e.start, e.end), joinDot(e.company, e.location), e.desc)).join('')));
+    parts.experience = S('experience', 'Berufserfahrung', CV.experience.map(e => entry(e.jobtitle, dateRange(e.start, e.end), joinDot(e.company, e.location), e.desc)).join(''));
   if (sec.education && CV.education.length)
-    parts.push(S('education', 'Bildungsweg', CV.education.map(e => entry(e.degree, dateRange(e.start, e.end), joinDot(e.school, e.location, e.grade && 'Note: ' + e.grade), e.desc)).join('')));
+    parts.education = S('education', 'Bildungsweg', CV.education.map(e => entry(e.degree, dateRange(e.start, e.end), joinDot(e.school, e.location, e.grade && 'Note: ' + e.grade), e.desc)).join(''));
   if (sec.skills && CV.skills.length)
-    parts.push(S('skills', 'Fähigkeiten', grid(CV.skills.map(x => [x.name, LEVEL_LABELS[x.level - 1] || '']))));
+    parts.skills = S('skills', 'Fähigkeiten', grid(CV.skills.map(x => [x.name, LEVEL_LABELS[x.level - 1] || ''])));
   if (sec.languages && CV.languages.length)
-    parts.push(S('languages', 'Sprachen', grid(CV.languages.map(x => [x.name, x.level]))));
+    parts.languages = S('languages', 'Sprachen', grid(CV.languages.map(x => [x.name, x.level])));
   if (sec.projects && CV.projects.length)
-    parts.push(S('projects', 'Projekte', CV.projects.map(x => entry(x.name, dateRange(x.start, x.end), joinDot(x.tech, x.url), x.desc)).join('')));
+    parts.projects = S('projects', 'Projekte', CV.projects.map(x => entry(x.name, dateRange(x.start, x.end), joinDot(x.tech, x.url), x.desc)).join(''));
   if (sec.certifications && CV.certifications.length)
-    parts.push(S('certifications', 'Zertifikate', CV.certifications.map(c => entry(c.name, c.date, c.org, '')).join('')));
+    parts.certifications = S('certifications', 'Zertifikate', CV.certifications.map(c => entry(c.name, c.date, c.org, '')).join(''));
   if (sec.references && CV.references.length)
-    parts.push(S('references', 'Referenzen', CV.references.map(r => entry(r.name, '', joinDot(r.position, r.company, r.email, r.phone), '')).join('')));
+    parts.references = S('references', 'Referenzen', CV.references.map(r => entry(r.name, '', joinDot(r.position, r.company, r.email, r.phone), '')).join(''));
   if (sec.hobbies && CV.hobbies.text)
-    parts.push(S('hobbies', 'Interessen', `<div class="cve-desc" style="font-size:${CV.hobbies.fontSize / 11}em">${esc(CV.hobbies.text)}</div>`));
+    parts.hobbies = S('hobbies', 'Interessen', `<div class="cve-desc" style="font-size:${CV.hobbies.fontSize / 11}em">${esc(CV.hobbies.text)}</div>`);
 
   const page = document.getElementById('cv-page');
   page.style.fontFamily = `'${font}','Segoe UI',Arial,sans-serif`;
@@ -1602,7 +1667,7 @@ function renderCV() {
   page.dataset.spacing = cvSpacing();
   applyMargins(page);
   const hasContent = !!(p.name || CV.experience.length || CV.education.length);
-  const body = hasContent ? header + parts.join('') : `<div class="cv-placeholder">✦ Fang an, Daten einzugeben —<br>dein Lebenslauf erscheint hier in Echtzeit.</div>`;
+  const body = hasContent ? header + sectionOrder().map(k => parts[k] || '').join('') : `<div class="cv-placeholder">✦ Fang an, Daten einzugeben —<br>dein Lebenslauf erscheint hier in Echtzeit.</div>`;
   const sp = '<tr><td><div class="pg-sp"></div></td></tr>';           // Druck: 12 mm Abstand oben/unten auf jeder Seite
   page.innerHTML = `<table class="pg-tbl" role="presentation"><thead>${sp}</thead><tbody><tr><td>${body}</td></tr></tbody><tfoot>${sp}</tfoot></table><div id="cv-end"></div>`;
   drawPageGuides();

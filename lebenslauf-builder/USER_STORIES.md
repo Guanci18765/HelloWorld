@@ -423,5 +423,11 @@ Als Bewerber:in möchte ich ausprobieren, wie meine Bewerbungs-E-Mails ankommen,
 - In der Review-Queue heißt der Knopf „Ans Test-Postfach senden“, auch ohne Empfänger. Danach steht ein Link zur Mail im Postfach da. Die Bewerbung bleibt freigegeben und zählt nicht als gesendet; versendet wird nur per Klick.
 - Das PDF einer Bewerbung (Versand, Probe, Download in der Review-Queue) wird bevorzugt auf 1 Seite eingepasst wie mit „Auf 1 Seite einpassen“: erst unterer Rand, dann Größe bis 85 % und engere Abstände. Passt es auch dann nicht, bleibt es bei 2 Seiten in normaler Größe. Der Master-Lebenslauf und sein normaler PDF-Export bleiben unverändert.
 
+**US-73 Reihenfolge der Abschnitte**
+Als Bewerber:in möchte ich die Abschnitte frei anordnen, damit das Wichtigste für die Stelle oben steht.
+- Unter „Abschnitte verwalten“ verschiebe ich Abschnitte per Griff (Maus und Touch) oder mit Pfeilen (auch per Tastatur). Vorschau und PDF übernehmen die Reihenfolge sofort.
+- Die Reihenfolge wird mit dem Lebenslauf gespeichert und synchronisiert; Rückgängig und „Standard-Reihenfolge“ stellen sie wieder her.
+- Ältere Lebensläufe ohne gespeicherte Reihenfolge sehen aus wie bisher.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.
