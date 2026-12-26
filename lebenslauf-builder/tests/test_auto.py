@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT))
 
 import anthropic  # noqa: E402
 
+import ai  # noqa: E402
 from auto import db as dbmod  # noqa: E402
 from auto import audit, checks, embed, gaps, send, tailor, filters, pipeline, providers, settings, sources  # noqa: E402
 from auto.db import Database  # noqa: E402
@@ -323,6 +324,17 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(s2["profile"]["keywords"], ["Python", "DevOps"])
         self.assertEqual(s2["profile"]["radius_km"], 30, "Teiländerung behält den Rest")
         self.assertEqual(s2["providers"]["audit"], {"provider": "anthropic", "model": "claude-opus-5-5"})
+
+    def test_gemini_model_spelling(self):
+        lite = "gemini-3.5-flash-lite"
+        for name in ("Gemini-3.5-Flash-Lite", "gemini 3.5 flash lite", " Gemini 3.5 Flash‑Lite ", "3.5 flash lite", "Gemini3.5 FlashLite",
+                     "gemini_3_5_flash_lite", "models/gemini-3.5-flash-lite", "Google Gemini 3,5 Flash-Lite", "Flash Lite", "flash-lite", lite):
+            s = settings.validate({"providers": {"verify": {"provider": "gemini", "model": name}}}, settings.DEFAULTS)
+            self.assertEqual(s["providers"]["verify"]["model"], lite, name)
+            self.assertEqual(providers.HttpProvider("gemini", "k", name).cfg["model"], lite, name)
+        for name in ("gemini-3.8-flash", "gemini-3-flash-preview", "gemini-3.1-pro-preview", "gemini-4-argon"):
+            self.assertEqual(ai.normalize_model("gemini", name), name)
+        self.assertEqual(ai.normalize_model("custom", "Qwen/Qwen3_8B"), "Qwen/Qwen3_8B")
 
     def test_rejects_invalid(self):
         bad = [

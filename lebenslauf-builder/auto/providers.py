@@ -168,6 +168,7 @@ class HttpProvider:
     supports_batch = False
 
     def __init__(self, provider: str, key: str, model: str, base_url: str = ""):
+        model = ai.normalize_model(provider, model)      # auch früher gespeicherte Schreibweisen
         self.name, self.model = provider, model
         if provider == "gemini":
             base, check = (os.environ.get("GEMINI_BASE_URL") or "https://generativelanguage.googleapis.com").rstrip("/"), False

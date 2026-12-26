@@ -254,6 +254,7 @@ Als Freund:in ohne Budget möchte ich die KI kostenlos mit Google Gemini nutzen.
 - Stellenanalyse und PDF-Import (Gemini liest PDFs direkt), im Browser-Modus und mit Server.
 - Wer `aistudio.google.com` als eigene URL einträgt, bekommt einen klaren Hinweis statt „nicht erreichbar“.
 - Hinweis zum Datenschutz im kostenlosen Tarif.
+- Der Modellname darf beliebig geschrieben sein, z. B. „Gemini 3.5 Flash Lite“ oder nur „Flash Lite“ (= `gemini-3.5-flash-lite`).
 
 **US-48 KI überlastet: erneut versuchen**
 Als Nutzer:in möchte ich bei einer Überlastung des KI-Anbieters (z. B. Gemini „high demand“, HTTP 503) nicht ratlos vor einer englischen Fehlermeldung stehen.

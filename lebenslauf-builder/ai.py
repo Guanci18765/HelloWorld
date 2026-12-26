@@ -76,6 +76,17 @@ def _validate_base(url):
     return url.strip().rstrip("/"), u, port
 
 
+def normalize_model(provider, model):
+    """Gemini-Modellnamen in beliebiger Schreibweise annehmen, z. B. „Gemini 3.5 Flash Lite“ (identisch im Browser: normModel)."""
+    m = model.strip()
+    if provider != "gemini":
+        return m
+    m = re.sub(r"[\s_\u2010-\u2015\u2212-]+", "-", m.lower()).strip("-")
+    m = re.sub(r"^(?:google-)?(?:models/)?", "", m).replace("flashlite", "flash-lite")
+    m = re.sub(r"^(?:gemini-?)?(\d+)(?:[.,-](\d+))?-(?=[a-z])", lambda v: f"gemini-{v[1]}{'.' + v[2] if v[2] else ''}-", m)
+    return "gemini-3.5-flash-lite" if m in ("flash-lite", "gemini-flash-lite") else m
+
+
 def resolve(headers):
     """Liefert die KI-Konfiguration für diese Anfrage oder None."""
     key = (headers.get("X-AI-Key") or "").strip()
@@ -86,7 +97,7 @@ def resolve(headers):
     provider = (headers.get("X-AI-Provider") or "anthropic").strip()
     if provider not in PROVIDERS:
         raise ConfigError("Unbekannter KI-Anbieter.")
-    model = (headers.get("X-AI-Model") or "").strip() or PROVIDERS[provider]["model"]
+    model = normalize_model(provider, headers.get("X-AI-Model") or "") or PROVIDERS[provider]["model"]
     if not model:
         raise ConfigError("Bitte ein Modell angeben.")
     if not MODEL_RE.match(model):

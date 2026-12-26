@@ -1490,7 +1490,11 @@ def t47(b):
         assert "Google Gemini" in pg.inner_text("#ai-msg") and len(mock.requests) == 0, "Falsche URL muss erklärt werden, ohne Anfrage"
         pg.select_option("#ai-provider", "gemini")
         assert pg.is_visible("#ai-gemini-note") and pg.locator("#ai-base").count() == 0 and pg.get_attribute("#ai-model", "placeholder") == "gemini-3.8-flash"
-        pg.tap("#ai-test"); pg.wait_for_selector("#ai-msg.ok")
+        for name in ("Gemini-3.5-Flash-Lite", "gemini 3.5 flash lite", "Gemini 3,5 Flash‑Lite", "Flash Lite", "models/gemini-3.5-flash-lite"):
+            assert pg.evaluate("n => normModel('gemini', n)", name) == "gemini-3.5-flash-lite", name
+        pg.fill("#ai-model", "Gemini 3.5 Flash Lite"); pg.tap("#ai-test"); pg.wait_for_selector("#ai-msg.ok")
+        assert mock.last["path"] == "/v1beta/models/gemini-3.5-flash-lite:generateContent" and pg.input_value("#ai-model") == "gemini-3.5-flash-lite"
+        pg.fill("#ai-model", ""); pg.tap("#ai-test"); pg.wait_for_function("document.querySelector('#ai-msg.ok')?.innerText.includes('gemini-3.8-flash')")
         assert "Google Gemini · gemini-3.8-flash" in pg.inner_text("#ai-msg")
         r = mock.last; assert r["path"] == "/v1beta/models/gemini-3.8-flash:generateContent" and r["headers"]["x-goog-api-key"] == GKEY
         pg.tap('.mobile-bar [data-v="nav"]'); pg.tap("#nb-job"); pg.fill("#jb-text", JOB_PLAIN); pg.tap("#jb-analyze-text"); pg.wait_for_selector(".jb-title")
