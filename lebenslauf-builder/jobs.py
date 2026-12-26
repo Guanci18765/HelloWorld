@@ -735,6 +735,24 @@ def _clause(line, h):
     return line[cs:ce]
 
 
+LEVEL_SEP = r"\s(?:und|and|sowie|oder|or)\s|\s?[/&|]\s?"
+
+
+def lang_clause(line, h):
+    """Satzteil für das Sprachniveau: „Deutsch C1 und Englisch B2“ nennt zwei Niveaus. Gilt nur, wenn der engere Teil
+    selbst eins nennt („sehr gute Deutsch- und Englischkenntnisse“ gilt für beide). Identisch im Browser: langClause."""
+    clause = _clause(line, h)
+    pos, start, end = h - (max(line.rfind(",", 0, h), line.rfind(";", 0, h)) + 1), 0, len(clause)
+    for m in re.finditer(LEVEL_SEP, clause, re.I):
+        if m.end() <= pos:
+            start = m.end()
+        elif m.start() >= pos:
+            end = m.start()
+            break
+    part = clause[start:end]
+    return part if level_of(part) else clause
+
+
 def level_of(text):
     """Sprachniveau aus einem Textstück (z. B. „Deutsch C1“, „fließend Englisch“) oder ""."""
     for pat, code in LEVEL_WORDS:

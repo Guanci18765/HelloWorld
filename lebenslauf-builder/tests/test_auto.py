@@ -1564,7 +1564,7 @@ class AuditTest(unittest.TestCase):
         d = audit.dashboard(self.db, self.cfg)
         f = {x["key"]: x["count"] for x in d["funnel"]}
         self.assertEqual(f, {"found": 6, "passed": 5, "relevant": 4, "verified": 2, "ready": 2, "sent": 1, "reply": 1, "interview": 1})
-        self.assertEqual(d["costs"], {"totalUsd": 0.52, "last30Usd": 0.02, "perApplicationUsd": 0.02, "applications": 1})
+        self.assertEqual(d["costs"], {"unpriced": 0, "totalUsd": 0.52, "last30Usd": 0.02, "perApplicationUsd": 0.02, "applications": 1})
         self.assertEqual(d["lastRun"]["counts"], {"new": 3})
         self.assertGreater(d["nextRun"], d["lastRun"]["startedAt"])
         self.assertFalse(audit.schedule_due(self.db, self.cfg), "letzter Lauf vor 5 von 24 Stunden")
@@ -1679,7 +1679,8 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertEqual(self.call("POST", "/api/auto/search", {}, ctype="text/plain")[0], 400)
         st, d = self.call("POST", "/api/auto/search", {})
-        self.assertEqual((st, d), (202, {"started": True}))
+        self.assertEqual((st, d["started"]), (202, True))
+        self.assertEqual(self.call("GET", "/api/auto/runs/latest")[1]["run"]["id"], d["runId"], "Lauf ist sofort sichtbar")
         for _ in range(100):
             run = self.call("GET", "/api/auto/runs/latest")[1]["run"]
             if run and run["status"] != "running":
@@ -1773,7 +1774,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual([s["name"] for s in self.call("GET", "/api/auto/skills")[1]["skills"]], ["Kubernetes"])
         jid = r["jobs"][0]["id"]
         self.assertEqual(self.call("PUT", f"/api/auto/jobs/{jid}/status", {"status": "ready"})[0], 400)
-        self.assertEqual(self.call("PUT", f"/api/auto/jobs/{jid}/status", {"status": "archived"}), (200, {"ok": True}))
+        self.assertEqual(self.call("PUT", f"/api/auto/jobs/{jid}/status", {"status": "archived"}), (200, {"ok": True, "previous": "ready"}))
         self.assertEqual(self.call("PUT", "/api/auto/jobs/9999/status", {"status": "archived"})[0], 404)
         self.assertEqual(len(self.call("GET", "/api/auto/review")[1]["jobs"]), 1)
         st, d = self.call("PUT", "/api/auto/settings", {"providers": {"verify": {"provider": "custom", "model": "llama"}},

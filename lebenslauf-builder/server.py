@@ -2,6 +2,7 @@
 """Lebenslauf-Builder: Auslieferung der App, Sync (/api/cv) und PDF-Erzeugung (/api/pdf)."""
 import base64
 import binascii
+import hashlib
 import json
 import os
 import re
@@ -39,6 +40,9 @@ STATIC = {
 
 
 _AUTO_LOCK = threading.Lock()
+_EMB_LOCK = threading.Lock()         # eigenes Schloss: der erste Modell-Download dauert Minuten und darf sonst nichts blockieren
+_SEARCH_LOCK = threading.Lock()      # vom Klick bis zum Ende des Suchlaufs
+_CV_LOCK = threading.Lock()
 _AUTO: dict = {}
 
 
@@ -64,7 +68,7 @@ def auto_available() -> bool:
 
 def auto_embedder(model: str):
     """Embedding-Modell einmal pro Prozess laden. AUTO_EMBEDDER=hash nur für Tests (ohne Modell-Download)."""
-    with _AUTO_LOCK:
+    with _EMB_LOCK:
         cache = _AUTO.setdefault("emb", {})
         if model not in cache:
             from auto import embed
@@ -73,28 +77,41 @@ def auto_embedder(model: str):
         return cache[model]
 
 
-def start_search() -> bool:
-    """Suchlauf im Hintergrund. False, wenn schon einer läuft."""
+def start_search() -> int | None:
+    """Suchlauf im Hintergrund. Gibt die Nummer des Laufs zurück, None, wenn schon einer läuft."""
     from auto import pipeline
 
-    if pipeline.RUN_LOCK.locked():
-        return False
-    db = auto_db()
-    cfg = auto_settings.load(db)
+    if not _SEARCH_LOCK.acquire(blocking=False):
+        return None
+    try:
+        db = auto_db()
+        cfg = auto_settings.load(db)
+        run_id = pipeline.start_run(db)      # sofort sichtbar, auch während das Modell noch lädt
+    except BaseException:
+        _SEARCH_LOCK.release()
+        raise
+
+    def search() -> bool:
+        try:
+            try:
+                emb = auto_embedder(cfg["embedding_model"])
+            except Exception as e:  # noqa: BLE001  Modell fehlt/Download gescheitert: als fehlgeschlagener Lauf sichtbar
+                pipeline.fail_run(db, run_id, f"Embedding-Modell: {type(e).__name__}: {e}")
+                return False
+            try:
+                pipeline.run_search(db, cfg, emb, keys=auto_keystore(), run_id=run_id)
+            except pipeline.RunBusy as e:
+                pipeline.fail_run(db, run_id, str(e))
+                return False
+            except Exception as e:  # noqa: BLE001  steht bereits als fehlgeschlagener Lauf in der Datenbank
+                print("Suchlauf fehlgeschlagen:", type(e).__name__, flush=True)
+                return False
+            return True
+        finally:
+            _SEARCH_LOCK.release()
 
     def work():
-        try:
-            emb = auto_embedder(cfg["embedding_model"])
-        except Exception as e:  # noqa: BLE001  Modell fehlt/Download gescheitert: als fehlgeschlagener Lauf sichtbar
-            db.execute("INSERT INTO runs(started_at, finished_at, status, error) VALUES(?,?,?,?)",
-                       (auto_now(), auto_now(), "failed", f"Embedding-Modell: {type(e).__name__}: {e}"[:500]))
-            return
-        try:
-            pipeline.run_search(db, cfg, emb, keys=auto_keystore())
-        except pipeline.RunBusy:
-            return
-        except Exception as e:  # noqa: BLE001  steht bereits als fehlgeschlagener Lauf in der Datenbank
-            print("Suchlauf fehlgeschlagen:", type(e).__name__, flush=True)
+        if not search():
             return
         start_checks()                       # neue relevante Stellen gleich verifizieren
         try:
@@ -104,7 +121,7 @@ def start_search() -> bool:
             print("Prüflauf fehlgeschlagen:", type(e).__name__, flush=True)
 
     threading.Thread(target=work, daemon=True, name="auto-search").start()
-    return True
+    return run_id
 
 
 BATCH_POLL_S = float(os.environ.get("AUTO_BATCH_POLL", "60"))
@@ -198,7 +215,9 @@ def list_jobs(db: Database, query: str) -> dict:
 
 
 def review_with_applications(db: Database) -> dict:
-    r = auto_gaps.review(db)
+    from auto import checks
+
+    r = auto_gaps.review(db, checks.cv_to_text(load_cv()))
     for j in r["jobs"]:
         j["application"] = auto_tailor.application(db, j["id"])
     r["testMail"] = auto_send.test_info(auto_settings.load(db))
@@ -231,14 +250,28 @@ def update_application(db: Database, app_id: int, body: dict) -> dict:
     return auto_tailor.application(db, app["jobId"])
 
 
+RESTORABLE = ("new", "filtered", "scored", "verified", "rejected", "extracted", "ready")
+
+
 def archive_job(db: Database, job_id: int, body: dict) -> dict:
-    """Stelle aus Feed/Review-Queue nehmen (Verwerfen)."""
-    if body.get("status") != "archived":
+    """Stelle aus Feed/Review-Queue nehmen (Verwerfen) oder mit dem vorherigen Status zurückholen (Rückgängig)."""
+    status = body.get("status")
+    if status != "archived" and status not in RESTORABLE:
         raise ValueError("status")
-    if not db.execute("UPDATE jobs SET status = 'archived' WHERE id = ?", (job_id,)).rowcount:
-        raise LookupError
-    db.log_event("job_archived", job_id=job_id)
-    return {"ok": True}
+    with db.transaction():
+        job = db.one("SELECT status FROM jobs WHERE id = ?", (job_id,))
+        if not job:
+            raise LookupError
+        if status == "archived":
+            if job["status"] == "applied":
+                raise auto_send.SendError("Diese Bewerbung ist schon versendet. Den Stand änderst du unter „Bewerbungen“.")
+            db.execute("UPDATE applications SET status = 'draft', approved_at = NULL, updated_at = ? WHERE job_id = ? AND status = 'approved'",
+                       (auto_now(), job_id))
+        elif job["status"] != "archived":
+            raise auto_send.SendError("Diese Stelle ist nicht verworfen.")
+        db.execute("UPDATE jobs SET status = ? WHERE id = ?", (status, job_id))
+        db.log_event("job_archived" if status == "archived" else "job_restored", job_id=job_id)
+    return {"ok": True, "previous": job["status"]}
 
 
 def latest_run(db: Database) -> dict | None:
@@ -286,7 +319,25 @@ def render_application_pdf(cv: dict) -> bytes:
     return render_pdf(cv, fit=True)
 
 
-def save_cv(cv: dict) -> None:
+class CvConflict(Exception):
+    """Auf dem Server liegt ein anderer Stand als der, von dem der Browser ausgegangen ist."""
+
+
+def cv_rev() -> str:
+    """Kennung des gespeicherten Stands ("" = noch keiner)."""
+    return hashlib.sha256(CV_FILE.read_bytes()).hexdigest()[:16] if CV_FILE.exists() else ""
+
+
+def save_cv(cv: dict, expected: str | None = None) -> str:
+    """Speichert den Lebenslauf. expected: Kennung des Stands, der überschrieben werden darf (None = ohne Prüfung)."""
+    with _CV_LOCK:
+        if expected is not None and cv_rev() not in ("", expected):
+            raise CvConflict
+        _write_cv(cv)
+        return cv_rev()
+
+
+def _write_cv(cv: dict) -> None:
     DATA.mkdir(parents=True, exist_ok=True)
     if CV_FILE.exists():  # erste Änderung des Tages sichert den Stand davor
         daily = DATA / f"cv-{date.today():%Y%m%d}.json.bak"
@@ -369,7 +420,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._auto(lambda: {"run": latest_run(auto_db())})
         if path == "/api/cv":
             if CV_FILE.exists():
-                return self._send(200, CV_FILE.read_bytes())
+                raw = CV_FILE.read_bytes()
+                return self._send(200, raw, extra={"X-CV-Rev": hashlib.sha256(raw).hexdigest()[:16]})
             return self._json(404, {"error": "kein Stand gespeichert"})
         entry = STATIC.get(path)
         if not entry:
@@ -383,8 +435,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json(413, {"error": "Anfrage zu groß"})
         except (ValueError, json.JSONDecodeError) as e:
             self._json(400, {"error": str(e)})
-        except Exception as e:  # noqa: BLE001
-            self._json(500, {"error": f"Fehler: {e}"})
+        except Exception as e:  # noqa: BLE001  Details (Pfade, Chromium-Ausgabe) nur ins Protokoll
+            print("Fehler:", type(e).__name__, str(e)[:500], flush=True)
+            self._json(500, {"error": f"Fehler: {type(e).__name__}"})
 
     def _auto(self, fn):
         """Automatisierungs-Endpunkte: einheitliche Fehlerbehandlung, Keys nie im Klartext in Antworten."""
@@ -466,8 +519,10 @@ class Handler(BaseHTTPRequestHandler):
         if route != "/api/cv":
             return self._json(404, {"error": "nicht gefunden"})
         def store(cv):
-            save_cv(cv)
-            self._json(200, {"ok": True})
+            try:
+                self._json(200, {"ok": True, "rev": save_cv(cv, self.headers.get("X-CV-Rev"))})
+            except CvConflict:
+                self._json(409, {"error": "Auf dem Server liegt ein neuerer Stand.", "code": "conflict"})
         self._api_write(store)
 
     def do_DELETE(self):
@@ -592,9 +647,10 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/auto/search":
             def go():
                 self._auto_body(1000)                       # nur JSON-Anfragen (kein Formular fremder Seiten)
-                if not start_search():
+                run_id = start_search()
+                if run_id is None:
                     raise RuntimeError("busy")
-                return {"started": True}
+                return {"started": True, "runId": run_id}
             try:
                 return self._json(202, go())
             except RuntimeError:
@@ -651,9 +707,12 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     DATA.mkdir(parents=True, exist_ok=True)
-    if auto_available() and (DATA / "auto.db").exists() \
-            and auto_db().one("SELECT 1 FROM batches WHERE status = 'pending'"):
-        start_checks()                       # nach Neustart offene Batches weiter abholen
+    if auto_available() and (DATA / "auto.db").exists():
+        from auto import pipeline
+
+        pipeline.abort_stale_runs(auto_db())
+        if auto_db().one("SELECT 1 FROM batches WHERE status = 'pending'"):
+            start_checks()                   # nach Neustart offene Batches weiter abholen
     if auto_available():
         start_scheduler()
     print(f"Lebenslauf-Builder läuft auf Port {PORT} (Daten: {DATA})", flush=True)

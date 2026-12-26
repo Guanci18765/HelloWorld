@@ -1,5 +1,6 @@
 """Lokale Embeddings (fastembed/ONNX, kein API-Key) und Relevanz-Score mit Lernen aus 👍/👎 (Rocchio)."""
 import hashlib
+import json
 import re
 from pathlib import Path
 from typing import Protocol
@@ -65,9 +66,8 @@ def store_vectors(db: Database, emb: Embedder, job_ids: list[int]) -> int:
     """Berechnet fehlende oder mit anderem Modell erzeugte Vektoren."""
     if not job_ids:
         return 0
-    marks = ",".join("?" * len(job_ids))
-    rows = db.all(f"""SELECT j.id, j.title, j.company, j.text FROM jobs j LEFT JOIN job_vectors v ON v.job_id = j.id
-                      WHERE j.id IN ({marks}) AND (v.job_id IS NULL OR v.model != ?)""", (*job_ids, emb.model))
+    rows = db.all("""SELECT j.id, j.title, j.company, j.text FROM jobs j LEFT JOIN job_vectors v ON v.job_id = j.id
+                     WHERE j.id IN (SELECT value FROM json_each(?)) AND (v.job_id IS NULL OR v.model != ?)""", (json.dumps(job_ids), emb.model))
     if not rows:
         return 0
     vecs = emb.embed([job_text(r["title"], r["company"], r["text"]) for r in rows])
