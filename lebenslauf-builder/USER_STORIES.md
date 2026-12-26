@@ -423,7 +423,29 @@ Als Bewerber:in möchte ich ausprobieren, wie meine Bewerbungs-E-Mails ankommen,
 - In der Review-Queue heißt der Knopf „Ans Test-Postfach senden“, auch ohne Empfänger. Danach steht ein Link zur Mail im Postfach da. Die Bewerbung bleibt freigegeben und zählt nicht als gesendet; versendet wird nur per Klick.
 - Das PDF einer Bewerbung (Versand, Probe, Download in der Review-Queue) wird bevorzugt auf 1 Seite eingepasst wie mit „Auf 1 Seite einpassen“: erst unterer Rand, dann Größe bis 85 % und engere Abstände. Passt es auch dann nicht, bleibt es bei 2 Seiten in normaler Größe. Der Master-Lebenslauf und sein normaler PDF-Export bleiben unverändert.
 
-**US-73 Reihenfolge der Abschnitte**
+**US-73 Kein Datenverlust beim Sync**
+- Ist der Server nicht erreichbar, bleibt die Änderung im Browser, „Sync ✗“ erscheint auf jeder Bildschirmgröße, und die Übertragung wird wiederholt. Beim nächsten Öffnen gewinnt der noch nicht übertragene Stand.
+- Wurde der Lebenslauf inzwischen auf einem anderen Gerät geändert, fragt die App, welche Version gelten soll. Nichts wird still überschrieben.
+
+**US-74 Eingaben gehen nicht verloren**
+- Persönliche Daten, Zusammenfassung und Interessen landen beim Tippen sofort im Lebenslauf. Offene Formulare werden gesichert, wenn man woanders hinklickt.
+- Neue Einträge landen zeitlich passend (neueste zuerst), Pfeile ändern die Reihenfolge. Zurücksetzen und Laden lassen sich rückgängig machen.
+
+**US-75 Dateien von außen**
+- JSON-Dateien, Server-Stand und Browser-Speicher werden auf bekannte Felder und Typen geprüft. Eingeschleuster Code wird nicht ausgeführt, kaputte Dateien ändern nichts.
+
+**US-76 Review-Queue ohne Überraschungen**
+- „Freigeben“ und „Senden“ nehmen ungespeicherten Text, Empfänger und Betreff mit. „Neu schreiben“ fragt vorher nach. Verworfene Stellen und gelöschte Skills lassen sich zurückholen.
+- Lassen sich die Einstellungen nicht laden, steht dort eine Meldung mit „Erneut versuchen“.
+
+**US-77 Gleiche Analyse in Python und Browser**
+- Überschriften, Verneinungen („keine SAP-Kenntnisse nötig“) und Sprachniveaus werden mit und ohne Server gleich erkannt.
+
+**US-78 Seitenzahl und Tastatur**
+- Die angezeigte Seitenzahl entspricht dem PDF, auch wenn Einträge als Ganzes auf die nächste Seite rutschen.
+- Dialog, Schalter und Farben sind per Tastatur bedienbar, der Fokus bleibt nach Aktionen erhalten.
+
+**US-79 Reihenfolge der Abschnitte**
 Als Bewerber:in möchte ich die Abschnitte frei anordnen, damit das Wichtigste für die Stelle oben steht.
 - Unter „Abschnitte verwalten“ verschiebe ich Abschnitte per Griff (Maus und Touch) oder mit Pfeilen (auch per Tastatur). Vorschau und PDF übernehmen die Reihenfolge sofort.
 - Die Reihenfolge wird mit dem Lebenslauf gespeichert und synchronisiert; Rückgängig und „Standard-Reihenfolge“ stellen sie wieder her.

@@ -9,6 +9,8 @@ from .sources import RawJob
 _TRACKING = re.compile(r"^(utm_|mc_|fbclid$|gclid$|ref$|source$|trk$|trackingid$)", re.I)
 _REMOTE = re.compile(r"\b(remote|home[- ]?office|mobiles arbeiten|mobile work|work from home|100\s?%\s?remote)\b", re.I)
 _FULL_REMOTE = re.compile(r"(100\s?%\s?remote|fully remote|full remote|komplett remote|vollständig remote|remote[- ]only)", re.I)
+_REMOTE_WORD = re.compile(r"\b(remote|work from home)\b", re.I)
+_HYBRID = re.compile(r"hybrid|teilweise|anteilig|\btage?n?\b[^.\n]{0,20}\bwoche|days? (?:a|per) week|kein(?:e|en)?\s+(?:remote|home)", re.I)
 _NUM = r"(\d{2,3}[.\s]\d{3}|\d{5,6})(?:,\d{2})?"
 _CUR = r"\s*(?:€|eur\b|euro\b)"
 _MONEY_RANGE = re.compile(rf"{_NUM}(?:{_CUR})?\s*(?:-|–|bis)\s*{_NUM}{_CUR}", re.I)
@@ -78,9 +80,14 @@ def _norm(s: str) -> str:
     return re.sub(r"[^0-9a-zäöüß]+", " ", s).strip()
 
 
+def _city(location: str) -> str:
+    """„20095, Hamburg“ → Hamburg, „Köln, Nordrhein-Westfalen“ → Köln (sonst gelten Stellen in Köln und Bonn als doppelt)."""
+    return next((p for p in location.split(",") if re.search(r"[^\W\d_]", p)), "")
+
+
 def content_hash(job: RawJob) -> str:
     """Gleiche Anzeige auf verschiedenen Portalen: Titel + Firma + Ort; ohne Firma zusätzlich der Textanfang."""
-    parts = [_norm(job.title), _norm(job.company), _norm(job.location.split(",")[-1])]
+    parts = [_norm(job.title), _norm(job.company), _norm(_city(job.location))]
     if not job.company:
         parts.append(_norm(job.text[:1000]))
     return hashlib.sha256("|".join(parts).encode()).hexdigest()
@@ -128,12 +135,15 @@ def hard_filter(job: RawJob, profile: dict, today: date | None = None, partial: 
     remote = detect_remote(job)
     if profile["remote"] == "only" and not remote:
         return "nicht remote"
+    # „2 Tage Homeoffice“ oder „hybrid“ ersetzt den Weg zur Arbeit nicht: nur echte Remote-Stellen dürfen anderswo sitzen
+    body = f"{job.title}\n{job.text}"
+    full_remote = job.remote is True or bool(_FULL_REMOTE.search(body)) or bool(_REMOTE_WORD.search(body) and not _HYBRID.search(body))
     if profile["remote"] == "no" and _FULL_REMOTE.search(f"{job.title}\n{job.text}"):
         return "nur remote"
     lo, hi = detect_salary(job)
     if profile["salary_min"] and hi is not None and hi < profile["salary_min"]:
         return f"Gehalt unter {profile['salary_min']} €"
-    if job.source not in ("ba", "adzuna") and profile["locations"] and job.location and not remote:   # BA/Adzuna filtern mit Umkreis selbst
+    if job.source not in ("ba", "adzuna") and profile["locations"] and job.location and not full_remote:   # BA/Adzuna filtern mit Umkreis selbst
         loc = job.location.lower()
         if not any(p.lower() in loc for p in profile["locations"]):
             return "anderer Ort"

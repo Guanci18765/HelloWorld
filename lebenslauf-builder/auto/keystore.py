@@ -3,11 +3,13 @@ Nie in Sync, Export, Logs oder API-Antworten (dort nur maskiert)."""
 import json
 import os
 import re
+import threading
 from pathlib import Path
 
 NAMES = ("anthropic", "gemini", "openai", "custom", "smtp_password", "adzuna_id", "adzuna_key")
 _KEY_RE = re.compile(r"^[\x21-\x7e]{8,300}$")
 _PASSWORD_MAX = 300
+_LOCK = threading.Lock()
 
 
 class KeystoreError(ValueError):
@@ -23,8 +25,10 @@ class Keystore:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return {}
-        except ValueError:
-            raise RuntimeError(f"{self.path.name} ist beschädigt. Keys bitte neu eintragen.") from None
+        except ValueError:               # beschädigt: zur Seite legen, damit Keys neu eingetragen werden können
+            os.replace(self.path, self.path.with_suffix(".broken"))
+            print(f"{self.path.name} war beschädigt. Keys bitte neu eintragen.", flush=True)
+            return {}
         return {k: v for k, v in data.items() if k in NAMES and isinstance(v, str) and v} if isinstance(data, dict) else {}
 
     def get(self, name: str) -> str:
@@ -35,6 +39,10 @@ class Keystore:
 
     def update(self, changes: dict[str, str | None]) -> dict[str, str]:
         """Setzt Keys (leerer Text oder None löscht). Gibt die maskierte Übersicht zurück."""
+        with _LOCK:
+            return self._update(changes)
+
+    def _update(self, changes: dict[str, str | None]) -> dict[str, str]:
         data = self._read()
         for name, value in changes.items():
             if name not in NAMES:

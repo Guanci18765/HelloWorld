@@ -235,11 +235,19 @@ class _Tx:
 
     def __enter__(self) -> sqlite3.Connection:
         self.db.lock.acquire()
-        self.db.conn.execute("BEGIN")
+        try:
+            self.db.conn.execute("BEGIN")
+        except BaseException:
+            self.db.lock.release()      # sonst blockiert jeder weitere Zugriff für immer
+            raise
         return self.db.conn
 
     def __exit__(self, exc_type, exc, tb) -> None:
         try:
             self.db.conn.execute("ROLLBACK" if exc_type else "COMMIT")
+        except sqlite3.Error:
+            if self.db.conn.in_transaction:     # z. B. Platte voll: nicht in der Transaktion hängen bleiben
+                self.db.conn.execute("ROLLBACK")
+            raise
         finally:
             self.db.lock.release()

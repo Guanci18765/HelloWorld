@@ -1,0 +1,11 @@
+{
+    "BLE_NAME": "StreamDeck",
+    "LINKS": {
+        "CMD_STUDIP": "https://www.studip.de",
+        "CMD_YOUTUBE": "https://www.youtube.com"
+    },
+    "SCREENS": {
+        "CMD_SCREEN1": "internal",
+        "CMD_SCREEN2": "external"
+    }
+}

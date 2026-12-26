@@ -10,6 +10,7 @@
 import re
 import smtplib
 import ssl
+import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
@@ -20,6 +21,7 @@ from .keystore import Keystore
 
 STAGES = ("sent", "reply", "interview", "rejected")
 TIMEOUT = 30
+SEND_LOCK = threading.Lock()        # Versand nacheinander: Doppelklick oder zweiter Tab sendet nie zweimal, Wochenlimit gilt exakt
 TEST_FROM = "bewerber@lebenslauf.test"
 TEST_TO = "personal@firma.test"
 TEST_HEADER = "X-Lebenslauf-Test"
@@ -43,7 +45,7 @@ def smtp_problem(settings: dict, keys: Keystore) -> str | None:
         return None
     m = settings["smtp"]
     if not m["host"] or not m["from"]:
-        return "E-Mail-Versand ist nicht eingerichtet (Suche & Automatik → E-Mail-Versand: Server und Absender)."
+        return "E-Mail-Versand ist nicht eingerichtet (E-Mail-Versand: Server und Absender)."
     if m["user"] and not keys.get("smtp_password"):
         return "Für den SMTP-Benutzer ist kein Passwort hinterlegt."
     return None
@@ -110,6 +112,11 @@ def deliver(msg: EmailMessage, settings: dict, keys: Keystore, smtp_cls=None) ->
 def send_email(db: Database, settings: dict, keys: Keystore, app_id: int, cv_for: Callable[[int], dict],
                pdf_for: Callable[[dict], bytes], smtp_cls=None) -> dict | None:
     """Echter Versand: markiert als gesendet. Test-Modus: nur ins Test-Postfach, Rückgabe {to, webUrl}."""
+    with SEND_LOCK:
+        return _send_email(db, settings, keys, app_id, cv_for, pdf_for, smtp_cls)
+
+
+def _send_email(db: Database, settings: dict, keys: Keystore, app_id: int, cv_for, pdf_for, smtp_cls) -> dict | None:
     test = test_mode(settings)
     a = _app(db, app_id)
     if a["status"] != "approved":
@@ -128,6 +135,10 @@ def send_email(db: Database, settings: dict, keys: Keystore, app_id: int, cv_for
         pdf = pdf_for(cv)
     except Exception as e:  # noqa: BLE001  (Chromium/Playwright)
         raise SendError(f"PDF konnte nicht erstellt werden ({type(e).__name__}).") from None
+    latest = _app(db, app_id)               # während der PDF-Erstellung geändert oder Freigabe zurückgezogen?
+    if (latest["status"], latest["updated_at"], latest["cv_version_id"], latest["cover_letter"], latest["recipient"], latest["subject"]) != (
+            a["status"], a["updated_at"], a["cv_version_id"], a["cover_letter"], a["recipient"], a["subject"]):
+        raise SendError("Die Bewerbung wurde gerade geändert. Bitte prüfen und erneut senden.")
     try:
         msg = build_message(a, settings, cv, pdf)
         deliver(msg, settings, keys, smtp_cls)
@@ -170,13 +181,15 @@ def send_test_mail(settings: dict, keys: Keystore, cv: dict, pdf_for: Callable[[
     except Exception as e:  # noqa: BLE001
         raise SendError(f"PDF konnte nicht erstellt werden ({type(e).__name__}).") from None
     sample = {"recipient": "", "subject": "Testbewerbung (Probe)", "title": "Beispielstelle", "cover_letter": ""}
-    msg = build_message(sample, settings, cv, pdf)
     try:
+        msg = build_message(sample, settings, cv, pdf)
         deliver(msg, settings, keys, smtp_cls)
     except smtplib.SMTPException as e:
         raise SendError(f"Versand fehlgeschlagen: {type(e).__name__}") from None
     except OSError as e:
         raise SendError(_test_unreachable(settings, e)) from None
+    except ValueError:
+        raise SendError("Name oder Absender enthält ungültige Zeichen.") from None
     return {"to": msg["To"], "webUrl": settings["test_mail"]["web_url"]}
 
 
@@ -194,10 +207,11 @@ def auto_send(db: Database, settings: dict, keys: Keystore, app_id: int, cv_for,
 
 
 def mark_manual(db: Database, app_id: int) -> None:
-    a = _app(db, app_id)
-    if a["status"] != "approved":
-        raise SendError("Bitte die Bewerbung zuerst freigeben.")
-    _mark_sent(db, a, "manual")
+    with SEND_LOCK:                         # nicht während eines laufenden E-Mail-Versands
+        a = _app(db, app_id)
+        if a["status"] != "approved":
+            raise SendError("Bitte die Bewerbung zuerst freigeben.")
+        _mark_sent(db, a, "manual")
 
 
 def _mark_sent(db: Database, a, channel: str) -> None:

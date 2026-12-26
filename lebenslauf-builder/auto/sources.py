@@ -267,7 +267,9 @@ def _words(s: str) -> list[str]:
 def arbeitnow_match(job: RawJob, tags: list, profile: dict) -> bool:
     hay = " ".join([job.title, " ".join(map(str, tags)), job.text[:3000]]).lower()
     kw = profile["keywords"]
-    if kw and not any(all(w in hay for w in _words(k)) for k in kw):
+    # kurze Begriffe („C“, „IT“, „SAP“) nur als ganzes Wort, längere auch in Zusammensetzungen („Softwareentwickler“)
+    hit = lambda w: w in hay if len(w) > 3 else re.search(rf"(?<![\w+#]){re.escape(w)}(?![\w+#])", hay) is not None
+    if kw and not any(all(hit(w) for w in _words(k)) for k in kw):
         return False
     places = profile["locations"]
     if places and not job.remote and not any(p.lower() in job.location.lower() for p in places):
