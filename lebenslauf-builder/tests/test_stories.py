@@ -2850,6 +2850,39 @@ def t80(b):
         assert not errs, errs; ctx.close()
 
 
+@story("US-81", "Safari ohne Server: PDF direkt aus der Vorschau, echter Text, sonst Druckdialog")
+def t81(b):
+    import base64, io, pypdf
+    from PIL import Image
+    def photo():
+        f = io.BytesIO(); Image.new("RGB", (300, 400), (180, 60, 60)).save(f, "JPEG")
+        return "data:image/jpeg;base64," + base64.b64encode(f.getvalue()).decode()
+    safari = "Object.defineProperty(navigator, 'vendor', { get: () => 'Apple Computer, Inc.' }); window.__p = 0; window.print = () => { window.__p++; };"
+    def export(pg, click=lambda pg: pg.click("#pdf-btn")):
+        with pg.expect_download() as d:
+            click(pg)
+        assert d.value.suggested_filename == "Max_Mustermann_Lebenslauf.pdf", d.value.suggested_filename
+        return pypdf.PdfReader(d.value.path(), strict=True)
+    load = "c => { CV = normalizeCV(c); renderCV(); renderEditor(); }"
+    cv = copy.deepcopy(SEED_CV); cv["personal"]["photo"] = photo(); cv["personal"]["title"] = "Prüfer – „Größe“ & (Maß) 5 €"
+    with Pages() as pages:
+        ctx, pg, errs = open_web(b, pages, init_script=safari); pg.evaluate(load, cv)
+        pdf = export(pg); text = "\n".join(p.extract_text() for p in pdf.pages)
+        assert len(pdf.pages) == pg.evaluate("pageCount()") and pg.evaluate("window.__p") == 0
+        assert [round(float(x)) for x in pdf.pages[0].mediabox[2:]] == [595, 842]
+        for need in ("Max Mustermann", cv["personal"]["title"], "BERUFSERFAHRUNG", "FÄHIGKEITEN", cv["skills"][0]["name"]):
+            assert need in text, (need, text[:600])
+        assert any(i.image.size == (480, 480) for i in pdf.pages[0].images), "Foto im PDF"
+        big = {**cv, "experience": cv["experience"] * 8}; pg.evaluate(load, big)                     # mehrseitig: wie die Vorschau
+        pdf = export(pg); assert len(pdf.pages) == pg.evaluate("pageCount()") > 1 and all(p.extract_text().strip() for p in pdf.pages)
+        pg.evaluate(load, {**cv, "personal": {**cv["personal"], "location": "Beşiktaş"}})             # Zeichen fehlt: Druckdialog
+        pg.click("#pdf-btn"); poll(lambda: pg.evaluate("window.__p") == 1); assert "Druckdialog" in pg.inner_text(".toast")
+        assert not errs, errs; ctx.close()
+        ctx, pg, errs = open_web(b, pages, w=390, h=844, mobile=True, init_script=safari); pg.evaluate(load, cv)
+        pg.evaluate("setView('edit')"); assert len(export(pg, lambda pg: pg.evaluate("downloadPDF()")).pages) == pg.evaluate("pageCount()")
+        assert pg.evaluate("window.__p") == 0 and not errs, errs; ctx.close()
+
+
 # ───────── Runner ─────────
 if __name__ == "__main__":
     only = set(sys.argv[1:])
