@@ -452,5 +452,11 @@ Als Bewerber:in möchte ich die Abschnitte frei anordnen, damit das Wichtigste f
 - Die Reihenfolge wird mit dem Lebenslauf gespeichert und synchronisiert; Rückgängig und „Standard-Reihenfolge“ stellen sie wieder her.
 - Ältere Lebensläufe ohne gespeicherte Reihenfolge sehen aus wie bisher.
 
+**US-80 PDF bleibt auf einer Seite**
+Als Bewerber:in möchte ich, dass mein PDF nach späteren Änderungen nicht wieder auf eine zweite Seite rutscht.
+- Der PDF-Export (Server und Druckdialog) verkleinert einen überstehenden Lebenslauf so weit wie nötig, höchstens bis 85 %, und meldet das. Vorschau und PDF stimmen danach überein.
+- Passt es auch dann nicht, bleibt das Layout unverändert. Unter „Design & Layout“ oder direkt in der Meldung lässt sich die Automatik abschalten.
+- Hinweise der App werden nicht mitgedruckt.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.

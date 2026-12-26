@@ -324,7 +324,7 @@ def t12(b):
     with server() as (base, _):
         ctx, pg, errs = open_app(b, base, init_script="window.__p = 0; window.print = () => { window.__p++; };")
         import_seed(pg)
-        ctx.route("**/api/pdf", lambda r: r.abort())
+        ctx.route("**/api/pdf*", lambda r: r.abort())
         pg.click("#pdf-btn"); poll(lambda: pg.evaluate("window.__p") == 1)
         assert pg.inner_text("#pdf-btn").strip() == "PDF" and pg.is_enabled("#pdf-btn")
         assert not errs, errs; ctx.close()
@@ -1363,6 +1363,7 @@ def t44(b):
         assert pg.locator(".pg-guide").count() == 1 and pg.inner_text(".pg-guide") == "Seite 2"
         n, top2 = pdf_pages(http("POST", base + "/api/pdf", json.dumps(pg.evaluate("CV")).encode(), {"Content-Type": "application/json"})[2])
         assert n == 2 and top2 > 25, ("Seite 2 braucht oberen Rand", top2)
+        pg.evaluate("CV.design.onePage = false; renderCV()")                                         # Automatik aus: PDF bleibt zweiseitig
         with pg.expect_download() as d:
             pg.click("#pdf-btn")
         assert pdf_pages(Path(d.value.path()).read_bytes())[0] == 2
@@ -2813,6 +2814,40 @@ def t79(b):
         touch("touchEnd", target)
         assert pg.evaluate(heads)[:3] == ["Profil", "Bildungsweg", "Berufserfahrung"], pg.evaluate(heads)
         assert no_hscroll(pg) and not errs, errs; ctx.close()
+
+
+@story("US-80", "PDF-Export bleibt auf 1 Seite: Server und Druckdialog, minimal verkleinert, abschaltbar")
+def t80(b):
+    def export(pg):
+        with pg.expect_download() as d:
+            pg.click("#pdf-btn")
+        return pdf_pages(Path(d.value.path()).read_bytes())[0]
+    knapp = copy.deepcopy(SEED_CV); knapp["design"] = {**knapp["design"], "spacing": "tight"}
+    load = "c => { CV = normalizeCV(c); renderCV(); renderEditor(); }"
+    # Inhalt so weit auffüllen, dass genau eine Kleinigkeit übersteht
+    grow = "() => { while (pageCount() === 1) { CV.projects[0].desc += '\\n- Weitere Aufgabe'; renderCV(); } return CV; }"
+    with server() as (base, _):
+        ctx, pg, errs = open_app(b, base); pg.evaluate(load, knapp); knapp = pg.evaluate(grow)
+        assert pg.inner_text("#page-count") == "2 Seiten"
+        assert export(pg) == 1 and pg.inner_text("#page-count") == "1 Seite"
+        sc, sp = pg.evaluate("[CV.design.scale, CV.design.spacing]"); assert 90 <= sc <= 100 and sp == "tight", (sc, sp)
+        assert "1 Seite eingepasst" in pg.inner_text(".toast")
+        pg.click(".toast button"); assert pg.inner_text("#page-count") == "2 Seiten" and pg.evaluate("CV.design.scale") == 100
+        assert export(pg) == 2, "Automatik abgeschaltet"
+        pg.click("#nb-design"); assert pg.get_attribute("#one-page", "aria-checked") == "false"
+        pg.click("#one-page"); assert pg.get_attribute("#one-page", "aria-checked") == "true" and export(pg) == 1
+        big = {**knapp, "experience": knapp["experience"] * 8}
+        pg.evaluate(load, big); before = pg.evaluate("JSON.stringify(CV.design)")
+        assert export(pg) > 1 and pg.evaluate("JSON.stringify(CV.design)") == before, "Zu viel Inhalt: Layout unverändert"
+        assert not errs, errs; ctx.close()
+    with Pages() as pages:
+        ctx, pg, errs = open_web(b, pages, init_script="window.__p = 0; window.print = () => { window.__p = pageCount(); };")
+        pg.evaluate(load, knapp); pg.click("#pdf-btn"); poll(lambda: pg.evaluate("window.__p") == 1)
+        assert pg.locator(".toast").is_visible()
+        body = pg.pdf(prefer_css_page_size=True, print_background=True); assert pdf_pages(body)[0] == 1
+        f = Path(tempfile.mkdtemp()) / "druck.pdf"; f.write_bytes(body)
+        assert "eingepasst" not in subprocess.run(["pdftotext", str(f), "-"], capture_output=True, text=True).stdout, "Meldung darf nicht gedruckt werden"
+        assert not errs, errs; ctx.close()
 
 
 # ───────── Runner ─────────

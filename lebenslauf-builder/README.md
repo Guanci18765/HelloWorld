@@ -33,6 +33,7 @@ Unter **Design & Layout → Seite & Größe** (oder Klick auf den Seitenzähler 
 - **Gesamtgröße** (85–115 %) ändert alle Abschnitte gleichzeitig.
 - **Abstände**: Normal, Kompakt oder Eng.
 - **Auf 1 Seite einpassen** sucht die größte Einstellung, mit der alles auf eine A4-Seite passt. Klappt das nicht, zeigt die App die längsten Abschnitte an und lässt deine Einstellungen unverändert.
+- **PDF automatisch auf 1 Seite** (Standard: an) macht das beim Klick auf **PDF** von selbst und verkleinert dabei nur so weit wie nötig, höchstens bis 85 %. Für einen mehrseitigen Lebenslauf ausschalten.
 - **Alle gleich groß** setzt die Einzelgrößen der Abschnitte zurück.
 - Die gestrichelte Linie in der Vorschau zeigt, wo Seite 2 beginnt. Sie wird nicht gedruckt.
 
