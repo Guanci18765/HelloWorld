@@ -143,19 +143,20 @@ def validate(patch: dict, current: dict | None = None) -> dict:
         if not re.match(r"^https?://\S+$", u):
             raise SettingsError(f"RSS-Feed muss mit http(s):// beginnen: {u[:60]}")
 
+    import ai
     prov = _known(s["providers"], set(STEPS), "Anbieter")
     for step in STEPS:
         c = _known(prov.get(step), {"provider", "model"}, f"Anbieter {step}")
         if c.get("provider") not in PROVIDERS:
             raise SettingsError(f"Anbieter {step}: unbekannt.")
         c["model"] = _str(c.get("model", ""), f"Modell {step}", 100, allow_empty=False)
+        c["model"] = ai.normalize_model(c["provider"], c["model"])
         if not _MODEL_RE.match(c["model"]):
             raise SettingsError(f"Modell {step}: ungültiger Name.")
     s["custom_base_url"] = _str(s["custom_base_url"], "API-URL", 300)
     if any(prov[st]["provider"] == "custom" for st in STEPS) and not s["custom_base_url"]:
         raise SettingsError("Für „OpenAI-kompatibel“ bitte die API-URL angeben (z. B. Ollama).")
     if s["custom_base_url"]:
-        import ai
         try:
             ai._validate_base(s["custom_base_url"])
         except ai.ConfigError as e:

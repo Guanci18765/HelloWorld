@@ -2756,11 +2756,19 @@ const AI_PROVIDERS = {
   gemini:    { label: 'Google Gemini', model: 'gemini-3.8-flash', keyHint: 'AQ.… oder AIza…', url: 'https://aistudio.google.com/app/apikey' },
   custom:    { label: 'OpenAI-kompatibel (eigene URL)', model: '', keyHint: 'API-Key des Anbieters', url: '' },
 };
+function normModel(provider, model) {            // gleiches Ergebnis wie ai.normalize_model
+  let m = String(model || '').trim();
+  if (provider !== 'gemini') return m;
+  m = m.toLowerCase().replace(/[\s_\u2010-\u2015\u2212-]+/g, '-').replace(/^-+|-+$/g, '');
+  m = m.replace(/^(?:google-)?(?:models\/)?/, '').replaceAll('flashlite', 'flash-lite')
+    .replace(/^(?:gemini-?)?(\d+)(?:[.,-](\d+))?-(?=[a-z])/, (_, a, b) => `gemini-${a}${b ? '.' + b : ''}-`);
+  return m === 'flash-lite' || m === 'gemini-flash-lite' ? 'gemini-3.5-flash-lite' : m;
+}
 function loadAiSettings() {
   for (const store of ['localStorage', 'sessionStorage']) {
     try {
       const raw = window[store].getItem(AI_KEY_STORE);
-      if (raw) { const v = JSON.parse(raw); if (v && v.key) return { provider: AI_PROVIDERS[v.provider] ? v.provider : 'anthropic', key: String(v.key), model: v.model || '', baseUrl: v.baseUrl || '', remember: store === 'localStorage' }; }
+      if (raw) { const v = JSON.parse(raw); if (v && v.key) return { provider: AI_PROVIDERS[v.provider] ? v.provider : 'anthropic', key: String(v.key), model: normModel(v.provider, v.model), baseUrl: v.baseUrl || '', remember: store === 'localStorage' }; }
     } catch (e) {}
   }
   return { provider: 'anthropic', key: '', model: '', baseUrl: '', remember: true };
@@ -2791,7 +2799,7 @@ function readAiForm() {
   if (!g('ai-provider')) return;
   AI.provider = AI_PROVIDERS[g('ai-provider').value] ? g('ai-provider').value : 'anthropic';
   if (g('ai-key').value.trim()) AI.key = g('ai-key').value.trim();
-  AI.model = g('ai-model').value.trim();
+  AI.model = normModel(AI.provider, g('ai-model').value);
   if (g('ai-base')) AI.baseUrl = g('ai-base').value.trim();
   AI.remember = g('ai-remember').checked;
 }
@@ -3810,7 +3818,7 @@ async function autoSaveSettings() {
   const same = autoSameAi(), prov = same ? AI.provider : v('as-provider'), key = same ? AI.key : v('as-key').trim();
   if (prov === 'anthropic') { patch.providers = SH.autoClaude; if (!same) patch.use_batch = document.getElementById('as-batch').checked; }
   else {
-    const m = same ? (AI.model || (AI_PROVIDERS[prov] || {}).model || '') : v('as-aimodel').trim();
+    const m = same ? (AI.model || (AI_PROVIDERS[prov] || {}).model || '') : normModel(prov, v('as-aimodel'));
     patch.providers = Object.fromEntries(Object.keys(SH.autoClaude).map(st => [st, { provider: prov, model: m }]));
     if (prov === 'custom') patch.custom_base_url = same ? AI.baseUrl : v('as-baseurl').trim();
   }
