@@ -2747,6 +2747,70 @@ def t78(b):
         assert not errs, errs; ctx.close()
 
 
+@story("US-79", "Abschnitte frei anordnen: Pfeile, Ziehen (Maus und Touch), PDF, Rückgängig, alte Lebensläufe")
+def t79(b):
+    heads = "[...document.querySelectorAll('#cv-page .cvs-t')].map(e => e.textContent)"
+    default = ["Profil", "Berufserfahrung", "Bildungsweg", "Fähigkeiten", "Sprachen", "Projekte", "Zertifikate", "Interessen"]
+
+    def full_cv():
+        c = copy.deepcopy(SEED_CV)
+        c["summary"]["text"] = "Kurzes Profil."; c["hobbies"]["text"] = "Lesen"
+        c["certifications"] = c["certifications"] or [{"name": "Testzertifikat", "org": "Test", "date": "2025"}]
+        c["sections"] = {k: k != "references" for k in c["sections"]}
+        return c
+
+    def pdf(base, c):
+        return http("POST", base + "/api/pdf", json.dumps(c).encode(), {"Content-Type": "application/json"})[2]
+
+    def grip(pg, key):
+        g = pg.locator(f'.so-card[data-key="{key}"] .so-grip'); g.scroll_into_view_if_needed(); bb = g.bounding_box()
+        return bb["x"] + bb["width"] / 2, bb["y"] + bb["height"] / 2
+
+    with server() as (base, _):
+        cv = full_cv(); assert "sectionOrder" not in cv["design"]
+        put_cv(base, cv)
+        ctx, pg, errs = open_app(b, base); pg.wait_for_selector(".cvh-name")
+        assert pg.evaluate(heads) == default, "alter Lebenslauf bleibt unverändert"
+        pg.click("#nb-sections")
+        assert pg.locator("#so-reset").count() == 0
+        assert pg.locator('.so-card[data-key="summary"] .so-move[data-dir="-1"]').is_disabled()
+        pg.click('.so-card[data-key="education"] .so-move[data-dir="1"]')                      # Ausbildung nach Fähigkeiten
+        moved = ["Profil", "Berufserfahrung", "Fähigkeiten", "Bildungsweg"] + default[4:]
+        assert pg.evaluate(heads) == moved, pg.evaluate(heads)
+        assert pg.evaluate("document.activeElement.closest('.so-card')?.dataset.key") == "education", "Fokus bleibt am Abschnitt"
+        pdf_file = Path(tempfile.mkdtemp()) / "cv.pdf"; pdf_file.write_bytes(pdf(base, pg.evaluate("CV")))
+        text = subprocess.run(["pdftotext", "-layout", str(pdf_file), "-"], capture_output=True, text=True).stdout.upper()
+        assert 0 < text.index("FÄHIGKEITEN") < text.index("BILDUNGSWEG") < text.index("SPRACHEN"), "PDF übernimmt die Reihenfolge"
+        pg.evaluate("undo()"); assert pg.evaluate(heads) == default
+        pg.evaluate("redo()"); assert pg.evaluate(heads) == moved
+        pg.wait_for_timeout(1200)                                                                # Sync abwarten
+        pg.reload(); pg.wait_for_selector(".cvh-name"); assert pg.evaluate(heads) == moved, "nach Neuladen erhalten"
+
+        pg.click("#nb-sections")                                                                 # Ziehen mit der Maus, mit Scrollen am Rand
+        x, y = grip(pg, "summary"); bottom = pg.evaluate("document.getElementById('ed-body').getBoundingClientRect().bottom")
+        pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x, y + 40, steps=3); pg.mouse.move(x, bottom - 5, steps=8)
+        pg.wait_for_function("document.querySelector('#so-list').lastElementChild.dataset.key === 'summary'", timeout=8000)
+        pg.mouse.up()
+        assert pg.evaluate(heads)[-1] == "Profil" and pg.locator(".so-card.dragging").count() == 0
+        pg.click("#so-reset"); assert pg.evaluate(heads) == default and pg.locator("#so-reset").count() == 0
+
+        pg.evaluate("CV.design.sectionOrder = ['skills', 'quatsch', 'skills']; renderCV()")      # kaputte Angaben: nichts doppelt, nichts fehlt
+        assert pg.evaluate(heads) == ["Fähigkeiten"] + [h for h in default if h != "Fähigkeiten"]
+        assert not errs, errs; ctx.close()
+
+        put_cv(base, full_cv())
+        ctx, pg, errs = open_app(b, base, w=390, h=844, mobile=True); pg.wait_for_selector(".cvh-name", state="attached")
+        pg.evaluate("nav('sections'); setView('edit')")
+        x, y = grip(pg, "education"); target = pg.locator('.so-card[data-key="experience"]').bounding_box()["y"] + 10
+        cdp = ctx.new_cdp_session(pg)
+        touch = lambda t, yy: cdp.send("Input.dispatchTouchEvent", {"type": t, "touchPoints": [] if t == "touchEnd" else [{"x": x, "y": yy}]})
+        touch("touchStart", y)
+        for k in range(1, 7): touch("touchMove", y + (target - y) * k / 6)
+        touch("touchEnd", target)
+        assert pg.evaluate(heads)[:3] == ["Profil", "Bildungsweg", "Berufserfahrung"], pg.evaluate(heads)
+        assert no_hscroll(pg) and not errs, errs; ctx.close()
+
+
 # ───────── Runner ─────────
 if __name__ == "__main__":
     only = set(sys.argv[1:])

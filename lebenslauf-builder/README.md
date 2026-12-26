@@ -36,6 +36,9 @@ Unter **Design & Layout → Seite & Größe** (oder Klick auf den Seitenzähler 
 - **Alle gleich groß** setzt die Einzelgrößen der Abschnitte zurück.
 - Die gestrichelte Linie in der Vorschau zeigt, wo Seite 2 beginnt. Sie wird nicht gedruckt.
 
+## Reihenfolge der Abschnitte
+Unter **Abschnitte verwalten** ziehst du Abschnitte am Griff an die gewünschte Stelle oder verschiebst sie mit den Pfeilen, z. B. Ausbildung hinter Fähigkeiten. Die Reihenfolge gilt für Vorschau und PDF und wird mit dem Lebenslauf gespeichert. **Standard-Reihenfolge** stellt den Ausgangszustand wieder her.
+
 ## Als Datei teilen
 `Lebenslauf-Builder.html` ist die komplette App in einer Datei. Per Mail, Messenger, Cloud oder USB-Stick weitergeben und per Doppelklick im Browser öffnen.
 - **Am PC** (Chrome, Edge, Firefox) sehr zuverlässig.
