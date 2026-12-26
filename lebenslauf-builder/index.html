@@ -693,7 +693,7 @@ body .mobile-bar button.on i { background: var(--accent-bg); }
 #cv-page .pg-sp { display: none; }
 @media print {
   html, body { height: auto; overflow: visible; background: #fff; }
-  .sidebar, .editor, .preview-bar, .modal-bg, .mobile-bar { display: none !important; }
+  .sidebar, .editor, .preview-bar, .modal-bg, .mobile-bar, .toast { display: none !important; }
   .app { display: block; height: auto; padding: 0; }
   #cv-scale { width: auto !important; height: auto !important; }
   #cv-page { transform: none !important; }
@@ -984,6 +984,7 @@ const DEFAULT_CV = {
   "template": "single",
   "headerStyle": "clean",
   "showPhoto": true,
+  "onePage": true,
   "sectionSizes": {},
   "scale": 100,
   "spacing": "normal"
@@ -2220,6 +2221,9 @@ function pageStarts() {
   return starts;
 }
 function pageCount() { return 1 + pageStarts().length; }
+// Reserve für den Druck: andere Browser und Schriften brechen minimal anders um als die Vorschau
+const FIT_RESERVE = 6;
+function fitsOnePage() { return pageCount() === 1 && contentHeight() + FIT_RESERVE <= PAGE_H - marginBottom() * MM - printShift(); }
 function drawPageGuides() {
   const page = document.getElementById('cv-page');
   if (!page) return 1;
@@ -2277,23 +2281,42 @@ function fitOnePage() {
   renderCV(); renderEditor();
   return ok;
 }
+// Vor dem PDF-Export: knapp überstehende Lebensläufe automatisch auf 1 Seite bringen (abschaltbar)
+function ensureOnePage(hint = '') {
+  if (!onePageOn() || fitsOnePage()) return false;
+  const before = CV.design, overflowed = pageCount() > 1;
+  if (!fitOnePage()) { fitMsg = null; renderEditor(); return false; }
+  if (!overflowed) return false;
+  toast(`PDF auf 1 Seite eingepasst (Größe ${String(cvScale()).replace('.', ',')} %). ${hint}`.trim(), { ms: 12000, label: 'Mehrere Seiten erlauben', action: () => {
+    CV.design = { ...before, onePage: false }; fitMsg = null; renderCV(); renderEditor();
+  } });
+  return true;
+}
+function onePageOn() { return CV.design.onePage !== false; }
+function setOnePage(on) { CV.design.onePage = on; renderCV(); renderEditor(); document.getElementById('one-page').focus(); }
 function fitTry() {
-  if (pageCount() === 1) { fitMsg = { type: 'ok', text: 'Passt bereits auf 1 Seite.' }; return true; }
-  const before = { margins: { ...(CV.design.margins || {}) } };
+  if (fitsOnePage()) { fitMsg = { type: 'ok', text: 'Passt bereits auf 1 Seite.' }; return true; }
+  const before = { margins: { ...(CV.design.margins || {}) } }, onePage = pageCount() === 1;
   const mb = marginBottom(), small = Math.min(mb, 8);
   // 1) Nur den unteren Rand verkleinern (Text bleibt gleich groß), z. B. wenn wenige Pixel überstehen
   for (let m = mb - 1; m >= small; m -= 1) {
     CV.design.margins = { ...before.margins, bottom: m }; renderCV();
-    if (pageCount() === 1) { fitMsg = { type: 'ok', text: `Eingepasst: unterer Rand ${m} mm, Text unverändert.` }; return true; }
+    if (fitsOnePage()) { fitMsg = { type: 'ok', text: `Eingepasst: unterer Rand ${m} mm, Text unverändert.` }; return true; }
   }
-  // 2) Größe und Abstände, mit ursprünglichem, danach mit kleinerem Rand
+  CV.design.margins = before.margins;
+  // 2) Gewählte Abstände behalten und nur so weit verkleinern wie nötig
+  for (let s = cvScale() - 0.5; s >= FIT_MIN; s -= 0.5) {
+    CV.design.scale = s; renderCV();
+    if (fitsOnePage()) { fitMsg = { type: 'ok', text: `Eingepasst: Größe ${s} %, Abstände ${SPACINGS[cvSpacing()]}.` }; return true; }
+  }
+  // 3) Größe und Abstände, mit ursprünglichem, danach mit kleinerem Rand
   for (const margins of [before.margins, { ...before.margins, bottom: small, top: Math.min(marginTop(), 8) }]) {
     CV.design.margins = margins;
     for (const sp of ['normal', 'compact', 'tight']) {
       for (let s = 100; s >= FIT_MIN; s -= 2.5) {
         CV.design.spacing = sp; CV.design.scale = s;
         renderCV();
-        if (pageCount() === 1) {
+        if (fitsOnePage()) {
           const r = margins === before.margins ? '' : `, Ränder oben/unten ${marginTop()}/${marginBottom()} mm`;
           fitMsg = { type: 'ok', text: `Eingepasst: Größe ${s} %, Abstände ${SPACINGS[sp]}${r}.` };
           return true;
@@ -2301,6 +2324,7 @@ function fitTry() {
       }
     }
   }
+  if (onePage) { fitMsg = { type: 'ok', text: 'Passt bereits auf 1 Seite.' }; return false; }
   const need = pageCount();
   const longest = longestSections();
   fitMsg = { type: 'err', text: `Passt auch bei kleinster lesbarer Größe nicht auf 1 Seite (es wären ${need} Seiten). Kürze am besten ${longest.join(' oder ')}, oder blende unter „Abschnitte verwalten“ Abschnitte aus.` };
@@ -2321,6 +2345,8 @@ function pageSizeEditorHtml() {
       <button class="save-btn" id="fit-btn" onclick="fitOnePage()">Auf 1 Seite einpassen</button>
       <button class="add-btn" id="eq-btn" style="border-style:solid" onclick="equalizeSections()">Alle gleich groß</button>
     </div>
+    <div class="toggle-row"><div><div class="toggle-label">PDF automatisch auf 1 Seite</div><div class="toggle-sub">Verkleinert beim Export höchstens bis ${FIT_MIN} %</div></div>
+      <button type="button" class="tog${onePageOn() ? ' on' : ''}" id="one-page" role="switch" aria-checked="${onePageOn()}" aria-label="PDF automatisch auf 1 Seite" onclick="setOnePage(!onePageOn())"><span class="tog-knob"></span></button></div>
     ${fitMsg ? `<div class="msg ${fitMsg.type}" id="fit-msg" role="status">${esc(fitMsg.text)}</div>` : ''}
     <div class="jb-sub" style="margin-top:6px">„Alle gleich groß“ setzt Einzelgrößen aus „Abschnitte verwalten“ zurück.</div>
     <div class="sec-divider">Seitenränder</div>
@@ -2950,7 +2976,7 @@ function normalizeCV(d) {
   out.design = { ...base.design,
     accent: /^#[0-9a-f]{6}$/i.test(ds.accent) ? ds.accent : base.design.accent, font: CV_FONTS.includes(ds.font) ? ds.font : base.design.font,
     template: /^[a-z-]{1,20}$/i.test(ds.template) ? ds.template : base.design.template, headerStyle: /^[a-z-]{1,20}$/i.test(ds.headerStyle) ? ds.headerStyle : base.design.headerStyle,
-    showPhoto: ds.showPhoto !== false, scale: nNum(ds.scale, 50, 150, 100), spacing: ['normal', 'compact', 'tight'].includes(ds.spacing) ? ds.spacing : 'normal',
+    showPhoto: ds.showPhoto !== false, onePage: ds.onePage !== false, scale: nNum(ds.scale, 50, 150, 100), spacing: ['normal', 'compact', 'tight'].includes(ds.spacing) ? ds.spacing : 'normal',
     sectionSizes: isObj(ds.sectionSizes) ? nPick(ds.sectionSizes, Object.keys(base.sections), v => nNum(v, 50, 150, 100)) : {} };
   if (Array.isArray(ds.sectionOrder)) out.design.sectionOrder = [...new Set(ds.sectionOrder)].filter(k => Object.keys(base.sections).includes(k));
   if (isObj(ds.margins)) out.design.margins = nPick(ds.margins, ['top', 'bottom', 'side'], v => nNum(v, 0, 40, null));
@@ -4322,11 +4348,13 @@ function resolveConflict(mine) {
 async function downloadPDF() {
   liveFlush();
   if (isBlankCV(CV)) { toast('Dein Lebenslauf ist noch leer. Fülle zuerst ein paar Felder aus.', { ms: 4000 }); return; }
-  if (MODE === 'web') { toast('Im Druckdialog „Als PDF speichern“ wählen. Erscheinen trotzdem Datum oder Adresse: unter „Weitere Einstellungen“ die Kopf- und Fußzeilen abwählen.'); printCV(); return; }
+  const hint = MODE === 'web' ? 'Im Druckdialog „Als PDF speichern“ wählen. Erscheinen trotzdem Datum oder Adresse: unter „Weitere Einstellungen“ die Kopf- und Fußzeilen abwählen.' : '';
+  const fitted = ensureOnePage(hint);
+  if (MODE === 'web') { if (!fitted) toast(hint); printCV(); return; }
   const btn = document.getElementById('pdf-btn'), label = btn.innerHTML;
   btn.textContent = 'Erstelle PDF …'; btn.disabled = true;
   try {
-    const r = await fetch('api/pdf', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(CV) });
+    const r = await fetch('api/pdf' + (onePageOn() ? '?fit=1' : ''), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(CV) });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const url = URL.createObjectURL(await r.blob());
     const a = document.createElement('a');
