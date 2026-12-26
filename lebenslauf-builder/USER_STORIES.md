@@ -458,5 +458,10 @@ Als Bewerber:in möchte ich, dass mein PDF nach späteren Änderungen nicht wied
 - Passt es auch dann nicht, bleibt das Layout unverändert. Unter „Design & Layout“ oder direkt in der Meldung lässt sich die Automatik abschalten.
 - Hinweise der App werden nicht mitgedruckt.
 
+**US-81 PDF in Safari**
+Als Bewerber:in mit Mac, iPhone oder iPad möchte ich ein sauberes PDF ohne zweite Seite und ohne Browser-Kopfzeilen.
+- Ohne Server erzeugt die App das PDF in Safari direkt aus der Vorschau, ohne Druckdialog: echter Text, gleiche Seitenzahl, Umbrüche und Ränder.
+- Enthält der Lebenslauf Zeichen, die den PDF-Standardschriften fehlen (z. B. ş oder Emojis), öffnet sich wie bisher der Druckdialog.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.

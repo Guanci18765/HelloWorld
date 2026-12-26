@@ -293,7 +293,8 @@ html, body { height: 100%; overflow: hidden; font-family: -apple-system, BlinkMa
 #cv-page .cve-desc { font-size: .98em; margin-top: .3em; white-space: pre-line; }
 #cv-page .cve-ul { margin: .3em 0 0; padding-left: 1.25em; }
 #cv-page .cve-ul li { margin-bottom: var(--g-li); }
-#cv-page .cvg { column-count: 2; column-gap: 0; }
+#cv-page .cvg { display: flex; align-items: flex-start; }     /* kein column-count: Safari ignoriert Spalten beim Drucken */
+#cv-page .cvg-c { width: 50%; }
 #cv-page .cvg-i { display: grid; grid-template-columns: 1fr 1fr; break-inside: avoid; margin-bottom: calc(var(--g-entry) * .6); font-size: .98em; }
 #cv-page .cvg-l { color: #888; }
 #cv-page .cv-placeholder { color: #ccc; font-size: 1.1em; text-align: center; padding: 8em 2em; line-height: 1.8; }
@@ -1809,7 +1810,8 @@ function renderCV() {
     ${sub ? `<div class="cve-s">${esc(sub)}</div>` : ''}
     ${desc ? `<div class="cve-desc">${descHtml(desc)}</div>` : ''}
   </div>`;
-  const grid = items => `<div class="cvg">${items.map(([n, l]) => `<div class="cvg-i"><span>${esc(n)}</span><span class="cvg-l">${esc(l)}</span></div>`).join('')}</div>`;
+  const cells = items => `<div class="cvg-c">${items.map(([n, l]) => `<div class="cvg-i"><span>${esc(n)}</span><span class="cvg-l">${esc(l)}</span></div>`).join('')}</div>`;
+  const grid = items => { const half = Math.ceil(items.length / 2); return `<div class="cvg">${cells(items.slice(0, half))}${cells(items.slice(half))}</div>`; };
 
   const parts = {};
   if (sec.summary && CV.summary.text)
@@ -2050,6 +2052,121 @@ function toast(msg, { ms = 8000, label = '', action = null } = {}) {
 function pdfTitle() {
   const n = (CV.personal.name || '').replace(/[^\wäöüÄÖÜß -]+/g, '').trim().replace(/\s+/g, '_');
   return (n ? n + '_' : '') + 'Lebenslauf';
+}
+// ══ PDF DIREKT IM BROWSER (Safari/iOS) ══
+// Safaris Druck verschiebt Inhalte und ergänzt Kopfzeilen. Deshalb wird die Vorschau 1:1 als PDF mit echtem Text geschrieben.
+const IS_WEBKIT = /Apple/.test(navigator.vendor || '');
+const CP1252 = '€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ';
+function pdfHex(t) {                             // null: Zeichen fehlt in den PDF-Standardschriften (z. B. ş, Emoji)
+  let h = '';
+  for (const c of t.normalize('NFC').replace(/[\u2000-\u200a\u202f]/g, ' ').replace(/[\u2010\u2011]/g, '-').replace(/[\u200b\u200d\ufeff\u00ad]/g, '')) {
+    const n = c.codePointAt(0), i = CP1252.indexOf(c), b = i >= 0 ? 128 + i : (n >= 32 && n < 127) || (n >= 160 && n < 256) ? n : -1;
+    if (b < 0) return null;
+    h += b.toString(16).padStart(2, '0');
+  }
+  return h;
+}
+function textLines(root) {
+  const lines = [], walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), range = document.createRange();
+  for (let node; (node = walk.nextNode());) {
+    if (!node.data.trim() || node.parentElement.closest('.pg-guide')) continue;
+    let line = null, i = 0;
+    for (const ch of node.data) {
+      range.setStart(node, i); range.setEnd(node, i += ch.length);
+      const b = range.getBoundingClientRect();
+      if (!b.width || ch === '\n') continue;
+      if (!line || b.left < line.right - b.height || b.top > line.top + b.height / 2) lines.push(line = { el: node.parentElement, text: '', left: b.left, top: b.top, height: b.height });
+      line.text += ch; line.right = b.right;
+    }
+  }
+  return lines;
+}
+function jpegOf(w, h, draw) {
+  const c = document.createElement('canvas'), x = c.getContext('2d');
+  c.width = w; c.height = h; x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); draw(x);
+  return { w, h, data: atob(c.toDataURL('image/jpeg', .92).split(',')[1]) };
+}
+function buildPdf() {
+  const page = document.getElementById('cv-page'), app = document.getElementById('app');
+  const starts = pageStarts(), shift = printShift(), hidden = !page.offsetParent;
+  if (hidden) app.classList.add('measuring');
+  try {
+    const box = page.getBoundingClientRect(), k = box.width / page.offsetWidth, PT = 595.28 / page.offsetWidth, H = 841.89;
+    const pages = [[], ...starts.map(() => [])], images = [], ctx = document.createElement('canvas').getContext('2d');
+    const f = n => String(Math.round(n * 1000) / 1000);
+    const X = x => (x - box.left) / k * PT;
+    const pageAt = y => starts.filter(p => p <= (y - box.top) / k + 0.5).length;
+    const Y = (y, n) => H - ((y - box.top) / k + (n ? marginTop() * MM - starts[n - 1] : shift)) * PT;
+    const rgb = c => (c.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map(v => f(v / 255)).join(' ');
+    const image = (el, img) => {
+      const b = el.getBoundingClientRect(), n = pageAt(b.top + b.height / 2), w = b.width / k * PT, h = b.height / k * PT;
+      images.push(img);
+      pages[n].push(`q ${f(w)} 0 0 ${f(h)} ${f(X(b.left))} ${f(Y(b.bottom, n))} cm /I${images.length} Do Q`);
+    };
+    for (const l of textLines(page)) {
+      const cs = getComputedStyle(l.el), px = parseFloat(cs.fontSize), bold = Number(cs.fontWeight) >= 600;
+      const text = (cs.textTransform === 'uppercase' ? l.text.toUpperCase() : l.text).trimEnd(), hex = pdfHex(text);
+      if (hex === null) return null;
+      if (!hex) continue;
+      const trail = l.text.length - l.text.trimEnd().length, serif = /^["']?(georgia|times)/i.test(cs.fontFamily), tc = parseFloat(cs.letterSpacing) || 0;
+      ctx.font = `${cs.fontWeight} ${px}px ${cs.fontFamily}`;
+      const m = ctx.measureText(text), asc = m.fontBoundingBoxAscent, desc = m.fontBoundingBoxDescent;
+      const width = (l.right - l.left) / k - (trail ? ctx.measureText(' ').width * trail : 0);
+      ctx.font = `${bold ? 700 : 400} 100px ${serif ? '"Times New Roman", Times' : 'Helvetica, Arial'}`;
+      const natural = ctx.measureText(text).width * px / 100 + tc * hex.length / 2;
+      const n = pageAt(l.top + l.height / 2), base = l.top + (l.height / k - asc - desc) / 2 * k + asc * k;
+      pages[n].push(`BT ${rgb(cs.color)} rg /${(serif ? 'T' : 'H') + (bold ? 'B' : '')} ${f(px * PT)} Tf ${f(tc * PT)} Tc ${f(100 * width / natural)} Tz ${f(X(l.left))} ${f(Y(base, n))} Td <${hex}> Tj ET`);
+    }
+    page.querySelectorAll('.cvs-t').forEach(t => {
+      const b = t.getBoundingClientRect(), n = pageAt(b.top + b.height / 2), y = f(Y(b.bottom - k / 2, n));
+      pages[n].push(`q ${rgb(getComputedStyle(t).borderBottomColor)} RG .7 w 1 J [0 1.9] 0 d ${f(X(b.left))} ${y} m ${f(X(b.right))} ${y} l S Q`);
+    });
+    page.querySelectorAll('.cve-ul li').forEach(li => {
+      const cs = getComputedStyle(li), px = parseFloat(cs.fontSize), b = li.getBoundingClientRect();
+      const cy = b.top + parseFloat(cs.lineHeight) / 2 * k, n = pageAt(cy), x = f(X(b.left - px * .78 * k)), y = f(Y(cy, n));
+      pages[n].push(`q ${rgb(cs.color)} RG ${f(px * .34 * PT)} w 1 J ${x} ${y} m ${x} ${y} l S Q`);
+    });
+    page.querySelectorAll('.cvh-c svg').forEach(svg => image(svg, jpegOf(96, 96, x => {
+      x.scale(4, 4); x.fillStyle = '#222'; x.fill(new Path2D(svg.querySelector('path').getAttribute('d')));
+    })));
+    const photo = page.querySelector('.cvh-photo');
+    if (photo && photo.naturalWidth) image(photo, jpegOf(480, 480, x => {
+      const w = photo.naturalWidth, h = photo.naturalHeight, side = Math.min(w, h);
+      x.beginPath(); x.arc(240, 240, 240, 0, 7); x.clip(); x.drawImage(photo, (w - side) / 2, (h - side) / 2, side, side, 0, 0, 480, 480);
+    }));
+
+    const fonts = { H: 'Helvetica', HB: 'Helvetica-Bold', T: 'Times-Roman', TB: 'Times-Bold' }, objs = ['', ''];
+    const add = o => objs.push(o), stream = (dict, data) => add(`<< ${dict} /Length ${data.length} >>\nstream\n${data}\nendstream`);
+    const fontRefs = Object.entries(fonts).map(([id, name]) => `/${id} ${add(`<< /Type /Font /Subtype /Type1 /BaseFont /${name} /Encoding /WinAnsiEncoding >>`)} 0 R`).join(' ');
+    const imgRefs = images.map((im, i) => `/I${i + 1} ${stream(`/Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode`, im.data)} 0 R`).join(' ');
+    const kids = pages.map(ops => {
+      const c = stream('', ops.join('\n'));
+      return add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << ${fontRefs} >> /XObject << ${imgRefs} >> >> /Contents ${c} 0 R >>`) + ' 0 R';
+    });
+    objs[0] = '<< /Type /Catalog /Pages 2 0 R /Lang (de) >>';
+    objs[1] = `<< /Type /Pages /Kids [${kids.join(' ')}] /Count ${kids.length} >>`;
+    const title = [...pdfTitle().replace(/_/g, ' ')].map(c => c.charCodeAt(0).toString(16).padStart(4, '0')).join('');
+    const info = add(`<< /Title <feff${title}> /Producer (Lebenslauf Builder) >>`);
+    let out = '%PDF-1.4\n%\xe2\xe3\xcf\xd3\n';
+    const offsets = objs.map((o, i) => { const at = out.length; out += `${i + 1} 0 obj\n${o}\nendobj\n`; return at; }), xref = out.length;
+    out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R /Info ${info} 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    return Uint8Array.from(out, c => c.charCodeAt(0));
+  } finally { if (hidden) app.classList.remove('measuring'); }
+}
+function saveBlob(blob) {
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = pdfTitle() + '.pdf';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 15000);
+}
+async function directPdf() {                        // false: nicht möglich, dann Druckdialog
+  if (!IS_WEBKIT || window.self !== window.top) return false;
+  let bytes = null;
+  const photo = document.querySelector('#cv-page .cvh-photo');
+  if (photo) await photo.decode().catch(() => {});        // nach dem Einpassen neu eingesetzt, evtl. noch nicht geladen
+  try { bytes = buildPdf(); } catch (e) { console.warn('PDF direkt erzeugen:', e); }
+  if (bytes) saveBlob(new Blob([bytes], { type: 'application/pdf' }));
+  return !!bytes;
 }
 function printCV() {
   if (window.self !== window.top) toast('In der Chat-Vorschau ist Drucken blockiert: Datei herunterladen, lokal im Browser öffnen und dort auf „PDF / Drucken“ klicken (Ziel: Als PDF speichern).');
@@ -4345,24 +4462,23 @@ function resolveConflict(mine) {
 }
 
 // ══ PDF (Server: echter Text, ATS-tauglich · ohne Server: Druckdialog) ══
+const PRINT_HINT = 'Im Druckdialog „Als PDF speichern“ wählen. Erscheinen trotzdem Datum oder Adresse: unter „Weitere Einstellungen“ die Kopf- und Fußzeilen abwählen.';
 async function downloadPDF() {
   liveFlush();
   if (isBlankCV(CV)) { toast('Dein Lebenslauf ist noch leer. Fülle zuerst ein paar Felder aus.', { ms: 4000 }); return; }
-  const hint = MODE === 'web' ? 'Im Druckdialog „Als PDF speichern“ wählen. Erscheinen trotzdem Datum oder Adresse: unter „Weitere Einstellungen“ die Kopf- und Fußzeilen abwählen.' : '';
-  const fitted = ensureOnePage(hint);
-  if (MODE === 'web') { if (!fitted) toast(hint); printCV(); return; }
+  const fitted = ensureOnePage(MODE === 'web' && !IS_WEBKIT ? PRINT_HINT : '');
+  if (MODE === 'web') {
+    if (await directPdf()) { if (!fitted) toast('PDF erstellt. Du findest es bei deinen Downloads.', { ms: 5000 }); return; }
+    if (!fitted || IS_WEBKIT) toast(PRINT_HINT);
+    printCV(); return;
+  }
   const btn = document.getElementById('pdf-btn'), label = btn.innerHTML;
   btn.textContent = 'Erstelle PDF …'; btn.disabled = true;
   try {
     const r = await fetch('api/pdf' + (onePageOn() ? '?fit=1' : ''), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(CV) });
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    const url = URL.createObjectURL(await r.blob());
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = pdfTitle() + '.pdf';
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 15000);
-  } catch (e) { toast('Das PDF vom Server hat nicht geklappt. Wähle im Druckdialog „Als PDF speichern“.'); printCV(); }
+    saveBlob(await r.blob());
+  } catch (e) { if (!await directPdf()) { toast('Das PDF vom Server hat nicht geklappt. Wähle im Druckdialog „Als PDF speichern“.'); printCV(); } }
   finally { btn.innerHTML = label; btn.disabled = false; }
 }
 
