@@ -2387,7 +2387,7 @@ def t69(b):
     with ta.MockBA([], {}) as ba, server(env={**ba.env, "AUTO_EMBEDDER": "hash"}) as (base, data):
         ba.adzuna = [{"id": "4711", "title": "Werkstudent DevOps (m/w/d)", "company": {"display_name": "Delta GmbH"},
                       "location": {"display_name": "Hamburg"}, "redirect_url": "https://www.adzuna.de/land/ad/4711",
-                      "created": "2026-12-14T08:00:00Z", "description": "Python, Docker und Linux im DevOps-Team"}]
+                      "created": time.strftime("%Y-%m-%dT08:00:00Z"), "description": "Python, Docker und Linux im DevOps-Team"}]
         ba.arbeitnow = [{"slug": "python-dev-hh", "title": "Python Developer", "company_name": "Epsilon", "location": "Hamburg",
                          "remote": False, "url": "https://www.arbeitnow.com/jobs/python-dev-hh", "tags": ["Python"],
                          "description": "<p>Backend mit Python</p>", "created_at": int(time.time())}]
@@ -2474,7 +2474,8 @@ def t70(b):
 def t71(b):
     sys.path.insert(0, str(ROOT / "tests")); import test_auto as ta
     J = {"Content-Type": "application/json"}
-    with ta.MockBA(ta.BA_OFFERS, ta.BA_DETAILS) as ba, ta.MockGemini() as g, \
+    offers = [{**o, "veroeffentlichungszeitraum": {"von": time.strftime("%Y-%m-%d")}} for o in ta.BA_OFFERS]    # sonst nach 14 Tagen als zu alt gefiltert
+    with ta.MockBA(offers, ta.BA_DETAILS) as ba, ta.MockGemini() as g, \
             server(env={**ba.env, "AUTO_EMBEDDER": "hash", "GEMINI_BASE_URL": g.url}) as (base, data):
         http("PUT", base + "/api/auto/keys", json.dumps({"gemini": "AIza-test-gemini-1234"}).encode(), J)
         prov = {"audit": {"provider": "gemini", "model": "gemini-3.8-flash"}}
