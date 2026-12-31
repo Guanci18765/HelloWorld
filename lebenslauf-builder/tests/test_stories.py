@@ -2289,6 +2289,9 @@ def t66(b):
             pg.set_viewport_size({"width": w, "height": 900})
             if w <= 900: pg.evaluate("setView('edit')")
             assert no_hscroll(pg), f"horizontales Scrollen bei {w}px"
+        job.locator(".rq-letter-layout").click(); pg.locator(".cvl-body").wait_for(state="attached")             # Text im Anschreiben-Layout
+        l = pg.evaluate("CV.letter"); assert (l["company"], l["intro"]) == ("Alpha GmbH", "mit Python und Docker arbeite ich täglich."), l
+        assert txt(pg).count("Sehr geehrte") == 1 and pg.evaluate("letterMissing()") == [] and pg.evaluate("currentNav") == "letter"
         assert not errs, errs; ctx.close()
 
 
@@ -2881,6 +2884,74 @@ def t81(b):
         ctx, pg, errs = open_web(b, pages, w=390, h=844, mobile=True, init_script=safari); pg.evaluate(load, cv)
         pg.evaluate("setView('edit')"); assert len(export(pg, lambda pg: pg.evaluate("downloadPDF()")).pages) == pg.evaluate("pageCount()")
         assert pg.evaluate("window.__p") == 0 and not errs, errs; ctx.close()
+
+
+@story("US-82", "Anschreiben im klaren Stil: Anschrift, Anrede, Textbausteine, eigenes PDF mit und ohne Server")
+def t82(b):
+    load = "c => { CV = normalizeCV(c); renderCV(); renderEditor(); }"
+    def words(body):
+        f = Path(tempfile.mkdtemp()) / "a.pdf"; f.write_bytes(body)
+        run = lambda *a: subprocess.run(["pdftotext", *a, str(f), "-"], capture_output=True, text=True).stdout
+        mm = 25.4 / 72
+        return " ".join(run().split()), [(w, float(x) * mm, float(y) * mm) for x, y, w in re.findall(r'xMin="([\d.]+)" yMin="([\d.]+)"[^>]*>([^<]+)<', run("-bbox"))]
+    def fill(pg):
+        pg.click("#nb-letter")
+        for k, v in {"company": "Beispiel & Söhne GmbH", "contactTitle": "Dr.", "contactFirst": "Erik", "contactLast": "Zimmermann",
+                     "street": "Musterstraße 100", "city": "80331 München", "job": "Business Analyst"}.items():
+            pg.fill(f"#cl-{k}", v)
+        pg.select_option("#cl-salutation", "Herr")
+        pg.wait_for_function("document.querySelector('#cv-page').textContent.includes('Sehr geehrter Herr Dr. Zimmermann,')")
+    def check(body):
+        text, pos = words(body)
+        assert pdf_pages(body)[0] == 1
+        for need in ("Max Mustermann", "Herrn Dr. Erik Zimmermann", "Musterstraße 100", "80331 München", "Bewerbung als Business Analyst",
+                     "Sehr geehrter Herr Dr. Zimmermann,", "als Business Analyst bei Beispiel & Söhne GmbH bewerben", "Freundliche Grüße"):
+            assert need in text, (need, text)
+        assert "BERUFSERFAHRUNG" not in text.upper().split("SEHR GEEHRTER")[0] and "{" not in text and "[" not in text, text
+        x, y = next((x, y) for w, x, y in pos if w == "Herrn")                                    # Sichtfenster DIN lang: 20–105 mm / 45–90 mm
+        assert 24 <= x <= 27 and 62 <= y <= 90, (x, y)
+        assert all(y < 90 for w, _, y in pos if w == "80331")
+    with server() as (base, _):
+        put_cv(base, SEED_CV)
+        ctx, pg, errs = open_app(b, base); pg.wait_for_selector(".cvh-name")
+        assert pg.evaluate("CV.letter") is None, "alte Lebensläufe bleiben unverändert"
+        pg.click("#nb-letter"); assert pg.inner_text("#prev-title") == "Anschreiben" and pg.evaluate("CV.letter") is None
+        assert "[Firma]" in txt(pg) and "Sehr geehrte Damen und Herren," in txt(pg)
+        pg.click("#pdf-btn"); assert "fehlt noch: Stelle, Firma" in pg.inner_text(".toast"), pg.inner_text(".toast")
+        fill(pg)
+        with pg.expect_download() as d: pg.click("#pdf-btn")
+        assert d.value.suggested_filename == "Max_Mustermann_Anschreiben_Beispiel_Söhne_GmbH.pdf", d.value.suggested_filename
+        check(Path(d.value.path()).read_bytes())
+        pg.select_option("#clb-intro", "Initiativbewerbung"); assert "initiativ als Business Analyst" in txt(pg)
+        pg.evaluate("undo()"); assert "mit großem Interesse" in txt(pg) and "Zimmermann" in txt(pg)
+        pg.click("#clt-showDate"); assert pg.locator(".cvl-date").count() == 0
+        pg.fill("#cl-main", "Absatz eins <b>.\n\nAbsatz zwei."); pg.wait_for_function("document.querySelectorAll('.cvl-b').length === 8")
+        pg.fill("#cl-main", "Ein längerer Satz über meine Arbeit und meine Ergebnisse im Team. " * 32); pg.click("#cl-street"); pg.wait_for_timeout(600)
+        assert pg.evaluate("pageCount()") == 1 and float(pg.evaluate("document.querySelector('#cv-page').style.getPropertyValue('--cl-scale')")) < 1
+        with pg.expect_download() as d: pg.click("#pdf-btn")
+        assert pdf_pages(Path(d.value.path()).read_bytes())[0] == 1, "langer Brief bleibt auf 1 Seite"
+        design = pg.evaluate("JSON.stringify(CV.design)")
+        pg.click("#nb-personal"); assert pg.locator(".cvh-name").count() == 1 and pg.inner_text("#prev-title") == "Vorschau", "Lebenslauf ist zurück"
+        assert pg.evaluate("JSON.stringify(CV.design)") == design == json.dumps(pg.evaluate("normalizeCV(CV).design"), ensure_ascii=False, separators=(",", ":"))
+        pg.wait_for_timeout(1200); pg.reload(); pg.wait_for_selector(".cvh-name"); pg.click("#nb-letter")
+        assert pg.input_value("#cl-company") == "Beispiel & Söhne GmbH", "gespeichert"
+        pg.evaluate("CV.job = normalizeJob({ title: 'Data Engineer (m/w/d)', company: 'Neu AG', location: 'Kiel', requirements: [] }); renderEditor()")
+        pg.click("#cl-from-job"); t = txt(pg)
+        assert "Neu AG" in t and "Bewerbung als Data Engineer" in t and "(m/w/d)" not in t and "Zimmermann" not in t and "Musterstraße" not in t, t
+        s = pg.evaluate("splitLetter('Sehr geehrte Frau Dr. Meier,\\n\\nerstens.\\n\\nzweitens.\\n\\ndrittens.\\n\\nviertens.\\n\\nMit freundlichen Grüßen\\nMax')")
+        assert s == {"salutation": "Frau", "contactTitle": "Dr.", "contactLast": "Meier", "intro": "erstens.", "main": "zweitens.\n\ndrittens.", "motivation": "", "closing": "viertens."}, s
+        assert not errs, errs; ctx.close()
+    safari = "Object.defineProperty(navigator, 'vendor', { get: () => 'Apple Computer, Inc.' });"
+    with Pages() as pages:
+        ctx, pg, errs = open_web(b, pages, init_script="window.__p = 0; window.print = () => { window.__p++; };")
+        pg.evaluate(load, SEED_CV); fill(pg); pg.click("#pdf-btn"); poll(lambda: pg.evaluate("window.__p") == 1)
+        check(pg.pdf(prefer_css_page_size=True, print_background=True)); assert not errs, errs; ctx.close()
+        ctx, pg, errs = open_web(b, pages, init_script=safari); pg.evaluate(load, SEED_CV); fill(pg)
+        with pg.expect_download() as d: pg.click("#pdf-btn")
+        check(Path(d.value.path()).read_bytes()); assert not errs, errs; ctx.close()
+        ctx, pg, errs = open_web(b, pages, w=390, h=844, mobile=True); pg.evaluate(load, SEED_CV)
+        pg.evaluate("nav('letter')"); assert no_hscroll(pg); pg.evaluate("setView('prev')"); assert no_hscroll(pg) and pg.locator(".cvl-name").is_visible()
+        assert not errs, errs; ctx.close()
 
 
 # ───────── Runner ─────────

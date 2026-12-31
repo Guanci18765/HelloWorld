@@ -291,10 +291,11 @@ def usage_summary(db: Database) -> dict:
     return {"steps": steps, "totalUsd": round(sum(v["costUsd"] for v in steps.values()), 6)}
 
 
-def render_pdf(cv: dict, fit: bool = False) -> bytes:
+def render_pdf(cv: dict, fit: bool = False, letter: bool = False) -> bytes:
     """Rendert den Lebenslauf mit Chromium als A4-PDF (echter Text, ATS-tauglich).
     fit: angepasste Bewerbungs-Versionen möglichst auf 1 Seite bringen, wie „Auf 1 Seite einpassen“
-    (nur bis zur lesbaren Mindestgröße FIT_MIN; passt es nicht, bleibt das Layout unverändert)."""
+    (nur bis zur lesbaren Mindestgröße FIT_MIN; passt es nicht, bleibt das Layout unverändert).
+    letter: statt des Lebenslaufs das Anschreiben (cv["letter"]) rendern."""
     from playwright.sync_api import sync_playwright
 
     with jobs.BROWSER_LOCK, sync_playwright() as p:
@@ -302,12 +303,14 @@ def render_pdf(cv: dict, fit: bool = False) -> bytes:
         try:
             page = browser.new_page()
             page.goto((APP / "index.html").as_uri(), wait_until="domcontentloaded")
-            page.evaluate("cv => { CV = normalizeCV(cv); renderCV(); }", cv)   # fehlende Felder (alte Stände) mit Standardwerten
+            page.evaluate("([cv, doc]) => { docView = doc; CV = normalizeCV(cv); renderCV(); }", [cv, "letter" if letter else "cv"])   # fehlende Felder (alte Stände) mit Standardwerten
             try:
                 page.wait_for_function("document.fonts.status === 'loaded'", timeout=5000)
             except Exception:
                 pass
-            if fit:                                  # erst nach dem Laden der Schriften messen
+            if letter:                               # Schriften geladen: neu messen und einpassen
+                page.evaluate("renderCV()")
+            elif fit:                                # erst nach dem Laden der Schriften messen
                 page.evaluate("() => { renderCV(); if (pageCount() > 1) fitOnePage(); }")
             page.emulate_media(media="print")
             return page.pdf(format="A4", print_background=True, prefer_css_page_size=True)   # Ränder aus @page (Folgeseiten)
@@ -699,9 +702,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.split("?", 1)[0] != "/api/pdf":
             return self._json(404, {"error": "nicht gefunden"})
         def make(cv):
-            pdf = render_pdf(cv, fit="fit=1" in (urlsplit(self.path).query or "").split("&"))
+            query = (urlsplit(self.path).query or "").split("&")
+            letter = "doc=letter" in query
+            pdf = render_pdf(cv, fit="fit=1" in query, letter=letter)
             self._send(200, pdf, "application/pdf",
-                       {"Content-Disposition": 'attachment; filename="Lebenslauf.pdf"'})
+                       {"Content-Disposition": f'attachment; filename="{"Anschreiben" if letter else "Lebenslauf"}.pdf"'})
         self._api_write(make)
 
 
