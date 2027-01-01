@@ -9,7 +9,7 @@ Alternativ: [`Lebenslauf-Builder.html`](Lebenslauf-Builder.html) herunterladen u
 
 **Neue Version einspielen:** siehe [Updates installieren](#updates-installieren).
 
-ATS-optimierter Lebenslauf-Builder: Abschnitte auswählen und ausfüllen, ATS-Prüfung passend zur Stellenanzeige, Import alter Lebensläufe per KI, PDF-Export.
+ATS-optimierter Lebenslauf-Builder: Abschnitte auswählen und ausfüllen, ATS-Prüfung passend zur Stellenanzeige, Anschreiben aus Textbausteinen, Import alter Lebensläufe per KI, PDF-Export.
 
 ## So geht’s (Handy oder PC)
 1. Link oben öffnen.
@@ -25,12 +25,13 @@ Gut zu wissen: Der Lebenslauf wird nur im Browser gespeichert. Wer die Browserda
 |---|---|---|
 | Stellenanzeige | Text einfügen | Link oder Text |
 | PDF-Export | Druckdialog | echte PDF-Datei per Klick |
+| Anschreiben | mit Textbausteinen | Textbausteine, zusätzlich KI-Text aus der Review-Queue |
 | PDF-Import | mit Claude oder Gemini | alle Anbieter |
 | Handy ↔ PC | über Speichern/Laden | automatisch synchronisiert |
 
 ## Auf eine Seite bringen
 Unter **Design & Layout → Seite & Größe** (oder Klick auf den Seitenzähler oben in der Vorschau):
-- **Gesamtgröße** (85–115 %) ändert alle Abschnitte gleichzeitig.
+- **Gesamtgröße** (50–150 %) ändert alle Abschnitte gleichzeitig.
 - **Abstände**: Normal, Kompakt oder Eng.
 - **Auf 1 Seite einpassen** sucht die größte Einstellung, mit der alles auf eine A4-Seite passt. Klappt das nicht, zeigt die App die längsten Abschnitte an und lässt deine Einstellungen unverändert.
 - **PDF automatisch auf 1 Seite** (Standard: an) macht das beim Klick auf **PDF** von selbst und verkleinert dabei nur so weit wie nötig, höchstens bis 85 %. Für einen mehrseitigen Lebenslauf ausschalten.
@@ -40,6 +41,20 @@ Unter **Design & Layout → Seite & Größe** (oder Klick auf den Seitenzähler 
 
 ## Reihenfolge der Abschnitte
 Unter **Abschnitte verwalten** ziehst du Abschnitte am Griff an die gewünschte Stelle oder verschiebst sie mit den Pfeilen, z. B. Ausbildung hinter Fähigkeiten. Die Reihenfolge gilt für Vorschau und PDF und wird mit dem Lebenslauf gespeichert. **Standard-Reihenfolge** stellt den Ausgangszustand wieder her.
+
+## Anschreiben
+Unter **Zielstelle → Anschreiben** entsteht ein schlichter Brief: links Name und Beruf, rechts die Kontaktdaten, darunter Anschrift, Betreff, Anrede und Text. Solange der Bereich offen ist, zeigen Vorschau und **PDF**-Knopf das Anschreiben statt des Lebenslaufs. Das geht in der Web-App, in der HTML-Datei und mit Docker.
+1. **Empfänger** ausfüllen. Ist eine Stellenanzeige analysiert, übernimmt ein Knopf Firma, Ort und Stelle.
+2. **Anrede und Anschrift** passen automatisch zusammen: „Herr“ + „Dr.“ + „Zimmermann“ wird zu „Herrn Dr. … Zimmermann“ in der Anschrift und „Sehr geehrter Herr Dr. Zimmermann,“ im Brief. Ohne Ansprechperson steht dort „Sehr geehrte Damen und Herren,“, ohne Auswahl von Frau/Herr „Guten Tag Vorname Nachname,“.
+3. **Text**: Für Einleitung, Erfahrung, Motivation und Schluss gibt es je mehrere Textbausteine zum Auswählen und freien Bearbeiten.
+4. **PDF** klicken. Fehlt noch etwas, sagt die App vorher, was.
+
+- **Platzhalter** wie `{Firma}`, `{Stelle}`, `{Position}`, `{Arbeitgeber}`, `{Kenntnisse}` und `{Abschluss}` füllt die App aus deinen Angaben. Für die nächste Bewerbung reicht es, Firma und Stelle zu ändern. Fehlende Angaben stehen rot in der Vorschau.
+- **Betreff** und **Datum** lassen sich ausblenden. Leer gelassen steht dort „Bewerbung als …“ und das heutige Datum.
+- **Absender**: Im Brief steht dein Standort, oder deine volle Anschrift, wenn du sie im Anschreiben einträgst.
+- Die Anschrift liegt im Sichtfenster eines DIN-lang-Umschlags (DIN 5008, Form B). Etwas zu lange Briefe verkleinert die App auf eine Seite, höchstens bis 85 %.
+- Die Schriftart kommt aus **Design & Layout**. Das Anschreiben wird mit dem Lebenslauf gespeichert, gesichert und synchronisiert.
+- **Mit Docker**: In der Review-Queue überträgt **In Vorlage übernehmen** den KI-Text in dieses Layout. Beim E-Mail-Versand steht das Anschreiben weiterhin als Text in der E-Mail, das PDF davon wird nicht automatisch angehängt.
 
 ## Als Datei teilen
 `Lebenslauf-Builder.html` ist die komplette App in einer Datei. Per Mail, Messenger, Cloud oder USB-Stick weitergeben und per Doppelklick im Browser öffnen.
