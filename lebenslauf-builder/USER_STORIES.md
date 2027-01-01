@@ -470,5 +470,12 @@ Als Bewerber:in möchte ich ein schlichtes Anschreiben, in dem Anschrift, Anrede
 - Die Anschrift liegt im Sichtfenster (DIN 5008, Form B). Etwas zu lange Briefe werden auf eine Seite verkleinert.
 - Firma und Stelle lassen sich aus der Stellenanzeige übernehmen, mit Docker auch der KI-Text aus der Review-Queue. Rückgängig ist möglich.
 
+**US-83 KI-Einrichtung beim ersten Start**
+Als Einsteiger:in möchte ich beim ersten Öffnen einfach auswählen, ob und mit welcher KI ich arbeite.
+- Vor der ersten Nutzung fragt ein Fenster: Google Gemini (empfohlen), andere KI oder ohne KI. Es erscheint einmal pro Browser und nicht, wenn schon ein Key im Browser oder auf dem Server liegt.
+- Gemini und die anderen Anbieter haben eine nummerierte Anleitung mit direktem Link zur Key-Seite. Der Key wird vor dem Speichern getestet; ein abgelehnter Key wird nicht gespeichert.
+- Passt der Key erkennbar zu einem anderen Anbieter, nimmt die App diesen. Ist der Anbieter nur überlastet, lässt sich der Key trotzdem speichern.
+- Unter „KI & Import“ lässt sich die Einrichtung jederzeit erneut öffnen, solange kein Key hinterlegt ist.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.
