@@ -76,8 +76,10 @@ ICON_STUB = '.ti{font-style:normal}.ti-user::before{content:"u"}'
 # Jeder Browser-Kontext bekommt eine leere Antwort; einzelne Tests überschreiben das mit page.route.
 from playwright.sync_api import Browser as _Browser
 _orig_new_context = _Browser.new_context
-def _new_context(self, *a, **k):
+def _new_context(self, *a, first_start=False, **k):
     ctx = _orig_new_context(self, *a, **k)
+    if not first_start:                            # Einrichtungsfenster (US-83) gilt sonst als erledigt
+        ctx.add_init_script("{ const g = Storage.prototype.getItem; Storage.prototype.getItem = function (k) { return k === 'cv-ai-setup' ? '1' : g.call(this, k); }; }")
     ctx.route("https://api.languagetool.org/**", lambda r: r.fulfill(status=200, content_type="application/json",
               headers={"Access-Control-Allow-Origin": "*"}, body='{"matches": []}'))
     return ctx
@@ -353,7 +355,7 @@ def t13(b):
         pg.tap('.mobile-bar [data-v="nav"]'); pg.tap("#nb-personal")
         assert pg.evaluate("getComputedStyle(document.getElementById('pf-name')).fontSize") == "16px"
         pg.tap('.mobile-bar [data-v="nav"]'); pg.tap(".ats-btn"); pg.wait_for_selector("#ats-modal", state="visible")
-        mb = pg.locator(".modal-box").bounding_box(); assert mb["x"] >= 0 and mb["x"] + mb["width"] <= 391
+        mb = pg.locator("#ats-modal .modal-box").bounding_box(); assert mb["x"] >= 0 and mb["x"] + mb["width"] <= 391
         assert no_hscroll(pg) and not errs, errs; ctx.close()
         ctx, pg, errs = open_app(b, base, 820, 1180, mobile=True)   # Tablet hochkant = Tab-Layout
         pg.wait_for_selector(".cvh-name")
@@ -2953,6 +2955,64 @@ def t82(b):
         ctx, pg, errs = open_web(b, pages, w=390, h=844, mobile=True); pg.evaluate(load, SEED_CV)
         pg.evaluate("nav('letter')"); assert no_hscroll(pg); pg.evaluate("setView('prev')"); assert no_hscroll(pg) and pg.locator(".cvl-name").is_visible()
         assert not errs, errs; ctx.close()
+
+
+@story("US-83", "KI-Einrichtung beim ersten Start: ohne KI, Gemini mit Link, andere Anbieter")
+def t83(b):
+    def first(mock, url, w=1440, h=900, mobile=False, bridge=True):
+        ctx = b.new_context(first_start=True, viewport={"width": w, "height": h}, is_mobile=mobile, has_touch=mobile)
+        if bridge: bridge_ai(ctx, mock)
+        ctx.add_init_script("window.__AI_RETRY = [50, 50];")
+        pg = ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.goto(url, wait_until="domcontentloaded"); pg.wait_for_function("MODE !== 'unknown'")
+        return ctx, pg, errs
+    stored = "localStorage.getItem('cv-ai-settings') || sessionStorage.getItem('cv-ai-settings')"
+    gkey = "AQ.Ab8-test_key-1234567890"
+    with Pages() as pages, MockClaude() as mock:
+        ctx, pg, errs = first(mock, pages.url); pg.wait_for_selector("#ob-modal .ob-opt")               # ohne KI
+        assert pg.locator(".ob-opt").count() == 3 and "Empfohlen" in pg.inner_text("#ob-gemini")
+        for _ in range(5): pg.keyboard.press("Tab")
+        assert pg.evaluate("document.getElementById('ob-box').contains(document.activeElement)"), "Tab bleibt im Fenster"
+        pg.click("#ob-none"); assert not pg.is_visible("#ob-modal") and pg.evaluate(stored) is None
+        pg.reload(); pg.wait_for_function("MODE === 'web'"); pg.wait_for_timeout(200)
+        assert not pg.is_visible("#ob-modal"), "fragt nur beim ersten Mal"
+        pg.click("#nb-ai"); pg.click("#ai-setup"); pg.click("#ob-gemini")                               # später doch mit Gemini
+        assert pg.get_attribute("#ob-link", "href") == "https://aistudio.google.com/apikey" and pg.get_attribute("#ob-link", "target") == "_blank"
+        pg.click("#ob-test"); assert "API-Key eingeben" in pg.inner_text("#ob-msg")
+        mock.mode = "e401"; pg.fill("#ob-key", gkey); pg.click("#ob-test"); pg.wait_for_selector("#ob-msg.err")
+        assert "nicht angenommen" in pg.inner_text("#ob-msg") and pg.input_value("#ob-key") == gkey and pg.evaluate(stored) is None and pg.evaluate("AI.key") == ""
+        assert pg.locator("#ob-anyway").count() == 0
+        mock.mode = "ok"; pg.press("#ob-key", "Enter"); pg.wait_for_selector("#ob-finish")
+        assert json.loads(pg.evaluate("localStorage.getItem('cv-ai-settings')"))["provider"] == "gemini" and "Google Gemini" in pg.inner_text("#ob-msg")
+        pg.click("#ob-finish"); assert "Dein Key ist aktiv" in pg.inner_text("#ai-state") and pg.locator("#ai-setup").count() == 0
+        assert not errs, errs; ctx.close()
+
+        ctx, pg, errs = first(mock, pages.url, w=390, h=844, mobile=True); pg.wait_for_selector("#ob-other")   # andere KI, Handy
+        pg.click("#ob-other"); assert no_hscroll(pg) and "platform.claude.com" in pg.get_attribute("#ob-link", "href")
+        pg.select_option("#ob-provider", "custom"); assert pg.locator("#ob-link").count() == 0 and pg.is_visible("#ob-base") and pg.is_visible("#ob-model")
+        pg.select_option("#ob-provider", "openai"); assert "platform.openai.com" in pg.get_attribute("#ob-link", "href")
+        n = len(mock.requests); pg.fill("#ob-key", "sk-ant-test-1234567890"); pg.uncheck("#ob-remember"); pg.click("#ob-test"); pg.wait_for_selector("#ob-finish")
+        assert [r["path"] for r in mock.requests[n:]] == ["/v1/messages"], "Claude-Key geht nur an Claude"
+        assert pg.evaluate("localStorage.getItem('cv-ai-settings')") is None and json.loads(pg.evaluate(stored))["provider"] == "anthropic"
+        assert not errs, errs; ctx.close()
+
+        ctx, pg, errs = first(mock, pages.url); pg.click("#ob-gemini"); mock.mode = "e500"               # überlastet: trotzdem speichern
+        pg.fill("#ob-key", gkey); pg.click("#ob-test"); pg.click("#ob-anyway"); assert "noch nicht getestet" in pg.inner_text("#ob-msg") and gkey in pg.evaluate(stored)
+        mock.mode = "ok"; assert not errs, errs; ctx.close()
+
+        ctx, pg, errs = first(mock, pages.url); held = []                                                # Schließen während des Tests
+        ctx.route("https://generativelanguage.googleapis.com/**", lambda r: held.append(r)); pg.click("#ob-gemini")
+        pg.fill("#ob-key", gkey); pg.click("#ob-test"); pg.wait_for_function("OB.busy"); pg.wait_for_timeout(200); pg.keyboard.press("Escape")
+        for r in held: r.abort()
+        pg.wait_for_function("AI.key === ''"); assert not pg.is_visible("#ob-modal") and pg.evaluate(stored) is None
+        assert not errs, errs; ctx.close()
+
+        with server(env=mock_env(mock)) as (base, _):                                                      # Docker ohne Server-Key
+            ctx, pg, errs = first(mock, base, bridge=False); pg.click("#ob-gemini"); pg.fill("#ob-key", gkey); pg.click("#ob-test"); pg.wait_for_selector("#ob-finish")
+            assert mock.last["path"].endswith(":generateContent"); pg.click("#ob-finish"); assert not errs, errs; ctx.close()
+        with server(env=mock_env(mock, ANTHROPIC_API_KEY="sk-server-key-123456")) as (base, _):             # Server hat schon einen Key
+            ctx, pg, errs = first(mock, base, bridge=False); pg.wait_for_timeout(300)
+            assert not pg.is_visible("#ob-modal"); assert not errs, errs; ctx.close()
 
 
 # ───────── Runner ─────────

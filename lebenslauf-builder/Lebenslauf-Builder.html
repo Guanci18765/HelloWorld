@@ -619,6 +619,27 @@ html.no-icons .preview-bar .lbl { display: inline; }
 .ats-big-ring { border-width: 5px; }
 .ats-check-body .atip { border-radius: 7px; }
 
+/* KI-Einrichtung beim ersten Start */
+#ob-modal .modal-box { max-width: 520px; }
+#ob-modal .modal-sub { color: var(--text2); line-height: 1.5; }
+.ob-opt { display: flex; gap: 13px; align-items: center; width: 100%; text-align: left; font: inherit; color: var(--text); background: #fff; border: 1.5px solid var(--border2); border-radius: 13px; padding: 14px; margin-top: 10px; cursor: pointer; transition: background .12s, border-color .12s; }
+.ob-opt:hover { border-color: var(--accent); background: var(--accent-bg); }
+.ob-opt.main { border-color: var(--accent); background: var(--accent-bg); }
+.ob-opt > i { font-size: 23px; color: var(--accent); flex-shrink: 0; }
+html.no-icons .ob-opt > i { display: none; }
+.ob-opt b { display: block; font-size: 14.5px; }
+.ob-opt small { display: block; font-size: 12.5px; line-height: 1.45; color: var(--text2); margin-top: 2px; }
+.ob-tag { display: inline-block; margin-left: 7px; padding: 2px 8px; border-radius: 99px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 700; vertical-align: 1px; }
+.ob-steps { list-style: none; counter-reset: ob; }
+.ob-steps > li { counter-increment: ob; position: relative; padding: 0 0 18px 40px; font-size: 13.5px; line-height: 1.5; }
+.ob-steps > li::before { content: counter(ob); position: absolute; left: 0; top: -2px; width: 27px; height: 27px; border-radius: 50%; background: var(--accent-bg); color: var(--accent-text); font-weight: 700; font-size: 13px; display: flex; align-items: center; justify-content: center; }
+.ob-steps p { color: var(--text2); font-size: 12.5px; margin-top: 2px; }
+.ob-steps a.save-btn { text-decoration: none; margin-top: 9px; color: #fff; }
+.ob-steps .finput { margin-top: 7px; }
+.ob-check { display: flex; gap: 8px; align-items: center; font-size: 12.5px; margin-top: 10px; cursor: pointer; }
+.ob-note { font-size: 12px; line-height: 1.5; color: var(--text2); margin-top: 14px; }
+.ob-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 12px; }
+
 /* Handy-Tabs */
 body .mobile-bar { background: rgba(255,255,255,.94); -webkit-backdrop-filter: saturate(1.4) blur(12px); backdrop-filter: saturate(1.4) blur(12px); border-top: 1px solid var(--border); }
 body .mobile-bar button { color: var(--text3); font-weight: 600; font-size: 11px; }
@@ -964,6 +985,11 @@ body .mobile-bar button.on i { background: var(--accent-bg); }
     <div id="ats-checks"></div>
     <button class="modal-close" onclick="closeATS()">Schließen</button>
   </div>
+</div>
+
+<!-- KI-EINRICHTUNG (erster Start) -->
+<div id="ob-modal" class="modal-bg" style="display:none">
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="ob-title" tabindex="-1" id="ob-box"></div>
 </div>
 
 <!-- Hidden file input for load -->
@@ -2184,10 +2210,12 @@ function closeATS() {
   atsReturn = null;
 }
 document.addEventListener('keydown', e => {              // Dialog: Escape schließt, Tab bleibt drin
-  if (!atsOpen()) return;
-  if (e.key === 'Escape') { e.preventDefault(); closeATS(); return; }
+  const ob = obOpen();
+  if (!ob && !atsOpen()) return;
+  if (e.key === 'Escape') { e.preventDefault(); ob ? obClose() : closeATS(); return; }
   if (e.key !== 'Tab') return;
-  const box = document.querySelector('#ats-modal .modal-box'), f = [...box.querySelectorAll('button, a[href]')].filter(x => x.offsetParent);
+  const box = document.querySelector((ob ? '#ob-modal' : '#ats-modal') + ' .modal-box');
+  const f = [...box.querySelectorAll('button, a[href], input, select')].filter(x => x.offsetParent && !x.disabled);
   const a = document.activeElement, first = f[0], last = f[f.length - 1];
   if (!box.contains(a)) { e.preventDefault(); first.focus(); }
   else if (e.shiftKey && (a === first || a === box)) { e.preventDefault(); last.focus(); }
@@ -3149,14 +3177,15 @@ async function detectMode() {
   else { MODE = 'web'; JOB_STATUS = null; setSync('Lokal gespeichert'); }
   document.getElementById('ng-auto').style.display = MODE === 'server' && d.auto === true ? '' : 'none';
   if (currentNav === 'job' || currentNav === 'ai') renderEditor(true);
+  obMaybeStart();
 }
 
 // ══ KI-EINSTELLUNGEN (BYOK) – Key bleibt im Browser, wird nie mit dem Lebenslauf gespeichert ══
 const AI_KEY_STORE = 'cv-ai-settings';
 const AI_PROVIDERS = {
-  anthropic: { label: 'Anthropic Claude', model: 'claude-sonnet-5-5', keyHint: 'sk-ant-…', url: 'https://console.anthropic.com' },
+  anthropic: { label: 'Anthropic Claude', model: 'claude-sonnet-5-5', keyHint: 'sk-ant-…', url: 'https://platform.claude.com/keys/api-keys' },
   openai:    { label: 'OpenAI', model: 'gpt-5.6', keyHint: 'sk-…', url: 'https://platform.openai.com/api-keys' },
-  gemini:    { label: 'Google Gemini', model: 'gemini-3.8-flash', keyHint: 'AQ.… oder AIza…', url: 'https://aistudio.google.com/app/apikey' },
+  gemini:    { label: 'Google Gemini', model: 'gemini-3.8-flash', keyHint: 'AQ.… oder AIza…', url: 'https://aistudio.google.com/apikey' },
   custom:    { label: 'OpenAI-kompatibel (eigene URL)', model: '', keyHint: 'API-Key des Anbieters', url: '' },
 };
 function normModel(provider, model) {            // gleiches Ergebnis wie ai.normalize_model
@@ -3222,24 +3251,132 @@ async function aiSave(test) {
   saveAiSettings(); restoreChecks();
   if (!test) { aiMsg = { type: 'ok', text: AI.remember ? 'Gespeichert (auf diesem Gerät).' : 'Gespeichert (bis der Tab geschlossen wird).' }; renderEditor(); return; }
   aiBusy = true; aiMsg = { type: 'info', text: 'Teste Verbindung …' }; renderEditor();
-  if (MODE === 'web') {
-    const d = await webTest();
-    aiMsg = d.ok ? { type: 'ok', text: `Verbindung funktioniert (${d.ai.label} · ${d.ai.model}).` } : { type: 'err', text: d.error, retry: !!d.retry };
-    aiBusy = false; if (currentNav === 'ai') renderEditor();
-    return;
-  }
-  try {
-    const r = await fetch('api/ai/test', { method: 'POST', headers: { 'Content-Type': 'application/json', ...aiHeaders() }, body: '{}' });
-    let d = {}; try { d = await r.json(); } catch (e) {}
-    aiMsg = r.ok && d.ai ? { type: 'ok', text: `Verbindung funktioniert (${d.ai.label} · ${d.ai.model}).` } : { type: 'err', text: d.error || 'Fehler (HTTP ' + r.status + ')', retry: !!d.retry };
-  } catch (e) { aiMsg = { type: 'err', text: 'Der Server ist nicht erreichbar. KI-Funktionen brauchen den Docker-Server.' }; }
+  aiMsg = await aiTestMsg();
   aiBusy = false;
   if (currentNav === 'ai') renderEditor();
+}
+async function aiTestMsg() {                     // prüft AI mit einer Mini-Anfrage (Server oder direkt im Browser)
+  let d = {}, ok = false, status = 0;
+  if (MODE === 'web') { d = await webTest(); ok = !!d.ok; }
+  else {
+    try {
+      const r = await fetch('api/ai/test', { method: 'POST', headers: { 'Content-Type': 'application/json', ...aiHeaders() }, body: '{}' });
+      status = r.status; try { d = await r.json(); } catch (e) {}
+      ok = r.ok && !!d.ai;
+    } catch (e) { return { type: 'err', text: 'Der Server ist nicht erreichbar. KI-Funktionen brauchen den Docker-Server.' }; }
+  }
+  return ok ? { type: 'ok', text: `Verbindung funktioniert (${d.ai.label} · ${d.ai.model}).` } : { type: 'err', text: d.error || `Fehler (HTTP ${status})`, retry: !!d.retry };
 }
 function aiDelete() {
   if (!aiDelArmed) { aiDelArmed = true; renderEditor(true); setTimeout(() => { if (aiDelArmed) { aiDelArmed = false; if (currentNav === 'ai') renderEditor(true); } }, 3000); return; }
   aiDelArmed = false; AI = { provider: AI.provider, key: '', model: '', baseUrl: '', remember: true };
   saveAiSettings(); aiMsg = { type: 'ok', text: 'API-Key gelöscht.' }; restoreChecks(); renderEditor();
+}
+
+// ══ KI-EINRICHTUNG beim ersten Start: ohne KI, Gemini (empfohlen) oder anderer Anbieter ══
+const OB_KEY = 'cv-ai-setup';
+const OB_START = { step: 'choose', provider: 'gemini', key: '', model: '', baseUrl: '', remember: true, show: false, busy: false, msg: null };
+let OB = { ...OB_START }, obRun = 0, obReturn = null;
+function obOpen() { return document.getElementById('ob-modal').style.display !== 'none'; }
+function obMaybeStart() {                        // nur beim ersten Mal und nur, wenn noch keine KI eingerichtet ist
+  let done = false;
+  try { done = !!localStorage.getItem(OB_KEY); } catch (e) {}
+  if (!done && !aiAvailable()) obStart();
+}
+function obStart() {
+  closeATS();
+  OB = { ...OB_START }; obReturn = document.activeElement;
+  document.getElementById('ob-modal').style.display = 'flex';
+  obRender();
+}
+function obClose() {                             // Schließen ohne Key = ohne KI weitermachen
+  obRun++;
+  try { localStorage.setItem(OB_KEY, '1'); } catch (e) {}
+  document.getElementById('ob-modal').style.display = 'none';
+  OB = { ...OB_START };                          // eingetippten Key nicht im Speicher behalten
+  document.getElementById('ob-box').innerHTML = '';
+  if (obReturn && obReturn.isConnected) obReturn.focus({ preventScroll: true });
+  obReturn = null;
+}
+function obGo(step) {
+  obRun++;
+  OB = { ...OB_START, step, provider: step === 'other' ? 'anthropic' : 'gemini' };
+  obRender();
+}
+function obRead() {
+  const g = id => document.getElementById(id);
+  if (!g('ob-key')) return;
+  OB.key = g('ob-key').value.trim(); OB.remember = g('ob-remember').checked;
+  if (g('ob-base')) { OB.baseUrl = g('ob-base').value.trim(); OB.model = g('ob-model').value.trim(); }
+}
+function obProvider(v) { obRead(); OB.provider = v; OB.key = ''; OB.msg = null; obRender('ob-provider'); }
+function obGuess(key) {                          // Key verrät den Anbieter: nie an den falschen schicken
+  return /^sk-ant-/.test(key) ? 'anthropic' : /^sk-(proj|svcacct|admin)-/.test(key) ? 'openai' : /^(AIza|AQ\.)/.test(key) ? 'gemini' : '';
+}
+function obUse() { return { provider: OB.provider, key: OB.key, model: OB.model, baseUrl: OB.baseUrl, remember: OB.remember }; }
+function obFinish(text) {
+  saveAiSettings(); restoreChecks();
+  if (currentNav === 'job' || currentNav === 'ai') renderEditor(true);
+  OB.busy = false; OB.key = ''; OB.step = 'done'; OB.msg = { type: 'ok', text };
+  try { localStorage.setItem(OB_KEY, '1'); } catch (e) {}
+  obRender('ob-finish');
+}
+async function obTest() {
+  if (OB.busy) return;
+  obRead();
+  const guess = obGuess(OB.key);
+  if (guess && OB.provider !== 'custom') OB.provider = guess;
+  const before = AI, run = ++obRun;
+  AI = obUse();
+  const err = aiValidate();
+  if (err) { AI = before; OB.msg = { type: 'err', text: err }; obRender('ob-key'); return; }
+  OB.busy = true; OB.msg = null; obRender();
+  const m = await aiTestMsg();
+  if (run !== obRun) { AI = before; return; }    // inzwischen geschlossen oder zurückgegangen
+  if (m.type === 'ok') { obFinish(m.text); return; }
+  AI = before; OB.busy = false;
+  if (/HTTP 40[13]\)|API key not valid/i.test(m.text)) m.text = 'Der Key wurde nicht angenommen. Kopiere ihn noch einmal vollständig und füge ihn neu ein. Details: ' + m.text;
+  OB.msg = m; obRender('ob-key');
+}
+function obSaveAnyway() { obRead(); AI = obUse(); obFinish('Key gespeichert, aber noch nicht getestet. Testen kannst du ihn später unter „KI & Import“.'); }
+function obRender(focusId) {
+  const box = document.getElementById('ob-box'), P = AI_PROVIDERS[OB.provider];
+  const head = (t, sub) => `<div class="modal-title" id="ob-title">${t}</div><div class="modal-sub">${sub}</div>`;
+  const opt = (id, cls, icon, title, text, act) => `<button class="ob-opt ${cls}" id="${id}" onclick="${act}"><i class="ti ${icon}"></i><span><b>${title}</b><small>${text}</small></span></button>`;
+  if (OB.step === 'choose') {
+    box.innerHTML = head('Möchtest du KI nutzen?', 'Die KI vergleicht deinen Lebenslauf mit Stellenanzeigen und liest alte Lebensläufe aus PDFs ein. Schreiben, Gestalten und PDF-Export gehen auch ohne.')
+      + opt('ob-gemini', 'main', 'ti-sparkles', 'Google Gemini<span class="ob-tag">Empfohlen</span>', 'Kostenlos möglich. Du brauchst nur ein Google-Konto.', "obGo('gemini')")
+      + opt('ob-other', '', 'ti-key', 'Andere KI', 'Claude, OpenAI oder ein anderer Anbieter. Kostet meist ein paar Cent pro Nutzung.', "obGo('other')")
+      + opt('ob-none', '', 'ti-pencil', 'Ohne KI starten', 'Sofort loslegen, ohne Anmeldung.', 'obClose()')
+      + '<p class="ob-note">Du kannst das jederzeit unter „KI &amp; Import“ ändern.</p>';
+  } else if (OB.step === 'done') {
+    box.innerHTML = head('Fertig, die KI ist eingerichtet', 'Füge als Nächstes unter „Stellenanzeige“ eine Anzeige ein oder lade unter „KI &amp; Import“ einen alten Lebenslauf als PDF.')
+      + `<div class="msg ok" id="ob-msg">${esc(OB.msg.text)}</div><button class="save-btn" id="ob-finish" style="margin-top:14px" onclick="obClose()">Los geht’s</button>`;
+  } else {
+    const gem = OB.provider === 'gemini', custom = OB.provider === 'custom', dis = OB.busy ? 'disabled' : '';
+    const pick = OB.step === 'other' ? `<li><b>Anbieter wählen</b>
+      <select class="fselect" id="ob-provider" style="margin-top:7px" aria-label="Anbieter" ${dis} onchange="obProvider(this.value)">${Object.entries(AI_PROVIDERS).map(([k, v]) => `<option value="${k}"${OB.provider === k ? ' selected' : ''}>${v.label}</option>`).join('')}</select>
+      ${custom ? `<p>Für OpenRouter, Mistral, Ollama und ähnliche Dienste.</p>
+      <input class="finput" id="ob-base" type="url" inputmode="url" aria-label="API-URL" placeholder="API-URL, z. B. https://openrouter.ai/api/v1" value="${esc(OB.baseUrl)}" ${dis}>
+      <input class="finput" id="ob-model" aria-label="Modell" placeholder="Modell, z. B. mistral-large" value="${esc(OB.model)}" ${dis}>` : ''}
+      ${MODE === 'web' && (custom || OB.provider === 'openai') ? '<p>Alte Lebensläufe als PDF einlesen geht hier nur mit Gemini oder Claude.</p>' : ''}</li>` : '';
+    const open = P.url ? `<li><b>Key-Seite öffnen und anmelden</b>
+      <p>${gem ? 'Melde dich mit deinem Google-Konto an und stimme den Bedingungen zu.' : 'Melde dich an oder erstelle ein Konto. Eventuell musst du dort Guthaben aufladen.'}</p>
+      <a class="save-btn" id="ob-link" href="${P.url}" target="_blank" rel="noopener noreferrer"><i class="ti ti-external-link"></i> ${esc(P.label)} öffnen</a></li>
+      <li><b>Key kopieren</b><p>${gem ? 'Oft ist schon ein Key da. Wenn nicht, klicke auf „API-Schlüssel erstellen“ (englisch „Create API key“). Kopiere ihn dann.' : 'Klicke auf „Create key“ bzw. „Create new secret key“ und kopiere ihn sofort. Er wird nur einmal angezeigt.'}</p></li>` : '';
+    box.innerHTML = head(gem ? 'Google Gemini einrichten' : 'KI einrichten', 'Ein API-Key ist ein persönlicher Zugangscode, mit dem diese App die KI nutzen darf.')
+      + `<ol class="ob-steps">${pick}${open}<li><b>Key hier einfügen</b>
+        <div style="display:flex;gap:6px;align-items:flex-end"><input class="finput" id="ob-key" type="${OB.show ? 'text' : 'password'}" aria-label="API-Key" autocomplete="off" spellcheck="false" placeholder="${esc(P.keyHint)}" value="${esc(OB.key)}" ${dis} onkeydown="if(event.key==='Enter')obTest()">
+        <button class="tb-btn" id="ob-show" ${dis} onclick="obRead();OB.show=!OB.show;obRender('ob-key')">${OB.show ? 'Verbergen' : 'Anzeigen'}</button></div>
+        <label class="ob-check"><input type="checkbox" id="ob-remember" ${OB.remember ? 'checked' : ''} ${dis}> Auf diesem Gerät merken</label></li></ol>
+      <button class="save-btn" id="ob-test" ${dis} onclick="obTest()">${OB.busy ? 'Teste Verbindung …' : 'Testen und starten'}</button>
+      <div aria-live="polite">${OB.msg ? `<div class="msg ${OB.msg.type}" id="ob-msg">${esc(OB.msg.text)}</div>` : ''}</div>
+      ${OB.msg && OB.msg.retry ? '<button class="add-btn" id="ob-anyway" onclick="obSaveAnyway()">Trotzdem speichern und starten</button>' : ''}
+      <p class="ob-note">${MODE === 'web' ? 'Der Key bleibt in diesem Browser und geht nur direkt an den Anbieter.' : 'Der Key bleibt in diesem Browser. Dein Server reicht ihn nur an den Anbieter weiter und speichert ihn nicht.'}${gem ? ' Im kostenlosen Tarif darf Google deine Eingaben zur Verbesserung seiner Produkte nutzen, beim PDF-Import auch deine persönlichen Daten.' : ''}</p>
+      <div class="ob-foot"><button class="tb-btn" id="ob-back" onclick="obGo('choose')">Zurück</button><button class="tb-btn" id="ob-skip" onclick="obClose()">Ohne KI starten</button></div>`;
+  }
+  const el = focusId && document.getElementById(focusId);
+  if (el) el.focus(); else { box.scrollTop = 0; box.focus({ preventScroll: true }); }
 }
 
 // ══ IMPORT ALTER LEBENSLÄUFE (PDF → KI → Struktur) ══
@@ -3379,6 +3516,7 @@ function renderAiEditor() {
     : `<div class="msg info" id="ai-state">Noch kein API-Key. Ohne Key gibt es nur die einfache Stellenanalyse und keinen PDF-Import.</div>`;
   const m = aiMsg ? `<div class="msg ${aiMsg.type}" id="ai-msg">${esc(aiMsg.text)}${aiMsg.retry ? retryBtn('ai-retry', 'aiSave(true)', aiBusy) : ''}</div>` : '<div id="ai-msg"></div>';
   let h = `<div class="sec-divider" style="margin-top:0">Eigener API-Key (BYOK)</div>${state}
+    ${AI.key ? '' : '<button class="save-btn" id="ai-setup" style="margin-bottom:12px" onclick="obStart()"><i class="ti ti-sparkles"></i> Schritt für Schritt einrichten</button>'}
     <div class="fgroup"><div class="flabel"><span>Anbieter</span></div>
       <select class="fselect" id="ai-provider" onchange="aiChangeProvider(this.value)">${opts}</select></div>
     ${AI.provider === 'gemini' ? '<div class="msg info" id="ai-gemini-note">Gemini gibt es kostenlos (Key in Google AI Studio). Im kostenlosen Tarif darf Google Eingaben zur Verbesserung seiner Produkte nutzen. Für die Stellenanalyse ist das unkritisch, beim PDF-Import gehen aber deine persönlichen Daten mit.</div>' : ''}
@@ -4190,7 +4328,7 @@ const AUTO_PROVIDERS = [['anthropic', 'Anthropic Claude (Haiku + Sonnet)'], ['ge
 function autoProviderFields(prov) {
   const s = AUTO.settings, cur = s.providers.verify, k = AUTO.keys[prov];
   const model = cur.provider === prov ? cur.model : (SH.providers[prov] || {}).model || '';
-  const hint = { anthropic: 'console.anthropic.com', gemini: 'aistudio.google.com', openai: 'platform.openai.com', custom: 'meist nicht nötig' }[prov];
+  const hint = { anthropic: 'platform.claude.com', gemini: 'aistudio.google.com', openai: 'platform.openai.com', custom: 'meist nicht nötig' }[prov];
   let h = `<div class="flabel" style="margin-top:8px"><span>API-Key</span><span class="fhint">${hint}, bleibt auf diesem Server</span></div>
     <input class="finput" id="as-key" type="password" autocomplete="off" spellcheck="false" placeholder="${k ? 'gespeichert (' + esc(k) + '), leer lassen = behalten' : prov === 'custom' ? 'optional' : 'Key einfügen'}">`;
   if (prov === 'custom') h += `<div class="flabel" style="margin-top:8px"><span>API-URL</span><span class="fhint">Ollama: Port 11434, Pfad /v1</span></div>

@@ -17,7 +17,7 @@ ATS-optimierter Lebenslauf-Builder: Abschnitte auswählen und ausfüllen, ATS-Pr
 3. Ausfüllen: Am Handy unten **Bereiche** antippen, Abschnitt wählen, Daten eintragen, **Speichern**.
 4. **PDF**: Druckdialog öffnet sich → „Als PDF speichern“ (iPhone: im Druckdialog „Sichern“ bzw. Teilen → „In Dateien sichern“). Erscheinen Datum oder Adresse im PDF: im Druckdialog „Kopf- und Fußzeilen“ abwählen.
 5. **Sichern**: Ab und zu **Speichern** tippen (lädt eine JSON-Datei). Mit **Laden** holst du sie auf ein anderes Gerät oder nach einem Browser-Reset zurück.
-6. **KI (optional)**: Unter **KI & Import** einen eigenen API-Key eintragen, siehe [KI mit eigenem API-Key](#ki-mit-eigenem-api-key). Damit gehen Stellenanalyse per KI und Import alter PDF-Lebensläufe. Ohne Key gibt es eine einfache Stellenanalyse.
+6. **KI (optional)**: Beim ersten Start fragt die App, ob du KI nutzen willst, und führt dich Schritt für Schritt durch die Einrichtung. Später geht das unter **KI & Import**, siehe [KI mit eigenem API-Key](#ki-mit-eigenem-api-key). Damit gehen Stellenanalyse per KI und Import alter PDF-Lebensläufe. Ohne Key gibt es eine einfache Stellenanalyse.
 
 Gut zu wissen: Der Lebenslauf wird nur im Browser gespeichert. Wer die Browserdaten löscht oder im privaten Modus arbeitet, verliert ihn, deshalb regelmäßig **Speichern**. Bei KI-Funktionen gehen Anzeigentext bzw. PDF direkt an den gewählten KI-Anbieter.
 
@@ -138,12 +138,17 @@ Im Test-Modus gilt: Versand nur per Klick (Auto-Versand ist aus), kein Wochenlim
 und in der App als Server `host.docker.internal` eintragen (Port 1025). **Ohne Docker** (`python server.py`): Server `localhost`.
 
 ## KI mit eigenem API-Key
-Unter **KI & Import** den Key eintragen und „Speichern & testen“ klicken.
+Beim ersten Start öffnet sich ein Fenster mit drei Möglichkeiten:
+- **Google Gemini** (empfohlen, kostenlos möglich): Der Knopf öffnet die Google-Seite, auf der du den Key bekommst. Key kopieren, einfügen, **Testen und starten**.
+- **Andere KI**: Claude, OpenAI oder ein eigener Anbieter, ebenfalls mit Link zur Key-Seite.
+- **Ohne KI starten**: sofort loslegen.
+
+Das Fenster erscheint nur einmal pro Browser und gar nicht, wenn schon ein Key eingerichtet ist. Später öffnest du es unter **KI & Import → Schritt für Schritt einrichten** oder trägst den Key dort direkt ein und klickst „Speichern & testen“.
 
 | Anbieter | Key erstellen | Kosten |
 |---|---|---|
-| **Google Gemini** | https://aistudio.google.com/app/apikey | kostenlos möglich (im Gratis-Tarif darf Google die Eingaben zur Verbesserung nutzen) |
-| Anthropic Claude | https://console.anthropic.com | meist wenige Cent pro Vorgang |
+| **Google Gemini** | https://aistudio.google.com/apikey | kostenlos möglich (im Gratis-Tarif darf Google die Eingaben zur Verbesserung nutzen) |
+| Anthropic Claude | https://platform.claude.com/keys/api-keys | meist wenige Cent pro Vorgang |
 | OpenAI | https://platform.openai.com/api-keys | meist wenige Cent pro Vorgang |
 | OpenAI-kompatibel | z. B. OpenRouter, Mistral, Ollama (eigene URL) | je nach Anbieter |
 
