@@ -463,5 +463,12 @@ Als Bewerber:in mit Mac, iPhone oder iPad möchte ich ein sauberes PDF ohne zwei
 - Ohne Server erzeugt die App das PDF in Safari direkt aus der Vorschau, ohne Druckdialog: echter Text, gleiche Seitenzahl, Umbrüche und Ränder.
 - Enthält der Lebenslauf Zeichen, die den PDF-Standardschriften fehlen (z. B. ş oder Emojis), öffnet sich wie bisher der Druckdialog.
 
+**US-82 Anschreiben im klaren Stil**
+Als Bewerber:in möchte ich ein schlichtes Anschreiben, in dem Anschrift, Anrede und Text zur Stelle passen.
+- Der Bereich „Anschreiben“ zeigt den Brief in der Vorschau und erzeugt ein eigenes PDF, mit Server, per Druckdialog und in Safari. Der Lebenslauf und sein Design bleiben unverändert.
+- Anschrift und Anrede entstehen aus denselben Angaben. Textbausteine mit Platzhaltern übernehmen Firma, Stelle und Angaben aus dem Lebenslauf; Fehlendes ist rot und wird vor dem PDF gemeldet.
+- Die Anschrift liegt im Sichtfenster (DIN 5008, Form B). Etwas zu lange Briefe werden auf eine Seite verkleinert.
+- Firma und Stelle lassen sich aus der Stellenanzeige übernehmen, mit Docker auch der KI-Text aus der Review-Queue. Rückgängig ist möglich.
+
 ## Definition of Done
 Alle Stories grün in `tests/test_stories.py`, keine JavaScript-Fehler in der Konsole, Layout ohne horizontales Scrollen bei 390, 820, 1024 und 1440 px.

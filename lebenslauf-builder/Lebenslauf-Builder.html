@@ -299,6 +299,24 @@ html, body { height: 100%; overflow: hidden; font-family: -apple-system, BlinkMa
 #cv-page .cvg-l { color: #888; }
 #cv-page .cv-placeholder { color: #ccc; font-size: 1.1em; text-align: center; padding: 8em 2em; line-height: 1.8; }
 
+/* ══ ANSCHREIBEN (klarer Stil; Maße nach DIN 5008 Form B, Anschrift passt ins Sichtfenster) ══ */
+#cv-page { --mm: calc(620px / 210); }
+#cv-page[data-doc="letter"] { --lh: 1.5; --pt: calc(16 * var(--mm)); --pb: 0px; padding-left: calc(25 * var(--mm)); padding-right: calc(20 * var(--mm)); overflow-wrap: anywhere; }
+#cv-page .cvl-head, #cv-page .cvl-to { display: grid; grid-template-columns: calc(100 * var(--mm)) 1fr; }
+#cv-page .cvl-head { min-height: calc(46.7 * var(--mm)); align-content: start; }
+#cv-page .cvl-id, #cv-page .cvl-addr { max-width: calc(80 * var(--mm)); }
+#cv-page .cvl-id { padding-right: calc(4 * var(--mm)); }
+#cv-page .cvl-name { font-size: 1.75em; font-weight: 600; line-height: 1.2; }
+#cv-page .cvl-role { font-size: 1.1em; margin-top: .2em; }
+#cv-page .cvl-contacts { font-size: .88em; line-height: 1.75; }
+#cv-page .cvl-to { min-height: calc(35.8 * var(--mm)); align-content: start; font-size: .92em; line-height: 1.4; }
+#cv-page .cvl-co { font-weight: 600; }
+#cv-page .cvl-date { align-self: end; min-height: calc(27.3 * var(--mm)); display: flex; align-items: flex-end; }
+#cv-page .cvl-body { font-size: calc(.95em * var(--cl-scale, 1)); }
+#cv-page .cvl-b { margin: 0 0 1.15em; white-space: pre-line; break-inside: avoid; }
+#cv-page .cvl-subj { font-weight: 600; margin-bottom: 1.6em; }
+#cv-page .cvl-miss { color: #b3261e; }
+
 /* TEMPLATE TOGGLE */
 .tpl-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
 .tpl-card {
@@ -693,6 +711,7 @@ body .mobile-bar button.on i { background: var(--accent-bg); }
 #cv-page .pg-tbl, #cv-page .pg-tbl > thead, #cv-page .pg-tbl > tbody, #cv-page .pg-tbl > tfoot, #cv-page .pg-tbl tr, #cv-page .pg-tbl td { display: block; padding: 0; }
 #cv-page .pg-sp { display: none; }
 @media print {
+  #cv-page { --mm: 1mm; }
   html, body { height: auto; overflow: visible; background: #fff; }
   .sidebar, .editor, .preview-bar, .modal-bg, .mobile-bar, .toast { display: none !important; }
   .app { display: block; height: auto; padding: 0; }
@@ -823,6 +842,10 @@ body .mobile-bar button.on i { background: var(--accent-bg); }
           <i class="ti ti-target ni"></i><span class="nlabel">Stellenanzeige</span>
           <i class="ti ti-check ncheck" id="ck-job" style="display:none"></i>
         </button>
+        <button class="nav-btn" onclick="nav('letter')" id="nb-letter">
+          <i class="ti ti-file-text ni"></i><span class="nlabel">Anschreiben</span>
+          <i class="ti ti-check ncheck" id="ck-letter" style="display:none"></i>
+        </button>
       </div>
 
       <div class="section-group" id="ng-auto" style="display:none">
@@ -900,10 +923,10 @@ body .mobile-bar button.on i { background: var(--accent-bg); }
   <!-- ══ PREVIEW ══ -->
   <div class="preview-panel">
     <div class="preview-bar">
-      <h3>Vorschau</h3>
+      <h3 id="prev-title">Vorschau</h3>
       <button class="tb-btn hist-btn" id="undo-btn" data-fb="↶" onclick="undo()" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" disabled><i class="ti ti-arrow-back-up"></i></button>
       <button class="tb-btn hist-btn" id="redo-btn" data-fb="↷" onclick="redo()" title="Wiederholen (Strg+Y)" aria-label="Wiederholen" disabled><i class="ti ti-arrow-forward-up"></i></button>
-      <button class="page-badge ok" id="page-count" onclick="nav('design')">1 Seite</button>
+      <button class="page-badge ok" id="page-count" onclick="nav(docView === 'letter' ? 'letter' : 'design')">1 Seite</button>
       <span id="sync-state" role="status" style="font-size:11px;color:var(--text3);white-space:nowrap"></span>
       <button class="tb-btn" onclick="showATS()"><i class="ti ti-chart-bar"></i> ATS-Check</button>
       <button class="tb-btn" onclick="saveJSON()" title="Als Datei sichern (JSON)"><i class="ti ti-download"></i> Speichern</button>
@@ -1110,6 +1133,7 @@ const NAV_META = {
   design:         { title:'Design & Layout',      sub:'Seitengröße, Abstände, Farbe und Schrift' },
   sections:       { title:'Abschnitte verwalten', sub:'Reihenfolge, Sichtbarkeit & Größe' },
   job:            { title:'Stellenanzeige',       sub:'Link analysieren, ATS-Passung zur Stelle prüfen' },
+  letter:         { title:'Anschreiben',          sub:'Anschrift, Anrede und Textbausteine, eigenes PDF' },
   ai:             { title:'KI & Import',          sub:'Eigener API-Key und Import alter Lebensläufe (PDF)' },
   feed:           { title:'Job-Feed',             sub:'Gefundene Stellen nach Relevanz, mit 👍/👎 lernt die Suche' },
   dash:           { title:'Übersicht',            sub:'Funnel, Kosten, Zeitplan und Prüflauf' },
@@ -1144,6 +1168,8 @@ function nav(key) {
   document.getElementById('ed-title').textContent = meta.title || key;
   document.getElementById('ed-sub').textContent = meta.sub || '';
   renderEditor(true);
+  const doc = key === 'letter' ? 'letter' : 'cv';
+  if (doc !== docView) { docView = doc; renderCV(); }
   document.getElementById('ed-body').scrollTop = 0;
   if (isMobile()) setView('edit');
 }
@@ -1199,6 +1225,7 @@ function renderEditor(keep = false) {
     design:         renderDesignEditor,
     sections:       renderSectionsEditor,
     job:            renderJobEditor,
+    letter:         renderLetterEditor,
     ai:             renderAiEditor,
     feed:           renderFeedEditor,
     autoset:        renderAutoSettingsEditor,
@@ -1223,7 +1250,7 @@ function renderEditor(keep = false) {
 }
 
 // ── Sofort übernehmen: Tippen landet nach kurzer Pause im Lebenslauf, auch ohne „Speichern“ ──
-const LIVE_RE = /^(pf-(name|title|email|phone|location|linkedin|website)|(sf|hf)-(text|size))$/;
+const LIVE_RE = /^(pf-(name|title|email|phone|location|linkedin|website)|(sf|hf)-(text|size)|cl-\w+)$/;
 let liveTimer = null;
 function liveFlush() {
   if (!liveTimer) return;
@@ -1769,6 +1796,7 @@ function readFields() {                              // nur Felder, die gerade i
     if (t) o.text = t.value.trim();
     if (sz) o.fontSize = parseInt(sz.value, 10);
   });
+  readLetterFields();
 }
 
 function markDone(key) {
@@ -1835,13 +1863,16 @@ function renderCV() {
 
   const page = document.getElementById('cv-page');
   page.style.fontFamily = `'${font}','Segoe UI',Arial,sans-serif`;
+  page.dataset.doc = docView;
+  document.getElementById('prev-title').textContent = docView === 'letter' ? 'Anschreiben' : 'Vorschau';
   page.style.setProperty('--cv-scale', cvScale() / 100);
   page.dataset.spacing = cvSpacing();
   applyMargins(page);
   const hasContent = !isBlankCV(CV);
-  const body = hasContent ? header + sectionOrder().map(k => parts[k] || '').join('') : `<div class="cv-placeholder">✦ Fang an, Daten einzugeben —<br>dein Lebenslauf erscheint hier in Echtzeit.</div>`;
+  const body = docView === 'letter' ? letterHtml() : hasContent ? header + sectionOrder().map(k => parts[k] || '').join('') : `<div class="cv-placeholder">✦ Fang an, Daten einzugeben —<br>dein Lebenslauf erscheint hier in Echtzeit.</div>`;
   const sp = '<tr><td><div class="pg-sp"></div></td></tr>';           // Druck: 12 mm Abstand oben/unten auf jeder Seite
   page.innerHTML = `<table class="pg-tbl" role="presentation"><thead>${sp}</thead><tbody><tr><td>${body}</td></tr></tbody><tfoot>${sp}</tfoot></table><div id="cv-end"></div>`;
+  if (docView === 'letter') fitLetter(page);
   drawPageGuides();
   persist();
   requestAnimationFrame(fitPreview);
@@ -1853,6 +1884,168 @@ function descHtml(text) {
   if (lines.length > 1 || marked)
     return '<ul class="cve-ul">' + lines.map(l => `<li>${esc(l.replace(/^[-–•]\s*/, ''))}</li>`).join('') + '</ul>';
   return esc(text);
+}
+
+// ══ ANSCHREIBEN ══
+// Platzhalter wie {Firma} bleiben im Text stehen und werden erst beim Anzeigen gefüllt: neue Stelle = ganzer Brief passt wieder.
+let docView = 'cv';                                  // was Vorschau und PDF zeigen: 'cv' oder 'letter'
+const LETTER_BLOCKS = {
+  intro: { label: 'Einleitung', texts: {
+    'Klassisch': 'ich möchte mich mit großem Interesse um die Stelle als {Stelle} bei {Firma} bewerben.',
+    'Direkt': 'Sie suchen Verstärkung als {Stelle}? Diese Aufgabe möchte ich bei {Firma} gerne übernehmen.',
+    'Nach einem Gespräch': 'vielen Dank für das freundliche Gespräch. Wie besprochen erhalten Sie meine Bewerbung als {Stelle} bei {Firma}.',
+    'Initiativbewerbung': 'auf der Suche nach einer neuen Aufgabe bin ich auf {Firma} aufmerksam geworden und bewerbe mich initiativ als {Stelle}.' } },
+  main: { label: 'Erfahrung und Kenntnisse', texts: {
+    'Berufserfahrung': 'Als {Position} bei {Arbeitgeber} habe ich praktische Erfahrung gesammelt, die ich gerne bei Ihnen einbringen möchte. Zu meinen Stärken gehören {Kenntnisse}.',
+    'Ausbildung': 'Mein Bildungsweg ({Abschluss}) gibt mir eine solide fachliche Grundlage. Zu meinen Stärken gehören {Kenntnisse}.',
+    'Kenntnisse': 'Für die Position bringe ich Kenntnisse in folgenden Bereichen mit: {Kenntnisse}.' } },
+  motivation: { label: 'Motivation', texts: {
+    'Unternehmen': 'An der Aufgabe bei {Firma} reizt mich, meine Erfahrung in einem neuen Umfeld einzusetzen und mich fachlich weiterzuentwickeln.',
+    'Arbeitsweise': 'Ich arbeite strukturiert, übernehme gerne Verantwortung und finde mich schnell in neue Themen ein.',
+    'Team': 'Besonders wichtig ist mir die Zusammenarbeit im Team, in dem Wissen geteilt wird und jeder Verantwortung übernimmt.' } },
+  closing: { label: 'Schluss', texts: {
+    'Gespräch': 'Ich würde mich sehr über die Gelegenheit freuen, Ihre Ziele und meine Möglichkeiten persönlich zu besprechen.',
+    'Kurz': 'Auf ein persönliches Gespräch mit Ihnen freue ich mich.',
+    'Kurzfristig verfügbar': 'Ein Einstieg ist für mich kurzfristig möglich. Auf ein persönliches Gespräch mit Ihnen freue ich mich.' } },
+};
+const LETTER_GREETINGS = ['Freundliche Grüße', 'Mit freundlichen Grüßen', 'Viele Grüße'];
+const LETTER_TEXT = ['company', 'street', 'city', 'salutation', 'contactTitle', 'contactFirst', 'contactLast', 'job', 'subject', 'date', 'senderStreet', 'senderCity', 'greeting', ...Object.keys(LETTER_BLOCKS)];
+const LETTER_SHOW = { showSubject: 'Betreff zeigen', showDate: 'Datum zeigen' };
+
+function letterData() {
+  const first = k => Object.values(LETTER_BLOCKS[k].texts)[0];
+  return { ...Object.fromEntries(LETTER_TEXT.map(k => [k, ''])), showSubject: true, showDate: true, greeting: LETTER_GREETINGS[0],
+    intro: first('intro'), main: CV.experience.length || !CV.education.length ? first('main') : LETTER_BLOCKS.main.texts['Ausbildung'],
+    motivation: first('motivation'), closing: first('closing'), ...CV.letter };
+}
+function normalizeLetter(l) {
+  const out = { ...nPick(l, LETTER_TEXT, nStr), ...nPick(l, Object.keys(LETTER_SHOW), v => v !== false) };
+  if (!['Frau', 'Herr'].includes(out.salutation)) out.salutation = '';
+  if (!LETTER_GREETINGS.includes(out.greeting)) out.greeting = LETTER_GREETINGS[0];
+  return out;
+}
+function letterSkills() {                            // zuerst, was die Anzeige verlangt, dann das höchste Niveau
+  const want = arr(CV.job && CV.job.requirements).flatMap(r => [r.term, ...arr(r.variants)]).map(t => String(t).toLowerCase());
+  const hit = s => want.includes(s.name.toLowerCase()) ? 1 : 0;
+  const top = [...CV.skills].sort((a, b) => hit(b) - hit(a) || b.level - a.level).slice(0, 3).map(s => s.name);
+  return top.length > 1 ? top.slice(0, -1).join(', ') + ' und ' + top[top.length - 1] : top[0] || '';
+}
+function letterValues(l) {
+  const e = CV.experience[0] || {};
+  return { firma: l.company, stelle: l.job, position: e.jobtitle, arbeitgeber: e.company, kenntnisse: letterSkills(), abschluss: (CV.education[0] || {}).degree };
+}
+const LETTER_VAR = /\{(Firma|Stelle|Position|Arbeitgeber|Kenntnisse|Abschluss)\}/gi;
+function letterFill(text, vals) {                    // fertiges HTML; fehlende Angaben sichtbar markiert
+  let out = '', at = 0;
+  for (const m of text.matchAll(LETTER_VAR)) {
+    out += esc(text.slice(at, m.index)) + (esc(vals[m[1].toLowerCase()]) || `<span class="cvl-miss">[${esc(m[1])}]</span>`);
+    at = m.index + m[0].length;
+  }
+  return out + esc(text.slice(at));
+}
+const joinSp = (...a) => a.filter(Boolean).join(' ');
+function letterAddress(l) {
+  const name = joinSp(l.contactTitle, l.contactFirst, l.contactLast);
+  return [name && joinSp(l.salutation === 'Herr' ? 'Herrn' : l.salutation, name), l.street, l.city].filter(Boolean);
+}
+function letterSalutation(l) {
+  if (l.salutation && l.contactLast) return `Sehr geehrte${l.salutation === 'Herr' ? 'r' : ''} ${joinSp(l.salutation, l.contactTitle, l.contactLast)},`;
+  return l.contactLast ? `Guten Tag ${joinSp(l.contactTitle, l.contactFirst, l.contactLast)},` : 'Sehr geehrte Damen und Herren,';
+}
+function letterDate() { return letterData().date || new Date().toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' }); }
+const letterSubject = l => l.subject || 'Bewerbung als {Stelle}';
+function letterMissing() {
+  const l = letterData(), vals = letterValues(l), names = { position: 'Berufserfahrung', arbeitgeber: 'Unternehmen in der Berufserfahrung', kenntnisse: 'Fähigkeiten', abschluss: 'Ausbildung' };
+  const used = [l.showSubject ? letterSubject(l) : '', ...Object.keys(LETTER_BLOCKS).map(k => l[k])].join(' ').matchAll(LETTER_VAR);
+  const miss = [...used].filter(m => !vals[m[1].toLowerCase()]).map(m => names[m[1].toLowerCase()] || m[1]);
+  if (!CV.personal.name) miss.unshift('dein Name');
+  if (!l.contactLast && (l.salutation || l.contactFirst)) miss.push('Nachname der Ansprechperson');
+  return [...new Set(miss)];
+}
+function letterHtml() {
+  const l = letterData(), p = CV.personal, vals = letterValues(l), link = u => u && u.replace(/^https?:\/\//i, '').replace(/\/$/, '');
+  const row = t => t ? `<div>${esc(t)}</div>` : '';
+  const from = l.senderStreet || l.senderCity ? [l.senderStreet, l.senderCity] : [p.location];
+  const para = k => l[k].split(/\n\s*\n/).map(t => t.trim()).filter(Boolean).map(t => `<p class="cvl-b">${letterFill(t, vals)}</p>`).join('');
+  return `<div class="cvl-head"><div class="cvl-id"><div class="cvl-name">${esc(p.name) || 'Dein Name'}</div>${p.title ? `<div class="cvl-role">${esc(p.title)}</div>` : ''}</div>
+      <div class="cvl-contacts">${[p.phone, p.email, link(p.website), link(p.linkedin), ...from].map(row).join('')}</div></div>
+    <div class="cvl-to"><div class="cvl-addr"><div class="cvl-co">${letterFill('{Firma}', vals)}</div>${letterAddress(l).map(row).join('')}</div>
+      ${l.showDate ? `<div class="cvl-date">${esc(letterDate())}</div>` : ''}</div>
+    <div class="cvl-body">${l.showSubject ? `<div class="cvl-b cvl-subj">${letterFill(letterSubject(l), vals)}</div>` : ''}
+      <p class="cvl-b">${esc(letterSalutation(l))}</p>${Object.keys(LETTER_BLOCKS).map(para).join('')}
+      <div class="cvl-b"><div>${esc(l.greeting)}</div>${row(p.name)}</div></div>`;
+}
+function fitLetter(page) {                           // etwas zu lang: Brieftext leicht verkleinern, Anschrift bleibt an ihrem Platz
+  for (const s of [1, .97, .94, .91, .88, .85]) { page.style.setProperty('--cl-scale', s); if (fitsOnePage()) return; }
+  page.style.setProperty('--cl-scale', 1);
+}
+function readLetterFields() {
+  const cur = letterData(), next = { ...cur };
+  LETTER_TEXT.forEach(k => { const el = document.getElementById('cl-' + k); if (el) next[k] = el.value.trim(); });
+  if (LETTER_TEXT.some(k => next[k] !== cur[k])) CV.letter = next;
+}
+function changeLetter(patch) {
+  liveFlush(); CV.letter = { ...letterData(), ...patch };
+  renderEditor(); renderCV(); restoreChecks();
+}
+function setLetter(patch) {                          // ersetzt Empfänger bzw. Text, mit Rückweg
+  liveFlush(); histBreak(); changeLetter(patch); histBreak();
+  if (currentNav !== 'letter') nav('letter');
+  toast('Ins Anschreiben übernommen.', { label: 'Rückgängig', action: undo });
+}
+function letterBlock(k, name) {
+  const text = LETTER_BLOCKS[k].texts[name];
+  if (!text) return;
+  liveFlush(); histBreak(); changeLetter({ [k]: text }); histBreak();
+}
+function letterTarget(j) {                           // neue Stelle: alte Anschrift und Ansprechperson passen nicht mehr
+  const job = nStr(j.title).replace(/\s*[([]\s*[mwdfxi*](\s*[/|,]\s*[mwdfxi*]){1,3}\s*[)\]]/gi, '').trim();
+  return { company: nStr(j.company), job, city: nStr(j.location), street: '', salutation: '', contactTitle: '', contactFirst: '', contactLast: '', subject: '' };
+}
+function letterFromJob() { if (CV.job) setLetter(letterTarget(CV.job)); }
+function splitLetter(text) {                         // fertigen Brieftext auf die Bausteine verteilen
+  const out = {}, parts = String(text || '').trim().split(/\n\s*\n/).map(t => t.trim()).filter(Boolean);
+  const head = (parts[0] || '').match(/^(sehr geehrte|guten tag|hallo|liebe)[^\n]*(\n|$)/i);
+  if (head) {
+    const m = head[0].match(/^Sehr geehrter?\s+(Frau|Herr)\s+((?:(?:Prof|Dr)\.\s*)*)([^,\n]+)/i);
+    if (m && !/\sund\s/.test(m[3])) Object.assign(out, { salutation: m[1], contactTitle: m[2].trim(), contactLast: m[3].trim() });
+    parts[0] = parts[0].slice(head[0].length).trim();
+  }
+  const end = parts.findIndex(t => /^(mit )?(freundliche|viele|beste)n? gr(ü|ue)(ß|ss)e/i.test(t));
+  const body = (end < 0 ? parts : parts.slice(0, end)).map(t => t.replace(/\n(mit )?(freundliche|viele|beste)n? gr(ü|ue)(ß|ss)e[\s\S]*$/i, '')).filter(Boolean);
+  const closing = body.length > 2 ? body.pop() : '';
+  return { ...out, intro: body.shift() || '', main: body.join('\n\n'), motivation: '', closing };
+}
+function renderLetterEditor() {
+  const l = letterData(), f = (k, label, hint = '') => field('cl-' + k, label, l[k], 'text', hint);
+  const select = (k, label, opts) => `<div class="fgroup"><div class="flabel"><label for="cl-${k}">${label}</label></div>
+    <select class="fselect" id="cl-${k}">${opts.map(([v, t]) => `<option value="${v}"${l[k] === v ? ' selected' : ''}>${t}</option>`).join('')}</select></div>`;
+  const toggle = ([k, label]) => `<div class="toggle-row"><div class="toggle-label">${label}</div>
+    <button type="button" class="tog${l[k] ? ' on' : ''}" id="clt-${k}" role="switch" aria-checked="${l[k]}" aria-label="${label}" onclick="changeLetter({ ${k}: ${!l[k]} })"><span class="tog-knob"></span></button></div>`;
+  const block = ([k, b]) => `<div class="fgroup"><div class="flabel"><label for="cl-${k}">${b.label}</label></div>
+    <select class="fselect" id="clb-${k}" aria-label="Textbaustein ${b.label}" style="margin-bottom:6px" onchange="letterBlock('${k}', this.value)"><option value="">${Object.values(b.texts).includes(l[k]) ? 'Anderen Textbaustein wählen …' : 'Durch Textbaustein ersetzen …'}</option>${Object.keys(b.texts).map(n => `<option>${n}</option>`).join('')}</select>
+    <textarea class="ftextarea" id="cl-${k}" rows="4">${esc(l[k])}</textarea></div>`;
+  return `${CV.job ? `<button class="add-btn" id="cl-from-job" style="border-style:solid" onclick="letterFromJob()">Firma und Stelle aus der Stellenanzeige übernehmen</button>` : ''}
+    <div class="sec-divider">Empfänger</div>
+    ${f('company', 'Firma', 'z.B. Muster GmbH')}
+    ${select('salutation', 'Ansprechperson', [['', 'Unbekannt oder neutral'], ['Frau', 'Frau'], ['Herr', 'Herr']])}
+    <div class="frow">${f('contactTitle', 'Titel', 'z.B. Dr.')}${f('contactFirst', 'Vorname')}</div>
+    ${f('contactLast', 'Nachname')}
+    ${f('street', 'Straße und Hausnummer')}
+    ${f('city', 'PLZ und Ort', 'z.B. 80331 München')}
+    <div class="sec-divider">Stelle</div>
+    ${f('job', 'Stelle', 'z.B. Business Analyst')}
+    ${f('subject', 'Betreff', 'leer = Bewerbung als …')}
+    ${f('date', 'Datum', 'leer = heute')}
+    ${Object.entries(LETTER_SHOW).map(toggle).join('')}
+    <div class="sec-divider">Absender</div>
+    <div class="jb-sub" style="margin-bottom:8px">Name, Beruf und Kontakt kommen aus <a href="#" onclick="nav('personal');return false">Persönliche Daten</a>. Ohne Anschrift hier steht dein Standort im Brief.</div>
+    ${f('senderStreet', 'Deine Straße und Hausnummer', 'optional')}
+    ${f('senderCity', 'Deine PLZ und Ort', 'optional')}
+    <div class="sec-divider">Text</div>
+    <div class="jb-sub" style="margin-bottom:8px">{Firma}, {Stelle}, {Position}, {Arbeitgeber}, {Kenntnisse} und {Abschluss} füllt die App aus deinen Angaben. Fehlt etwas, ist es in der Vorschau rot.</div>
+    ${Object.entries(LETTER_BLOCKS).map(block).join('')}
+    ${select('greeting', 'Grußformel', LETTER_GREETINGS.map(g => [g, g]))}`;
 }
 
 // ══ ATS ══
@@ -2051,7 +2244,9 @@ function toast(msg, { ms = 8000, label = '', action = null } = {}) {
 }
 function pdfTitle() {
   const n = (CV.personal.name || '').replace(/[^\wäöüÄÖÜß -]+/g, '').trim().replace(/\s+/g, '_');
-  return (n ? n + '_' : '') + 'Lebenslauf';
+  if (docView === 'cv') return (n ? n + '_' : '') + 'Lebenslauf';
+  const co = letterData().company.replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 40);
+  return [n, 'Anschreiben', co].filter(Boolean).join('_');
 }
 // ══ PDF DIREKT IM BROWSER (Safari/iOS) ══
 // Safaris Druck verschiebt Inhalte und ergänzt Kopfzeilen. Deshalb wird die Vorschau 1:1 als PDF mit echtem Text geschrieben.
@@ -2233,9 +2428,9 @@ function removePhoto() { readPersonalFields(); CV.personal.photo = ''; renderEdi
 
 function restoreChecks() {
   const ckAi = document.getElementById('ck-ai'); if (ckAi) ckAi.style.display = AI.key ? 'inline' : 'none';
-  ['personal','summary','experience','education','skills','languages','projects','certifications','references','hobbies','job'].forEach(k => {
+  ['personal','summary','experience','education','skills','languages','projects','certifications','references','hobbies','job','letter'].forEach(k => {
     const v = CV[k];
-    const has = k === 'job' ? !!v : Array.isArray(v) ? v.length > 0 : !!(v && (v.text || v.name));
+    const has = k === 'job' || k === 'letter' ? !!v : Array.isArray(v) ? v.length > 0 : !!(v && (v.text || v.name));
     const el = document.getElementById('ck-' + k);
     if (el) el.style.display = has ? 'inline' : 'none';
   });
@@ -2266,7 +2461,7 @@ const SCALE_MIN = 50, SCALE_MAX = 150, FIT_MIN = 85;          // Regler frei, �
 const MARGINS = { top: 'Oben', bottom: 'Unten', side: 'Links/Rechts' }, MARGIN_DEF = 12, MARGIN_MAX = 40;
 function cvMargin(k) {
   const m = CV.design.margins || {}, v = m[k];
-  return v === null || v === undefined || v === '' || !isFinite(Number(v)) ? null : Math.min(MARGIN_MAX, Math.max(0, Number(v)));
+  return docView === 'letter' || v === null || v === undefined || v === '' || !isFinite(Number(v)) ? null : Math.min(MARGIN_MAX, Math.max(0, Number(v)));
 }
 function marginTop() { const v = cvMargin('top'); return v === null ? MARGIN_DEF : v; }
 function marginBottom() { const v = cvMargin('bottom'); return v === null ? MARGIN_DEF : v; }
@@ -2295,7 +2490,7 @@ function marginLabel(k) {
   return k === 'side' ? `Auto (${sideAuto()} mm)` : `Standard (${MARGIN_DEF} mm)`;
 }
 let fitMsg = null;
-function cvScale() { const v = Number(CV.design.scale); return isFinite(v) && v ? Math.min(SCALE_MAX, Math.max(SCALE_MIN, v)) : 100; }
+function cvScale() { if (docView === 'letter') return 100; const v = Number(CV.design.scale); return isFinite(v) && v ? Math.min(SCALE_MAX, Math.max(SCALE_MIN, v)) : 100; }
 function cvSpacing() { return SPACINGS[CV.design.spacing] ? CV.design.spacing : 'normal'; }
 function contentHeight() {
   const page = document.getElementById('cv-page'), end = document.getElementById('cv-end'), app = document.getElementById('app');
@@ -2319,7 +2514,7 @@ function pageStarts() {
   const hidden = !page.offsetParent && app;
   if (hidden) app.classList.add('measuring');
   const box = page.getBoundingClientRect(), k = box.width / page.offsetWidth || 1;
-  const blocks = [...page.querySelectorAll('.cvs-t, .cve, .cvg-i')].map(el => {
+  const blocks = [...page.querySelectorAll('.cvs-t, .cve, .cvg-i, .cvl-b')].map(el => {
     const r = el.getBoundingClientRect(), mate = el.classList.contains('cvs-t') && el.nextElementSibling;      // Überschrift bleibt beim ersten Eintrag
     const first = mate && (mate.matches('.cve') ? mate : mate.querySelector('.cvg-i'));
     return [(r.top - box.top) / k, ((first || el).getBoundingClientRect().bottom - box.top) / k];
@@ -2345,7 +2540,7 @@ function drawPageGuides() {
   const page = document.getElementById('cv-page');
   if (!page) return 1;
   page.querySelectorAll('.pg-guide').forEach(g => g.remove());
-  const starts = isBlankCV(CV) ? [] : pageStarts(), n = 1 + starts.length;
+  const starts = isBlankCV(CV) && docView === 'cv' ? [] : pageStarts(), n = 1 + starts.length;
   starts.forEach((y, k) => {
     const g = document.createElement('div');
     g.className = 'pg-guide'; g.setAttribute('aria-hidden', 'true'); g.style.top = y + 'px';
@@ -2356,7 +2551,7 @@ function drawPageGuides() {
   if (b) {
     b.textContent = n === 1 ? '1 Seite' : `${n} Seiten`;
     b.className = 'page-badge ' + (n === 1 ? 'ok' : 'warn');
-    b.title = n === 1 ? 'Passt auf eine A4-Seite' : 'Zum Einpassen: Design & Layout → Auf 1 Seite einpassen';
+    b.title = n === 1 ? 'Passt auf eine A4-Seite' : docView === 'letter' ? 'Zu lang für eine A4-Seite: Text kürzen' : 'Zum Einpassen: Design & Layout → Auf 1 Seite einpassen';
   }
   return n;
 }
@@ -3097,6 +3292,7 @@ function normalizeCV(d) {
     sectionSizes: isObj(ds.sectionSizes) ? nPick(ds.sectionSizes, Object.keys(base.sections), v => nNum(v, 50, 150, 100)) : {} };
   if (Array.isArray(ds.sectionOrder)) out.design.sectionOrder = [...new Set(ds.sectionOrder)].filter(k => Object.keys(base.sections).includes(k));
   if (isObj(ds.margins)) out.design.margins = nPick(ds.margins, ['top', 'bottom', 'side'], v => nNum(v, 0, 40, null));
+  if (isObj(d.letter)) out.letter = normalizeLetter(d.letter);
   out.sections = { ...base.sections, ...nPick(sec, Object.keys(base.sections), Boolean) };
   return out;
 }
@@ -3523,7 +3719,7 @@ const LT_KEY = STORE_KEY + '-lt', LT_DICT_KEY = STORE_KEY + '-dict', LT_CACHE_KE
 const LT_KINDS = { TYPOS: 'Rechtschreibung', CASING: 'Groß-/Kleinschreibung', COMPOUNDING: 'Zusammenschreibung', GRAMMAR: 'Grammatik',
   CONFUSED_WORDS: 'Verwechslung', PUNCTUATION: 'Zeichensetzung', TYPOGRAPHY: 'Leerzeichen' };
 const LT_SECS = { personal: 'Persönliche Daten', summary: 'Profil', experience: 'Berufserfahrung', education: 'Ausbildung',
-  projects: 'Projekte', certifications: 'Zertifikate', hobbies: 'Interessen' };
+  projects: 'Projekte', certifications: 'Zertifikate', hobbies: 'Interessen', letter: 'Anschreiben' };
 let SPELL = { items: [], cache: {}, ignored: new Set(), err: false, busy: false, last: 0 }, ltTimer = null;
 try { SPELL.cache = JSON.parse(localStorage.getItem(LT_CACHE_KEY) || '{}') || {}; } catch (e) {}
 function ltOn() { try { return localStorage.getItem(LT_KEY) !== 'off'; } catch (e) { return true; } }
@@ -3540,6 +3736,7 @@ function spellFields() {
   CV.education.forEach(e => ['degree', 'desc'].forEach(k => f.push([e, k, 'education'])));
   CV.projects.forEach(x => ['name', 'desc'].forEach(k => f.push([x, k, 'projects'])));
   CV.certifications.forEach(x => f.push([x, 'name', 'certifications']));
+  if (CV.letter) Object.keys(LETTER_BLOCKS).forEach(k => f.push([CV.letter, k, 'letter']));
   return f.filter(([o, k]) => typeof o[k] === 'string' && o[k].trim().length > 1);
 }
 function ltMask(t) {                              // Kontaktdaten unkenntlich, Positionen bleiben gleich
@@ -3566,6 +3763,7 @@ function spellItems() {
   const known = ltKnownWords(), items = [];
   for (const [o, k, sec] of spellFields()) {
     for (const m of arr(SPELL.cache[o[k]])) {
+      if (o === CV.letter && !m.offset && m.rule.category.id === 'CASING') continue;       // nach der Anrede geht es klein weiter
       const wrong = o[k].substr(m.offset, m.length), right = String(m.replacements[0].value);
       if (!wrong || wrong === right || SPELL.ignored.has(m.rule.id + '|' + wrong) || !ltKeep(m, wrong, known)) continue;
       items.push({ o, k, sec, off: m.offset, len: m.length, wrong, right, cat: m.rule.category.id, rule: m.rule.id, reason: sLine(m.message, 160),
@@ -4220,7 +4418,7 @@ function rqApp(j) {
     h += `<textarea class="ftextarea rq-letter-text" aria-label="Anschreiben" rows="8" maxlength="4000">${esc(a.coverLetter)}</textarea>`;
     if (a.letterWarnings.length) h += `<div class="msg err rq-warn">Nicht belegt: ${esc(a.letterWarnings.join(', '))}. Bitte prüfen oder entfernen.</div>`;
   }
-  h += `<div class="rq-actions">${a.coverLetter ? btn('rq-letter-save', 'Anschreiben speichern', `rqSaveLetter(${j.id}, ${a.id})`) : ''}${btn('rq-letter', busy ? 'Schreibe …' : (a.coverLetter ? 'Neu schreiben' : 'Anschreiben erstellen'), `rqLetter(${j.id})`)}</div>`;
+  h += `<div class="rq-actions">${a.coverLetter ? btn('rq-letter-save', 'Anschreiben speichern', `rqSaveLetter(${j.id}, ${a.id})`) + btn('rq-letter-layout', 'In Vorlage übernehmen', `rqToLetter(${j.id}, ${a.id})`) : ''}${btn('rq-letter', busy ? 'Schreibe …' : (a.coverLetter ? 'Neu schreiben' : 'Anschreiben erstellen'), `rqLetter(${j.id})`)}</div>`;
   const sugg = a.suggestedRecipients.filter(e => e.toLowerCase() !== (a.recipient || '').toLowerCase());
   h += `<div class="jb-h">Versand</div>
     <input class="finput rq-to" aria-label="Empfänger" type="email" maxlength="320" spellcheck="false" value="${esc(a.recipient)}" placeholder="Empfänger (E-Mail), leer = Bewerbung über ein Portal">
@@ -4301,6 +4499,10 @@ const confirmSend = to => confirm(`Bewerbung jetzt an ${to} senden?`);
 function rqSaveLetter(jobId, appId) {
   const t = document.querySelector(`.rq-app[data-app="${appId}"] .rq-letter-text`);
   return rqUpdate(jobId, appId, { ...rqTyped(jobId, appId), coverLetter: t ? t.value : '' });
+}
+function rqToLetter(jobId, appId) {                 // Text aus der Review-Queue ins Anschreiben-Layout (eigenes PDF)
+  const j = rqFind(jobId), typed = document.querySelector(`.rq-app[data-app="${appId}"] .rq-letter-text`);
+  setLetter({ ...letterTarget(j), ...splitLetter(typed ? typed.value : j.application.coverLetter) });
 }
 async function rqPdf(jobId) {
   const j = RQ.data.jobs.find(x => x.id === jobId), appId = j.application.id, company = j.company || 'Stelle';
@@ -4463,10 +4665,14 @@ function resolveConflict(mine) {
 
 // ══ PDF (Server: echter Text, ATS-tauglich · ohne Server: Druckdialog) ══
 const PRINT_HINT = 'Im Druckdialog „Als PDF speichern“ wählen. Erscheinen trotzdem Datum oder Adresse: unter „Weitere Einstellungen“ die Kopf- und Fußzeilen abwählen.';
-async function downloadPDF() {
+async function downloadPDF(force = false) {
   liveFlush();
-  if (isBlankCV(CV)) { toast('Dein Lebenslauf ist noch leer. Fülle zuerst ein paar Felder aus.', { ms: 4000 }); return; }
-  const fitted = ensureOnePage(MODE === 'web' && !IS_WEBKIT ? PRINT_HINT : '');
+  const letter = docView === 'letter';
+  if (letter) {
+    const miss = letterMissing();
+    if (miss.length && !force) { toast(`Im Anschreiben fehlt noch: ${miss.join(', ')}.`, { label: 'Trotzdem erstellen', action: () => downloadPDF(true) }); return; }
+  } else if (isBlankCV(CV)) { toast('Dein Lebenslauf ist noch leer. Fülle zuerst ein paar Felder aus.', { ms: 4000 }); return; }
+  const fitted = !letter && ensureOnePage(MODE === 'web' && !IS_WEBKIT ? PRINT_HINT : '');
   if (MODE === 'web') {
     if (await directPdf()) { if (!fitted) toast('PDF erstellt. Du findest es bei deinen Downloads.', { ms: 5000 }); return; }
     if (!fitted || IS_WEBKIT) toast(PRINT_HINT);
@@ -4475,7 +4681,8 @@ async function downloadPDF() {
   const btn = document.getElementById('pdf-btn'), label = btn.innerHTML;
   btn.textContent = 'Erstelle PDF …'; btn.disabled = true;
   try {
-    const r = await fetch('api/pdf' + (onePageOn() ? '?fit=1' : ''), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(CV) });
+    const r = await fetch('api/pdf' + (letter ? '?doc=letter' : onePageOn() ? '?fit=1' : ''), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(letter ? { ...CV, letter: { ...letterData(), date: letterDate() } } : CV) });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     saveBlob(await r.blob());
   } catch (e) { if (!await directPdf()) { toast('Das PDF vom Server hat nicht geklappt. Wähle im Druckdialog „Als PDF speichern“.'); printCV(); } }
